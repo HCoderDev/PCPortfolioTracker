@@ -16,6 +16,10 @@ htmlcov/
 build/
 dist/
 *.exe
+*.app/
+*.dmg
+*.icns
+*.iconset/
 
 # IDE and Editor files
 .idea/

@@ -173,6 +173,35 @@
         </div>
     </div>
 
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+    function openImportConfirmModal() {
+        const fileInput = document.getElementById('dbFileInput');
+        if (!fileInput || !fileInput.files || fileInput.files.length === 0) {
+            if (fileInput) fileInput.reportValidity();
+            return;
+        }
+        const fileName = fileInput.files[0].name;
+        const fileNameElem = document.getElementById('confirmFileName');
+        if (fileNameElem) {
+            fileNameElem.innerText = fileName;
+        }
+        const modal = document.getElementById('importConfirmModal');
+        if (modal) {
+            modal.classList.remove('hidden');
+        }
+    }
+
+    function closeImportConfirmModal() {
+        const modal = document.getElementById('importConfirmModal');
+        if (modal) {
+            modal.classList.add('hidden');
+        }
+    }
+
     function submitImportForm() {
         const form = document.getElementById('importDbForm');
         if (form) {
@@ -180,6 +209,35 @@
         }
     }
 
+    async function triggerDbExport() {
+        if (window.pywebview && window.pywebview.api && window.pywebview.api.export_db) {
+            const res = await window.pywebview.api.export_db();
+            if (res && res.success && res.message) {
+                alert(res.message);
+            } else if (res && res.error) {
+                alert('Export failed: ' + res.error);
+            }
+        } else {
+            window.location.href = "{{ url_for('export.download_db') }}";
+        }
+    }
+
+    async function triggerCsvExport(typeStr) {
+        if (window.pywebview && window.pywebview.api && window.pywebview.api.export_csv) {
+            const res = await window.pywebview.api.export_csv(typeStr);
+            if (res && res.success && res.message) {
+                alert(res.message);
+            } else if (res && res.error) {
+                alert('Export failed: ' + res.error);
+            }
+        } else {
+            window.location.href = "/export/csv/" + encodeURIComponent(typeStr);
+        }
+    }
+
+    window.openImportConfirmModal = openImportConfirmModal;
+    window.closeImportConfirmModal = closeImportConfirmModal;
+    window.submitImportForm = submitImportForm;
     window.triggerDbExport = triggerDbExport;
     window.triggerCsvExport = triggerCsvExport;
 </script>

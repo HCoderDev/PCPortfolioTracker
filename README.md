@@ -46,6 +46,20 @@ To launch as a native desktop application in a dedicated window:
 python desktop_app.py
 ```
 
+### macOS Quick Start & Standalone App Build
+
+1. **Double-click Launcher:** Run `./Launch_iPortfolioTracker.command` (or `./launch_mac.sh` from Terminal; pass `--web` for browser mode).
+2. **Build `.app` Bundle & `.dmg` Installer:**
+   ```bash
+   ./build_mac.sh
+   ```
+   This generates `dist/iPortfolioTracker.app` and `dist/iPortfolioTracker-macOS.dmg` using `iPortfolioTracker_mac.spec` and `app_icon.icns`.
+
+### Windows Quick Start & Standalone EXE Build
+
+- Double-click `Launch_iPortfolioTracker.vbs` or `Launch_iPortfolioTracker.bat` to launch.
+- Run `Build_EXE.bat` to package `dist\iPortfolioTracker.exe`.
+
 ---
 
 ## 🧪 Running Automated Tests

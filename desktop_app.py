@@ -10,6 +10,78 @@ from app import create_app
 # Single Instance Lock Port
 SINGLE_INSTANCE_PORT = 49152
 
+
+def _get_resource_path(*parts):
+    """Resolve resource paths across dev and PyInstaller frozen bundles."""
+    if getattr(sys, "frozen", False):
+        base_dir = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(sys.executable)))
+    else:
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+    return os.path.join(base_dir, *parts)
+
+
+def _get_mac_icon_path():
+    """Find PNG icon for macOS Dock/App icon when running unbundled or bundled."""
+    for candidate in (
+        _get_resource_path("app", "static", "app_icon.png"),
+        _get_resource_path("app_icon.png"),
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "app_icon.png"),
+    ):
+        if os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+def _save_dialog_type():
+    if hasattr(webview, "FileDialog"):
+        return webview.FileDialog.SAVE
+    return webview.SAVE_DIALOG
+
+
+def _mac_set_maximized(window, api, maximize=True):
+    """Maximize or restore an NSWindow cleanly within macOS visibleFrame (respecting menu bar & Dock)."""
+    if sys.platform != "darwin" or not window:
+        return
+    try:
+        import AppKit
+        from PyObjCTools import AppHelper
+
+        def _apply():
+            ns_window = getattr(window, "native", None)
+            if ns_window is None:
+                return
+            screen = ns_window.screen() or AppKit.NSScreen.mainScreen()
+            if screen is None:
+                return
+            visible = screen.visibleFrame()
+
+            if maximize:
+                if api and not api._is_max:
+                    api._saved_frame = ns_window.frame()
+                ns_window.setFrame_display_animate_(visible, True, False)
+                if api:
+                    api._is_max = True
+            else:
+                target = getattr(api, "_saved_frame", None) if api else None
+                if target is None or (
+                    abs(target.size.width - visible.size.width) < 4
+                    and abs(target.size.height - visible.size.height) < 4
+                ):
+                    w = min(1360.0, visible.size.width * 0.9)
+                    h = min(880.0, visible.size.height * 0.9)
+                    x = visible.origin.x + (visible.size.width - w) / 2.0
+                    y = visible.origin.y + (visible.size.height - h) / 2.0
+                    target = AppKit.NSMakeRect(x, y, w, h)
+                ns_window.setFrame_display_animate_(target, True, False)
+                if api:
+                    api._is_max = False
+
+        AppHelper.callAfter(_apply)
+    except Exception:
+        if maximize:
+            window.maximize()
+
+
 def get_active_app_hwnd():
     """Finds the active top-level window HWND for the current process ID (PID)."""
     if sys.platform != "win32":
@@ -42,10 +114,12 @@ def get_active_app_hwnd():
 
     return found_hwnd[0]
 
+
 class DesktopAPI:
     def __init__(self):
         self._window = None
         self._is_max = True
+        self._saved_frame = None
 
     def set_window(self, window):
         self._window = window
@@ -77,11 +151,17 @@ class DesktopAPI:
             except Exception:
                 pass
 
+        if sys.platform == "darwin" and self._window:
+            _mac_set_maximized(self._window, self, maximize=not self._is_max)
+            return True
+
         if self._window:
-            if self._window.maximized:
+            if getattr(self._window, "maximized", self._is_max):
                 self._window.restore()
+                self._is_max = False
             else:
                 self._window.maximize()
+                self._is_max = True
         return True
 
     def close(self):
@@ -104,7 +184,7 @@ class DesktopAPI:
             file_types = ('SQLite Database (*.db)', 'All files (*.*)')
 
             result = self._window.create_file_dialog(
-                webview.SAVE_DIALOG,
+                _save_dialog_type(),
                 save_filename=default_filename,
                 file_types=file_types
             )
@@ -147,7 +227,7 @@ class DesktopAPI:
 
             file_types = ('CSV Files (*.csv)', 'All files (*.*)')
             result = self._window.create_file_dialog(
-                webview.SAVE_DIALOG,
+                _save_dialog_type(),
                 save_filename=default_filename,
                 file_types=file_types
             )
@@ -165,18 +245,32 @@ class DesktopAPI:
         except Exception as e:
             return {'success': False, 'error': str(e)}
 
+
 def acquire_single_instance_lock():
     """Enforces single-instance lock across the system using a dedicated loopback socket."""
     try:
         lock_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        if sys.platform != "win32":
+            lock_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         lock_socket.bind(('127.0.0.1', SINGLE_INSTANCE_PORT))
         lock_socket.listen(1)
         return lock_socket
     except (socket.error, OverflowError):
         return None
 
+
 def on_app_startup(window, api):
     """Callback executed by PyWebView as soon as GUI runtime starts to enforce maximization and icon."""
+    if sys.platform == "darwin":
+        _mac_set_maximized(window, api, maximize=True)
+        try:
+            import AppKit
+            from PyObjCTools import AppHelper
+            AppHelper.callAfter(lambda: AppKit.NSApp.activateIgnoringOtherApps_(True))
+        except Exception:
+            pass
+        return
+
     # 1. Native PyWebView maximize
     try:
         window.maximize()
@@ -240,10 +334,12 @@ def find_free_port():
     sock.close()
     return port
 
+
 def run_flask(port):
     app = create_app()
     # Turn off debug reloader for clean native desktop runtime
     app.run(host="127.0.0.1", port=port, debug=False, use_reloader=False)
+
 
 if __name__ == "__main__":
     # 1. Acquire Single Instance Lock
@@ -263,19 +359,20 @@ if __name__ == "__main__":
     url = f"http://127.0.0.1:{port}/"
     
     desktop_api = DesktopAPI()
+    is_mac = sys.platform == "darwin"
 
-    # Open frameless native desktop window anchored at (0, 0) top-left in maximized mode
+    # Open frameless native desktop window
     window = webview.create_window(
         title="iPortfolio Tracker — Wealth Cockpit",
         url=url,
-        x=0,
-        y=0,
+        x=None if is_mac else 0,
+        y=None if is_mac else 0,
         width=1360,
         height=880,
         min_size=(1040, 680),
         resizable=True,
-        maximized=True,
-        frameless=True,  # REMOVE OS NATIVE TITLE BAR
+        maximized=not is_mac,  # On macOS, on_app_startup snaps to NSScreen.visibleFrame()
+        frameless=True,        # REMOVE OS NATIVE TITLE BAR
         easy_drag=False,
         text_select=True,
         confirm_close=False,
@@ -283,6 +380,12 @@ if __name__ == "__main__":
     )
     desktop_api.set_window(window)
     
+    start_kwargs = {"private_mode": False}
+    if is_mac:
+        mac_icon = _get_mac_icon_path()
+        if mac_icon:
+            start_kwargs["icon"] = mac_icon
+
     # Pass on_app_startup callback to webview.start to enforce window maximization right after GUI window is created
-    webview.start(on_app_startup, (window, desktop_api), private_mode=False)
+    webview.start(on_app_startup, (window, desktop_api), **start_kwargs)
 
