@@ -1,0 +1,277 @@
+{% extends "base.html" %}
+{% block title %}Bank Accounts — iPortfolioTracker{% endblock %}
+{% block header_title %}Bank &amp; Cash Accounts{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+    {% include "banking/_subnav.html" %}
+
+    <!-- Toolbar & Quick Modals -->
+    <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div class="flex items-center gap-2">
+            {% for st, label in [('active','Active'), ('archived','Archived'), ('all','All')] %}
+            <a href="{{ url_for('banking.accounts_list', status=st, q=search_q) }}" class="px-3.5 py-2 rounded-xl text-xs font-semibold transition {% if status_filter == st %}bg-indigo-600 text-white{% else %}bg-slate-900 text-slate-400 hover:text-white{% endif %}">
+                {{ label }}
+            </a>
+            {% endfor %}
+        </div>
+
+        <form method="GET" action="{{ url_for('banking.accounts_list') }}" class="flex items-center gap-2">
+            <input type="hidden" name="status" value="{{ status_filter }}">
+            <input type="text" name="q" value="{{ search_q }}" placeholder="Search bank, nickname, account #..." class="px-3.5 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white w-56">
+            <button type="submit" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200">Search</button>
+        </form>
+
+        <div class="flex flex-wrap items-center gap-2">
+            <button type="button" onclick="openModal('transferModal')" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5">
+                <i class="fa-solid fa-right-left text-[11px] text-sky-400"></i> Transfer
+            </button>
+            <button type="button" onclick="openModal('withdrawCashModal')" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5">
+                <i class="fa-solid fa-money-bill-wave text-[11px] text-amber-400"></i> Withdraw to Cash
+            </button>
+            <button type="button" onclick="openModal('createAccModal')" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-lg shadow-indigo-600/20">
+                <i class="fa-solid fa-plus text-[11px]"></i> Add Bank / Cash Account
+            </button>
+        </div>
+    </div>
+
+    <!-- Accounts Grid -->
+    {% if accounts %}
+    <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+        {% for acc in accounts %}
+        <div class="apple-card p-5 flex flex-col justify-between space-y-4 border border-slate-800 hover:border-indigo-500/40 transition">
+            <div>
+                <div class="flex items-start justify-between gap-3">
+                    <div>
+                        <div class="flex items-center gap-2">
+                            <span class="w-8 h-8 rounded-xl {% if acc.is_cash_in_hand %}bg-amber-500/15 text-amber-400{% else %}bg-indigo-500/15 text-indigo-400{% endif %} flex items-center justify-center text-xs">
+                                <i class="{% if acc.is_cash_in_hand %}fa-solid fa-wallet{% else %}fa-solid fa-building-columns{% endif %}"></i>
+                            </span>
+                            <div>
+                                <a href="{{ url_for('banking.account_detail', acc_id=acc.id) }}" class="text-base font-bold text-white hover:text-indigo-400 transition">{{ acc.display_title }}</a>
+                                <p class="text-[11px] text-slate-400">{{ acc.account_type }}{% if acc.masked_account_number != 'Not Set' %} · {{ acc.masked_account_number }}{% endif %}</p>
+                            </div>
+                        </div>
+                    </div>
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if acc.status == 'Active' %}bg-emerald-500/15 text-emerald-400{% else %}bg-slate-800 text-slate-400{% endif %}">
+                        {{ acc.status }}
+                    </span>
+                </div>
+
+                <div class="mt-4 p-3.5 rounded-xl bg-slate-950/70 border border-slate-800/80">
+                    <p class="text-[11px] uppercase tracking-wider text-slate-500 font-semibold">Current Balance</p>
+                    <p class="text-2xl font-extrabold text-white mt-0.5">₹{{ "{:,.2f}".format(acc.metrics.balance) }}</p>
+                </div>
+
+                <div class="mt-3 grid grid-cols-3 gap-2 text-center text-xs">
+                    <div class="p-2 rounded-lg bg-slate-900/60">
+                        <p class="text-[10px] text-slate-500">FDs</p>
+                        <p class="font-bold text-sky-400">{{ acc.metrics.active_fd_count }}</p>
+                    </div>
+                    <div class="p-2 rounded-lg bg-slate-900/60">
+                        <p class="text-[10px] text-slate-500">FD Value</p>
+                        <p class="font-bold text-emerald-400">₹{{ acc.metrics.fd_value | compact_currency }}</p>
+                    </div>
+                    <div class="p-2 rounded-lg bg-slate-900/60">
+                        <p class="text-[10px] text-slate-500">Interest</p>
+                        <p class="font-bold text-slate-200">{{ "{:.2f}".format(acc.interest_rate) }}%</p>
+                    </div>
+                </div>
+            </div>
+
+            <div class="pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs">
+                {% if acc.category_name %}
+                <span class="text-[11px] px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">{{ acc.category_name }}</span>
+                {% else %}
+                <span class="text-[11px] text-slate-500">Standalone Bank</span>
+                {% endif %}
+                <a href="{{ url_for('banking.account_detail', acc_id=acc.id) }}" class="font-semibold text-indigo-400 hover:text-indigo-300">Open Ledger &rarr;</a>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+    {% else %}
+    <div class="apple-card p-10 text-center">
+        <i class="fa-solid fa-building-columns text-3xl text-slate-600 mb-3"></i>
+        <p class="text-base font-semibold text-white">No Bank Accounts Found</p>
+        <p class="text-xs text-slate-400 mt-1">Create a Savings, Current, Salary, NRO/NRE, or Cash in Hand account.</p>
+    </div>
+    {% endif %}
+</div>
+
+<!-- Create Account Modal -->
+<div id="createAccModal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div class="apple-card w-full max-w-lg max-h-[90vh] overflow-y-auto p-6 space-y-4 border border-slate-700">
+        <div class="flex items-center justify-between">
+            <h3 class="text-lg font-bold text-white">Add Bank / Cash Account</h3>
+            <button type="button" onclick="closeModal('createAccModal')" class="text-slate-400 hover:text-white text-lg">&times;</button>
+        </div>
+
+        <form method="POST" action="{{ url_for('banking.create_account') }}" class="space-y-3.5">
+            <div>
+                <p class="text-[11px] font-semibold text-slate-400 mb-1.5">Popular Indian Banks (Quick Select)</p>
+                <div class="flex flex-wrap gap-1.5">
+                    {% for b in ['HDFC Bank', 'ICICI Bank', 'SBI', 'Axis Bank', 'Kotak Mahindra', 'IDFC FIRST'] %}
+                    <button type="button" onclick="document.getElementById('ca_bank_name').value='{{ b }}'" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-[11px] text-slate-300">{{ b }}</button>
+                    {% endfor %}
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Account Type</label>
+                    <select name="account_type" id="ca_type" onchange="onAccountTypeChange()" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                        {% for t in ['Savings', 'Salary', 'Current', 'NRO / NRE', 'Cash in Hand', 'Other'] %}
+                        <option value="{{ t }}">{{ t }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Bank Name *</label>
+                    <input type="text" name="bank_name" id="ca_bank_name" required class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white" placeholder="HDFC Bank">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Nickname *</label>
+                    <input type="text" name="nickname" id="ca_nickname" value="Primary" required class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Account Number</label>
+                    <input type="text" name="account_number" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white" placeholder="Last 4 or full #">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Opening Balance (₹)</label>
+                    <input type="number" step="any" name="opening_balance" value="0" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Opening Date</label>
+                    <input type="date" name="opening_balance_date" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Savings Interest Rate (%)</label>
+                    <input type="number" step="0.01" name="interest_rate" value="3.0" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Link Portfolio Bank Category</label>
+                    <select name="category_id" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                        <option value="">Standalone (Unlinked)</option>
+                        {% for bc in bank_categories %}
+                        <option value="{{ bc.id }}">{{ bc.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">IFSC Code</label>
+                    <input type="text" name="ifsc" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white uppercase">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Branch / Holder</label>
+                    <input type="text" name="branch" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+            </div>
+
+            <div class="flex justify-end gap-2 pt-2">
+                <button type="button" onclick="closeModal('createAccModal')" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-sm font-semibold">Cancel</button>
+                <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold">Create Account</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Transfer Between Accounts Modal -->
+<div id="transferModal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div class="apple-card w-full max-w-md p-6 space-y-4 border border-slate-700">
+        <div class="flex items-center justify-between">
+            <h3 class="text-lg font-bold text-white">Account-to-Account Transfer</h3>
+            <button type="button" onclick="closeModal('transferModal')" class="text-slate-400 hover:text-white text-lg">&times;</button>
+        </div>
+        <p class="text-xs text-slate-400">Creates linked paired Debit &amp; Credit legs. Net-worth neutral.</p>
+        <form method="POST" action="{{ url_for('banking.transfer') }}" class="space-y-3">
+            <div>
+                <label class="block text-xs font-semibold text-slate-400 mb-1">From Account *</label>
+                <select name="source_account_id" required class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                    {% for a in all_active_accounts %}
+                    <option value="{{ a.id }}">{{ a.display_title }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-400 mb-1">To Account *</label>
+                <select name="destination_account_id" required class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                    {% for a in all_active_accounts %}
+                    <option value="{{ a.id }}">{{ a.display_title }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Amount (₹) *</label>
+                    <input type="number" step="0.01" min="0.01" name="amount" required class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Date *</label>
+                    <input type="date" name="transaction_date" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+            </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-400 mb-1">Description / Ref</label>
+                <input type="text" name="description" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white" placeholder="UPI / NEFT transfer">
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+                <button type="button" onclick="closeModal('transferModal')" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-sm font-semibold">Cancel</button>
+                <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold">Execute Transfer</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Withdraw Cash to Hand Modal -->
+<div id="withdrawCashModal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div class="apple-card w-full max-w-md p-6 space-y-4 border border-slate-700">
+        <div class="flex items-center justify-between">
+            <h3 class="text-lg font-bold text-white">ATM / Cash Withdrawal to Cash in Hand</h3>
+            <button type="button" onclick="closeModal('withdrawCashModal')" class="text-slate-400 hover:text-white text-lg">&times;</button>
+        </div>
+        <form method="POST" action="{{ url_for('banking.withdraw_cash') }}" class="space-y-3">
+            <div>
+                <label class="block text-xs font-semibold text-slate-400 mb-1">Source Bank Account *</label>
+                <select name="source_account_id" required class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                    {% for a in all_active_accounts if not a.is_cash_in_hand %}
+                    <option value="{{ a.id }}">{{ a.display_title }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Amount (₹) *</label>
+                    <input type="number" step="0.01" min="0.01" name="amount" required class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Date *</label>
+                    <input type="date" name="transaction_date" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+            </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-400 mb-1">Notes</label>
+                <input type="text" name="notes" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white" placeholder="ATM withdrawal">
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+                <button type="button" onclick="closeModal('withdrawCashModal')" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-sm font-semibold">Cancel</button>
+                <button type="submit" class="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-sm font-semibold">Withdraw Cash</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function openModal(id) { document.getElementById(id).classList.remove('hidden'); }
+function closeModal(id) { document.getElementById(id).classList.add('hidden'); }
+function onAccountTypeChange() {
+    const isCash = document.getElementById('ca_type').value === 'Cash in Hand';
+    const bInput = document.getElementById('ca_bank_name');
+    const nInput = document.getElementById('ca_nickname');
+    if (isCash) { bInput.value = 'Cash'; nInput.value = 'Cash in Hand'; }
+}
+</script>
+{% endblock %}

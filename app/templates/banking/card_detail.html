@@ -1,0 +1,161 @@
+{% extends "base.html" %}
+{% block title %}{{ card.display_name }} — iPortfolioTracker{% endblock %}
+{% block header_title %}{{ card.display_name }}{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+    {% include "banking/_subnav.html" %}
+
+    <div class="apple-card p-6 bg-gradient-to-br from-slate-900 to-rose-950/20 border border-slate-800">
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div>
+                <h2 class="text-2xl font-extrabold text-white">{{ card.display_name }}</h2>
+                <p class="text-xs text-slate-400 mt-1">Linked Bank: {{ card.bank_account_label }} · Statement Day: {{ card.billing_cycle_day }} · Payment Due Day: {{ card.payment_due_day }}</p>
+                <div class="flex items-baseline gap-6 mt-3 flex-wrap">
+                    <div>
+                        <p class="text-[11px] text-slate-400">Outstanding</p>
+                        <p class="text-3xl font-extrabold text-rose-400">₹{{ "{:,.2f}".format(metrics.outstanding) }}</p>
+                    </div>
+                    <div>
+                        <p class="text-[11px] text-slate-400">Available Credit</p>
+                        <p class="text-xl font-bold text-emerald-400">₹{{ "{:,.2f}".format(metrics.available_credit) }}</p>
+                    </div>
+                    <div>
+                        <p class="text-[11px] text-slate-400">Credit Limit</p>
+                        <p class="text-xl font-bold text-white">₹{{ "{:,.2f}".format(card.credit_limit) }}</p>
+                    </div>
+                </div>
+            </div>
+            <div class="flex flex-wrap gap-2">
+                <button type="button" onclick="document.getElementById('addCardTxModal').classList.remove('hidden')" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold">+ Add Purchase / Charge</button>
+                <button type="button" onclick="document.getElementById('payCardBillModal').classList.remove('hidden')" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">Pay Card Bill</button>
+            </div>
+        </div>
+    </div>
+
+    <div class="apple-card p-5 overflow-x-auto">
+        <h3 class="text-sm font-bold text-white mb-4">Card Transactions ({{ transactions|length }})</h3>
+        <table class="w-full text-left border-collapse" data-paginate="15">
+            <thead>
+                <tr class="text-[11px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-800">
+                    <th class="py-2.5 px-3">Date</th>
+                    <th class="py-2.5 px-3">Type</th>
+                    <th class="py-2.5 px-3">Description / Merchant</th>
+                    <th class="py-2.5 px-3">Expense Tag</th>
+                    <th class="py-2.5 px-3 text-right">Amount</th>
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-800/70 text-xs">
+                {% for t in transactions %}
+                <tr>
+                    <td class="py-2.5 px-3 text-slate-300">{{ t.transaction_date.strftime('%d-%m-%Y') if t.transaction_date else '—' }}</td>
+                    <td class="py-2.5 px-3">
+                        <span class="px-2 py-0.5 rounded-md font-semibold {% if t.signed_amount < 0 %}bg-emerald-500/15 text-emerald-400{% else %}bg-rose-500/15 text-rose-400{% endif %}">
+                            {{ t.transaction_type }}
+                        </span>
+                    </td>
+                    <td class="py-2.5 px-3">
+                        <p class="font-medium text-white">{{ t.description or t.merchant or t.transaction_type }}</p>
+                        {% if t.merchant and t.description %}<p class="text-[11px] text-slate-400">{{ t.merchant }}</p>{% endif %}
+                    </td>
+                    <td class="py-2.5 px-3">
+                        {% if t.is_marked_as_expense %}<span class="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-400 text-[10px] font-bold">Tracked Expense</span>{% else %}—{% endif %}
+                    </td>
+                    <td class="py-2.5 px-3 text-right font-bold {% if t.signed_amount < 0 %}text-emerald-400{% else %}text-rose-400{% endif %}">
+                        {{ '-' if t.signed_amount < 0 else '+' }}₹{{ "{:,.2f}".format(t.amount) }}
+                    </td>
+                </tr>
+                {% else %}
+                <tr><td colspan="5" class="py-6 text-center text-slate-500">No transactions yet.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Add Card Tx Modal -->
+<div id="addCardTxModal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div class="apple-card w-full max-w-md p-6 space-y-4 border border-slate-700">
+        <div class="flex items-center justify-between">
+            <h3 class="text-lg font-bold text-white">Add Credit Card Transaction</h3>
+            <button type="button" onclick="document.getElementById('addCardTxModal').classList.add('hidden')" class="text-slate-400 hover:text-white text-lg">&times;</button>
+        </div>
+        <form method="POST" action="{{ url_for('banking.add_card_tx', card_id=card.id) }}" class="space-y-3">
+            <div class="grid grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Type</label>
+                    <select name="transaction_type" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                        <option value="Purchase">Purchase</option>
+                        <option value="EMI">EMI</option>
+                        <option value="Fee / Charge">Fee / Charge</option>
+                        <option value="Refund / Cashback">Refund / Cashback</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Amount (₹) *</label>
+                    <input type="number" step="0.01" min="0.01" name="amount" required class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Date</label>
+                    <input type="date" name="transaction_date" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Merchant</label>
+                    <input type="text" name="merchant" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white" placeholder="Amazon / Swiggy">
+                </div>
+            </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-400 mb-1">Description</label>
+                <input type="text" name="description" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+            </div>
+            <label class="flex items-center gap-2 text-xs text-slate-300 pt-1">
+                <input type="checkbox" name="mark_as_expense" value="1" checked class="rounded">
+                <span>Track in Expenses module immediately</span>
+            </label>
+            <select name="expense_category_id" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white">
+                <option value="">Expense Category...</option>
+                {% for ec in exp_cats %}<option value="{{ ec.id }}">{{ ec.name }}</option>{% endfor %}
+            </select>
+            <div class="flex justify-end gap-2 pt-2">
+                <button type="button" onclick="document.getElementById('addCardTxModal').classList.add('hidden')" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-sm font-semibold">Cancel</button>
+                <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold">Save Transaction</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Pay Card Bill Modal -->
+<div id="payCardBillModal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div class="apple-card w-full max-w-md p-6 space-y-4 border border-slate-700">
+        <div class="flex items-center justify-between">
+            <h3 class="text-lg font-bold text-white">Pay Credit Card Bill</h3>
+            <button type="button" onclick="document.getElementById('payCardBillModal').classList.add('hidden')" class="text-slate-400 hover:text-white text-lg">&times;</button>
+        </div>
+        <p class="text-xs text-slate-400">Debits a regular Bank Account (Cash in Hand disallowed) and reduces card liability (net-worth neutral).</p>
+        <form method="POST" action="{{ url_for('banking.pay_card_bill', card_id=card.id) }}" class="space-y-3">
+            <div>
+                <label class="block text-xs font-semibold text-slate-400 mb-1">Pay From Bank Account *</label>
+                <select name="bank_account_id" required class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                    {% for a in accounts %}
+                    <option value="{{ a.id }}" {% if card.bank_account_id == a.id %}selected{% endif %}>{{ a.display_title }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Amount (₹) *</label>
+                    <input type="number" step="0.01" min="0.01" name="amount" value="{{ metrics.outstanding }}" required class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Payment Date</label>
+                    <input type="date" name="payment_date" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+                <button type="button" onclick="document.getElementById('payCardBillModal').classList.add('hidden')" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-sm font-semibold">Cancel</button>
+                <button type="submit" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold">Settle Bill</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}

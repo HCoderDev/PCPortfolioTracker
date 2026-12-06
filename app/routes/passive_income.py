@@ -1,11 +1,14 @@
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
 from flask import Blueprint, render_template, request
 from app.repositories.transaction_repository import TransactionRepository
 from app.repositories.category_repository import CategoryRepository
 from app.repositories.asset_repository import AssetRepository
 from app.repositories.currency_repository import CurrencyRepository
 from app.repositories.broker_repository import BrokerRepository
+from app.repositories.banking_repository import PassiveIncomeEntryRepository
 from app.services.portfolio_service import PortfolioService
+from app.services.banking_service import BankingCalculator
+from app.utils.date_utils import parse_iso_date
 
 passive_income_bp = Blueprint('passive_income', __name__)
 
@@ -54,19 +57,27 @@ def index():
     currencies = CurrencyRepository.get_all()
     brokers = BrokerRepository.get_all()
 
-    current_year = datetime.now().year
-    current_month = datetime.now().month
+    now_dt = datetime.now(timezone.utc)
+    current_year = now_dt.year
+    current_month = now_dt.month
 
-    period_type = request.args.get('period', 'monthly') # monthly, yearly, lifetime
+    period_type = request.args.get('period', 'monthly')  # monthly, yearly, custom, lifetime
     selected_year = request.args.get('year', type=int) or current_year
     selected_month = request.args.get('month', type=int) or current_month
-    income_filter = request.args.get('filter', 'all') # all, dividends, interest, benefits
+    income_filter = request.args.get('filter', 'all')  # all, dividends, interest, benefits
+
+    default_start = (now_dt - timedelta(days=30)).strftime('%Y-%m-%d')
+    default_end = now_dt.strftime('%Y-%m-%d')
+    start_date_str = request.args.get('start_date', default_start).strip() or default_start
+    end_date_str = request.args.get('end_date', default_end).strip() or default_end
+    start_dt = parse_iso_date(start_date_str).replace(hour=0, minute=0, second=0, microsecond=0)
+    end_dt = parse_iso_date(end_date_str).replace(hour=23, minute=59, second=59, microsecond=999999)
 
     cat_map = {c['id']: c for c in categories}
     cat_by_name = {c['name']: c for c in categories}
     asset_map = {a['id']: a for a in all_assets}
 
-    # Filter base passive transactions
+    # Filter base passive transactions (Investment + Bank/FD PassiveIncomeEntry unified)
     passive_tx_list = []
     years_set = set([current_year])
 
@@ -79,7 +90,6 @@ def index():
         tx_month = tx['date'].month
         years_set.add(tx_year)
 
-        # Category group check (dividends, interest, benefits)
         grp = income_category_group(tx.get('raw_type'), tx.get('type'))
         if income_filter != 'all' and grp != income_filter:
             continue
@@ -97,8 +107,50 @@ def index():
             'group': grp,
             'amount_inr': amt_inr,
             'category': cat,
-            'asset': asset_map.get(tx['asset_id'])
+            'asset': asset_map.get(tx['asset_id']),
+            'is_banking': False,
         })
+
+    # Include Banking Module PassiveIncomeEntry (Savings Interest + FD Interest)
+    bank_pi_entries = PassiveIncomeEntryRepository.get_all()
+    bank_pi_total = 0.0
+    for entry in bank_pi_entries:
+        c_dt = entry.get('credit_date')
+        if not c_dt:
+            continue
+        years_set.add(c_dt.year)
+        if income_filter not in ('all', 'interest'):
+            continue
+
+        amt = float(entry.get('gross_amount') or 0.0)
+        bank_pi_total += amt
+        is_fd = bool(entry.get('linked_fd_uuid')) or ('FD' in entry.get('income_type', '')) or ('Maturity' in entry.get('income_type', ''))
+        cat_label = 'Banking & FDs'
+        asset_label = entry.get('linked_fd_name') or entry.get('bank_name') or 'Bank Interest'
+        synth_tx = {
+            'id': f"bank-{entry['id']}",
+            'asset_id': None,
+            'asset_name': asset_label,
+            'category_name': cat_label,
+            'type': 'INTEREST',
+            'raw_type': entry.get('income_type') or 'Bank Interest',
+            'date': c_dt,
+            'notes': entry.get('notes') or (f"TDS ₹{entry.get('tds_amount', 0):.2f}" if entry.get('tds_amount') else ''),
+            'broker_name': entry.get('bank_name') or 'Bank',
+        }
+        passive_tx_list.append({
+            'tx': synth_tx,
+            'year': c_dt.year,
+            'month': c_dt.month,
+            'group': 'interest',
+            'amount_inr': amt,
+            'category': {'name': cat_label},
+            'asset': None,
+            'is_banking': True,
+            'bank_bucket': 'FD Interest' if is_fd else 'Bank Savings Interest',
+        })
+
+    passive_tx_list.sort(key=lambda x: x['tx']['date'], reverse=True)
 
     sorted_years = sorted(list(years_set), reverse=True)
     starting_year = min(years_set) if years_set else current_year
@@ -106,12 +158,16 @@ def index():
     # Filter by period type
     period_txs = []
     for item in passive_tx_list:
+        tx_dt = item['tx']['date']
         if period_type == 'lifetime':
             period_txs.append(item)
         elif period_type == 'yearly':
             if item['year'] == selected_year:
                 period_txs.append(item)
-        else: # monthly
+        elif period_type == 'custom':
+            if start_dt <= tx_dt <= end_dt:
+                period_txs.append(item)
+        else:  # monthly
             if item['year'] == selected_year and item['month'] == selected_month:
                 period_txs.append(item)
 
@@ -126,6 +182,9 @@ def index():
         monthly_avg = total_income
     elif period_type == 'yearly':
         monthly_avg = total_income / 12.0
+    elif period_type == 'custom':
+        days = max(1.0, float((end_dt - start_dt).days + 1))
+        monthly_avg = total_income / max(1.0, days / 30.4375)
     else:
         num_months = max(1.0, float(current_year - starting_year + 1) * 12.0)
         monthly_avg = total_income / num_months
@@ -236,6 +295,83 @@ def index():
         lifetime_matrix.append({'category_name': c_name, 'yearly': c_data['yearly'], 'total': c_total, 'assets': a_rows})
     lifetime_matrix.sort(key=lambda x: x['total'], reverse=True)
 
+    # Consolidated Passive Income Section (6 Unified Buckets + FY Comparison per c4b7a7f)
+    buckets = {
+        'Bank Savings Interest': 0.0,
+        'FD Interest': 0.0,
+        'Bond Interest': 0.0,
+        'Dividend Income': 0.0,
+        'REIT Distributions': 0.0,
+        'Other Investment Income': 0.0,
+    }
+    cur_fy = BankingCalculator.indian_financial_year(now_dt)
+    prev_start_yr = (now_dt.year if now_dt.month >= 4 else now_dt.year - 1) - 1
+    prev_fy = f"FY {prev_start_yr}-{(prev_start_yr + 1) % 100:02d}"
+    q_idx = (now_dt.month - 1) // 3
+
+    con_this_month = 0.0
+    con_this_quarter = 0.0
+    con_cur_fy = 0.0
+    con_prev_fy = 0.0
+    con_lifetime = 0.0
+    fy_bank_vs_inv = {}
+
+    for item in passive_tx_list:
+        dt = item['tx']['date']
+        amt = item['amount_inr']
+        fy = BankingCalculator.indian_financial_year(dt)
+        con_lifetime += amt
+        if dt.year == now_dt.year and dt.month == now_dt.month:
+            con_this_month += amt
+        if dt.year == now_dt.year and ((dt.month - 1) // 3) == q_idx:
+            con_this_quarter += amt
+        if fy == cur_fy:
+            con_cur_fy += amt
+        elif fy == prev_fy:
+            con_prev_fy += amt
+
+        if fy not in fy_bank_vs_inv:
+            fy_bank_vs_inv[fy] = {'bank': 0.0, 'investment': 0.0}
+
+        if item.get('is_banking'):
+            b_name = item.get('bank_bucket', 'Bank Savings Interest')
+            buckets[b_name] += amt
+            fy_bank_vs_inv[fy]['bank'] += amt
+        else:
+            fy_bank_vs_inv[fy]['investment'] += amt
+            c_name_low = (item['tx'].get('category_name') or '').lower()
+            a_name_low = (item['tx'].get('asset_name') or '').lower()
+            if 'reit' in c_name_low or 'reit' in a_name_low or 'invit' in a_name_low:
+                buckets['REIT Distributions'] += amt
+            elif item['group'] == 'dividends':
+                buckets['Dividend Income'] += amt
+            elif 'bond' in c_name_low or 'bond' in a_name_low or 'ncd' in a_name_low:
+                buckets['Bond Interest'] += amt
+            elif item['group'] == 'interest':
+                buckets['FD Interest'] += amt
+            else:
+                buckets['Other Investment Income'] += amt
+
+    fy_growth_pct = ((con_cur_fy - con_prev_fy) / con_prev_fy * 100.0) if con_prev_fy > 0 else 0.0
+    sorted_con_fys = sorted(fy_bank_vs_inv.keys())
+    consolidated_income = {
+        'this_month': round(con_this_month, 2),
+        'this_quarter': round(con_this_quarter, 2),
+        'current_fy': round(con_cur_fy, 2),
+        'current_fy_label': cur_fy,
+        'prev_fy_label': prev_fy,
+        'fy_growth_pct': round(fy_growth_pct, 1),
+        'lifetime': round(con_lifetime, 2),
+        'avg_monthly': round(con_cur_fy / max(1, ((now_dt.month - 4) % 12) + 1), 2),
+        'buckets': [
+            {'name': k, 'amount': round(v, 2), 'pct': round((v / con_lifetime * 100.0) if con_lifetime > 0 else 0.0, 1)}
+            for k, v in buckets.items() if v > 0
+        ],
+        'fy_labels': sorted_con_fys,
+        'fy_bank_vals': [round(fy_bank_vs_inv[k]['bank'], 2) for k in sorted_con_fys],
+        'fy_inv_vals': [round(fy_bank_vs_inv[k]['investment'], 2) for k in sorted_con_fys],
+    }
+
     return render_template(
         'passive_income.html',
         categories=categories,
@@ -244,6 +380,8 @@ def index():
         period_type=period_type,
         selected_year=selected_year,
         selected_month=selected_month,
+        start_date_str=start_date_str,
+        end_date_str=end_date_str,
         income_filter=income_filter,
         available_years=sorted_years,
         starting_year=starting_year,
@@ -259,5 +397,7 @@ def index():
         yearly_matrix=yearly_matrix,
         lifetime_matrix=lifetime_matrix,
         lifetime_years=lifetime_years,
-        period_txs=period_txs
+        period_txs=period_txs,
+        consolidated_income=consolidated_income,
+        bank_pi_total=round(bank_pi_total, 2),
     )

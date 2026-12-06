@@ -6,7 +6,7 @@ from app.services.xirr_service import XirrService, CashFlow
 class InvestmentRecencyStatus:
     ACTIVE = "Active (<= 30d)"
     MODERATE = "Moderate (30-90d)"
-    DORMANT = "Dormant (> 90d)"
+    DORMANT = "Stale (> 90d)"
     NEVER = "Never Invested"
 
 class PortfolioService:
@@ -56,7 +56,32 @@ class PortfolioService:
             return True
         holding_type = asset.get('holding_type', 'investment')
         if holding_type != 'investment':
-            return any(TransactionTypeRegistry.config(tx.get('raw_type', tx['type']), holding_type).closes_asset for tx in transactions)
+            for tx in transactions:
+                raw_u = (tx.get('raw_type') or tx.get('type') or '').upper()
+                cfg = TransactionTypeRegistry.config(raw_u, holding_type)
+                if cfg.closes_asset or tx.get('type') == 'SELL' or raw_u in ('SELL', 'MATURITY', 'SURRENDER', 'CLOSURE'):
+                    return True
+            has_outflow = any(
+                TransactionTypeRegistry.config(tx.get('raw_type', tx['type']), holding_type).cash_direction == CashDirection.OUTFLOW
+                for tx in transactions
+            )
+            has_inflow = any(
+                TransactionTypeRegistry.config(tx.get('raw_type', tx['type']), holding_type).cash_direction == CashDirection.INFLOW
+                for tx in transactions
+            )
+            if has_outflow and has_inflow:
+                tx_bal = 0.0
+                for tx in transactions:
+                    cfg = TransactionTypeRegistry.config(tx.get('raw_type', tx['type']), holding_type)
+                    if cfg.affects_asset_value:
+                        amt = tx['price_per_unit'] * (tx['units'] if cfg.is_unit_based else 1.0)
+                        if cfg.cash_direction in (CashDirection.OUTFLOW, CashDirection.INTERNAL_ACCRUAL):
+                            tx_bal += amt
+                        elif cfg.cash_direction == CashDirection.INFLOW:
+                            tx_bal -= amt
+                if tx_bal <= 0.0001:
+                    return True
+            return False
 
         rem_units = PortfolioService.total_units(transactions, holding_type)
         has_buy = any(tx['type'] == 'BUY' for tx in transactions)
@@ -70,17 +95,19 @@ class PortfolioService:
         holding_type = asset.get('holding_type', 'investment')
         if holding_type != 'investment':
             tx_invested = 0.0
+            has_invested_tx = False
             for tx in transactions:
                 cfg = TransactionTypeRegistry.config(tx.get('raw_type', tx['type']), holding_type)
                 if cfg.affects_invested_amount:
+                    has_invested_tx = True
                     amt = tx['price_per_unit'] * (tx['units'] if cfg.is_unit_based else 1.0)
                     if cfg.cash_direction == CashDirection.OUTFLOW:
                         tx_invested += amt
                     elif cfg.cash_direction == CashDirection.INFLOW:
                         tx_invested -= amt
 
-            if tx_invested > 0:
-                return tx_invested
+            if has_invested_tx:
+                return max(0.0, tx_invested)
             if asset.get('principal_amount', 0.0) > 0:
                 return asset['principal_amount']
             if asset.get('premium_amount', 0.0) > 0:
@@ -101,17 +128,19 @@ class PortfolioService:
                 return asset['current_price']
 
             tx_bal = 0.0
+            has_val_tx = False
             for tx in transactions:
                 cfg = TransactionTypeRegistry.config(tx.get('raw_type', tx['type']), holding_type)
                 if cfg.affects_asset_value:
+                    has_val_tx = True
                     amt = tx['price_per_unit'] * (tx['units'] if cfg.is_unit_based else 1.0)
                     if cfg.cash_direction in [CashDirection.OUTFLOW, CashDirection.INTERNAL_ACCRUAL]:
                         tx_bal += amt
                     elif cfg.cash_direction == CashDirection.INFLOW:
                         tx_bal -= amt
 
-            if tx_bal > 0:
-                return tx_bal
+            if has_val_tx:
+                return max(0.0, tx_bal)
             if asset.get('principal_amount', 0.0) > 0:
                 return asset['principal_amount']
             if asset.get('premium_amount', 0.0) > 0:
@@ -221,18 +250,30 @@ class PortfolioService:
         return XirrService.calculate_xirr(cfs)
 
     @staticmethod
-    def recency_status(transactions: list) -> str:
-        buy_txs = [tx for tx in transactions if tx['type'] == 'BUY' or TransactionTypeRegistry.config(tx.get('raw_type', tx['type']), tx.get('asset_holding_type', 'investment')).cash_direction == CashDirection.OUTFLOW]
+    def recency_badge(transactions: list) -> dict:
+        buy_txs = [
+            tx for tx in transactions
+            if tx['type'] == 'BUY' or TransactionTypeRegistry.config(
+                tx.get('raw_type', tx['type']),
+                tx.get('asset_holding_type', 'investment')
+            ).cash_direction == CashDirection.OUTFLOW
+        ]
         if not buy_txs:
-            return InvestmentRecencyStatus.NEVER
+            return {'status': InvestmentRecencyStatus.NEVER, 'title': 'Never', 'short_label': 'Never', 'days': None, 'color': 'slate'}
 
         last_tx = max(buy_txs, key=lambda x: x['date'])
         now_dt = datetime.now(timezone.utc)
-        days = (now_dt - last_tx['date']).days
+        days = max(0, (now_dt - last_tx['date']).days)
 
-        if days <= 30: return InvestmentRecencyStatus.ACTIVE
-        if days <= 90: return InvestmentRecencyStatus.MODERATE
-        return InvestmentRecencyStatus.DORMANT
+        if days <= 30:
+            return {'status': InvestmentRecencyStatus.ACTIVE, 'title': 'Active', 'short_label': '<= 30d', 'days': days, 'color': 'emerald'}
+        if days <= 90:
+            return {'status': InvestmentRecencyStatus.MODERATE, 'title': 'Moderate', 'short_label': '30-90d', 'days': days, 'color': 'amber'}
+        return {'status': InvestmentRecencyStatus.DORMANT, 'title': 'Stale', 'short_label': '> 90d', 'days': days, 'color': 'rose'}
+
+    @staticmethod
+    def recency_status(transactions: list) -> str:
+        return PortfolioService.recency_badge(transactions)['status']
 
     @staticmethod
     def lifetime_invested(asset: dict, transactions: list) -> float:
@@ -297,22 +338,216 @@ class PortfolioService:
     def transaction_counts(transactions: list, holding_type: str = "investment") -> dict:
         buy_count = 0
         sell_count = 0
+        rebalanced_sell_count = 0
+        cashed_out_sell_count = 0
+        unclassified_sell_count = 0
         for tx in transactions:
-            cfg = TransactionTypeRegistry.config(tx.get('raw_type', tx['type']), holding_type)
+            raw_u = (tx.get('raw_type') or tx.get('type') or '').upper()
+            if tx.get('type') == 'DIVIDEND' or 'DIVIDEND' in raw_u or 'INTEREST' in raw_u or 'COUPON' in raw_u:
+                continue
+            cfg = TransactionTypeRegistry.config(raw_u, holding_type)
             if cfg.cash_direction == CashDirection.OUTFLOW:
                 buy_count += 1
             elif cfg.cash_direction == CashDirection.INFLOW:
                 sell_count += 1
+                is_reinv = tx.get('is_reinvested')
+                if is_reinv is None:
+                    unclassified_sell_count += 1
+                elif is_reinv:
+                    rebalanced_sell_count += 1
+                else:
+                    cashed_out_sell_count += 1
+
         total = buy_count + sell_count
         buy_pct = (buy_count / total * 100.0) if total > 0 else 100.0
-        discipline_text = f"{buy_count} Buys / {sell_count} Sells"
+        if rebalanced_sell_count > 0 and cashed_out_sell_count == 0 and unclassified_sell_count == 0:
+            discipline_text = f"{buy_pct:.0f}% Buy / Rebalance (0% Cashed Out)"
+        elif sell_count == 0:
+            discipline_text = "100% Buy"
+        else:
+            discipline_text = f"{buy_pct:.0f}% Buy"
         return {
             'buy_count': buy_count,
             'sell_count': sell_count,
+            'rebalanced_sell_count': rebalanced_sell_count,
+            'cashed_out_sell_count': cashed_out_sell_count,
+            'unclassified_sell_count': unclassified_sell_count,
             'total': total,
             'buy_pct': buy_pct,
             'discipline_text': discipline_text
         }
+
+    @staticmethod
+    def calculate_flow_summary(transactions: list, rate_map: dict = None) -> dict:
+        """Compute capital flows separating rebalanced sells from fresh capital inflows (f2b63fa / 3d1f3ff)."""
+        total_buy_vol = 0.0
+        total_sell_vol = 0.0
+        reinvested_sell_vol = 0.0
+        cashed_out_sell_vol = 0.0
+        buy_count = 0
+        sell_count = 0
+        dividend_count = 0
+        rebalanced_sell_count = 0
+        cashed_out_sell_count = 0
+        unclassified_sell_count = 0
+
+        for tx in transactions:
+            raw_u = (tx.get('raw_type') or tx.get('type') or '').upper()
+            tx_type = (tx.get('type') or '').upper()
+            holding_type = tx.get('asset_holding_type', 'investment')
+            cfg = TransactionTypeRegistry.config(raw_u, holding_type)
+            rate = (rate_map or {}).get(tx.get('id'), tx.get('inr_rate') or tx.get('inr_exchange_rate') or 1.0)
+            amt = float(tx.get('price_per_unit') or 0.0) * (float(tx.get('units') or 0.0) if cfg.is_unit_based else 1.0) * float(rate)
+
+            if tx_type == 'DIVIDEND' or 'DIVIDEND' in raw_u or 'INTEREST' in raw_u or 'COUPON' in raw_u:
+                dividend_count += 1
+                continue
+
+            if tx_type == 'BUY' or cfg.cash_direction == CashDirection.OUTFLOW:
+                total_buy_vol += amt
+                buy_count += 1
+            elif tx_type == 'SELL' or cfg.cash_direction == CashDirection.INFLOW:
+                total_sell_vol += amt
+                sell_count += 1
+                is_reinv = tx.get('is_reinvested')
+                if is_reinv is None:
+                    unclassified_sell_count += 1
+                    cashed_out_sell_vol += amt
+                elif is_reinv:
+                    rebalanced_sell_count += 1
+                    reinvested_sell_vol += amt
+                else:
+                    cashed_out_sell_count += 1
+                    cashed_out_sell_vol += amt
+
+        rebalanced_volume = (min(total_buy_vol, reinvested_sell_vol) if total_buy_vol > 0 else reinvested_sell_vol) if reinvested_sell_vol > 0 else 0.0
+        new_investment_inflow = max(0.0, total_buy_vol - reinvested_sell_vol)
+        net_cash_flow = new_investment_inflow - cashed_out_sell_vol
+
+        return {
+            'total_buy_volume': total_buy_vol,
+            'total_sell_volume': total_sell_vol,
+            'reinvested_sell_volume': reinvested_sell_vol,
+            'cashed_out_sell_volume': cashed_out_sell_vol,
+            'rebalanced_volume': rebalanced_volume,
+            'new_investment_inflow': new_investment_inflow,
+            'net_cash_flow': net_cash_flow,
+            'buy_count': buy_count,
+            'sell_count': sell_count,
+            'dividend_count': dividend_count,
+            'rebalanced_sell_count': rebalanced_sell_count,
+            'cashed_out_sell_count': cashed_out_sell_count,
+            'unclassified_sell_count': unclassified_sell_count,
+        }
+
+    @staticmethod
+    def tax_badge_info(tx: dict, asset: dict, fifo_detail: dict = None, all_asset_txs: list = None) -> dict:
+        """
+        Compute STCG/LTCG/Slab badge for buy/outflow transactions.
+        Freezes holding period at sale date when buy lot is fully sold (f2b63fa).
+        """
+        holding_type = asset.get('holding_type', 'investment')
+        raw_u = (tx.get('raw_type') or tx.get('type') or '').upper()
+        cfg = TransactionTypeRegistry.config(raw_u, holding_type)
+        if tx.get('type') != 'BUY' and cfg.cash_direction != CashDirection.OUTFLOW:
+            return None
+
+        tax_country = asset.get('tax_country', 'India')
+        tax_asset_type = asset.get('tax_asset_type', 'equity')
+        custom_months = asset.get('ltcg_threshold_months')
+        if custom_months:
+            threshold_months = int(custom_months)
+        elif tax_country in ('United States', 'us') or asset.get('category_currency') == 'USD':
+            threshold_months = 24
+        elif tax_asset_type == 'equity':
+            threshold_months = 12
+        else:
+            threshold_months = 36
+
+        yr_text = f"{threshold_months // 12}yr" if threshold_months % 12 == 0 else f"{threshold_months}mo"
+        buy_dt = tx.get('date') or datetime.now(timezone.utc)
+        now_dt = datetime.now(timezone.utc)
+
+        is_fully_sold = bool(tx.get('type') == 'BUY' and fifo_detail and fifo_detail.get('buy_status') == 'fullySold')
+        if is_fully_sold:
+            matched = fifo_detail.get('matched_buy_lots') or []
+            if matched:
+                ltcg_units = 0.0
+                stcg_units = 0.0
+                slab_units = 0.0
+                total_units = 0.0
+                weighted_days = 0.0
+                for m in matched:
+                    u = m['units_taken'] if m['units_taken'] > 0 else 1.0
+                    t_cat, _ = FifoService.determine_tax_class(
+                        country=tax_country, asset_type=tax_asset_type,
+                        buy_date=m['buy_date'], valuation_date=m['sell_date'],
+                        ltcg_threshold_months=threshold_months
+                    )
+                    if t_cat == 'LTCG':
+                        ltcg_units += u
+                    elif t_cat == 'STCG':
+                        stcg_units += u
+                    else:
+                        slab_units += u
+                    weighted_days += max(0, (m['sell_date'] - m['buy_date']).days) * u
+                    total_units += u
+
+                avg_days = int(weighted_days / total_units) if total_units > 0 else 0
+                if tax_asset_type == 'debt' or slab_units == total_units:
+                    return {
+                        'label': 'Slab', 'full_label': 'Slab Rate at Sale',
+                        'is_ltcg': False, 'is_mixed': False, 'is_realized_at_sale': True,
+                        'days_held': avg_days, 'held_duration_text': FifoService.formatted_holding_duration(avg_days),
+                        'color': 'amber',
+                    }
+                if ltcg_units > 0 and stcg_units > 0:
+                    return {
+                        'label': 'STCG / LTCG', 'full_label': 'Mixed at Sale (STCG / LTCG)',
+                        'is_ltcg': ltcg_units >= stcg_units, 'is_mixed': True, 'is_realized_at_sale': True,
+                        'days_held': avg_days, 'held_duration_text': FifoService.formatted_holding_duration(avg_days),
+                        'color': 'purple',
+                    }
+                if ltcg_units > 0:
+                    return {
+                        'label': 'LTCG', 'full_label': f'LTCG at Sale (>{yr_text})',
+                        'is_ltcg': True, 'is_mixed': False, 'is_realized_at_sale': True,
+                        'days_held': avg_days, 'held_duration_text': FifoService.formatted_holding_duration(avg_days),
+                        'color': 'emerald',
+                    }
+                return {
+                    'label': 'STCG', 'full_label': f'STCG at Sale (<{yr_text})',
+                    'is_ltcg': False, 'is_mixed': False, 'is_realized_at_sale': True,
+                    'days_held': avg_days, 'held_duration_text': FifoService.formatted_holding_duration(avg_days),
+                    'color': 'amber',
+                }
+            else:
+                sells = [t for t in (all_asset_txs or []) if t.get('type') == 'SELL' and t.get('date') and t['date'] >= buy_dt]
+                sell_dt = min(sells, key=lambda x: x['date'])['date'] if sells else buy_dt
+                days = max(0, (sell_dt - buy_dt).days)
+                t_cat, _ = FifoService.determine_tax_class(
+                    country=tax_country, asset_type=tax_asset_type,
+                    buy_date=buy_dt, valuation_date=sell_dt,
+                    ltcg_threshold_months=threshold_months
+                )
+                if t_cat == 'LTCG':
+                    return {'label': 'LTCG', 'full_label': f'LTCG at Sale (>{yr_text})', 'is_ltcg': True, 'is_mixed': False, 'is_realized_at_sale': True, 'days_held': days, 'held_duration_text': FifoService.formatted_holding_duration(days), 'color': 'emerald'}
+                if t_cat == 'STCG':
+                    return {'label': 'STCG', 'full_label': f'STCG at Sale (<{yr_text})', 'is_ltcg': False, 'is_mixed': False, 'is_realized_at_sale': True, 'days_held': days, 'held_duration_text': FifoService.formatted_holding_duration(days), 'color': 'amber'}
+                return {'label': 'Slab', 'full_label': 'Slab Rate at Sale', 'is_ltcg': False, 'is_mixed': False, 'is_realized_at_sale': True, 'days_held': days, 'held_duration_text': FifoService.formatted_holding_duration(days), 'color': 'amber'}
+
+        # Not fully sold -> evaluate up to now
+        days = max(0, (now_dt - buy_dt).days)
+        t_cat, _ = FifoService.determine_tax_class(
+            country=tax_country, asset_type=tax_asset_type,
+            buy_date=buy_dt, valuation_date=now_dt,
+            ltcg_threshold_months=threshold_months
+        )
+        if t_cat == 'LTCG':
+            return {'label': 'LTCG', 'full_label': f'LTCG (>{yr_text})', 'is_ltcg': True, 'is_mixed': False, 'is_realized_at_sale': False, 'days_held': days, 'held_duration_text': FifoService.formatted_holding_duration(days), 'color': 'emerald'}
+        if t_cat == 'STCG':
+            return {'label': 'STCG', 'full_label': f'STCG (<{yr_text})', 'is_ltcg': False, 'is_mixed': False, 'is_realized_at_sale': False, 'days_held': days, 'held_duration_text': FifoService.formatted_holding_duration(days), 'color': 'amber'}
+        return {'label': 'Slab', 'full_label': 'Slab Rate', 'is_ltcg': False, 'is_mixed': False, 'is_realized_at_sale': False, 'days_held': days, 'held_duration_text': FifoService.formatted_holding_duration(days), 'color': 'amber'}
 
     @staticmethod
     def inception_date_info(transactions: list) -> dict:

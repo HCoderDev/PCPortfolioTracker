@@ -1,4 +1,4 @@
-from app.db import get_db, get_next_pk
+from app.db import get_db, get_next_pk, get_entity_and_next_pk
 from app.utils.date_utils import core_data_timestamp_to_datetime, datetime_to_core_data_timestamp
 from datetime import datetime, timezone
 
@@ -49,20 +49,25 @@ class TransactionRepository:
     @staticmethod
     def create(data: dict) -> int:
         db = get_db()
-        new_pk = get_next_pk("AssetTransaction")
+        ent_id, new_pk = get_entity_and_next_pk("AssetTransaction")
         tx_date = data.get('date') or datetime.now(timezone.utc)
         created_at = data.get('created_at') or datetime.now(timezone.utc)
         
         date_ts = datetime_to_core_data_timestamp(tx_date)
         created_ts = datetime_to_core_data_timestamp(created_at)
 
+        is_reinv = data.get('is_reinvested')
+        is_reinv_db = None if is_reinv is None else (1 if is_reinv else 0)
+
         db.execute("""
             INSERT INTO ZASSETTRANSACTION (
                 Z_PK, Z_ENT, Z_OPT, ZASSET, ZBROKER, ZTYPE, ZRAWTYPERAW,
-                ZUNITS, ZPRICEPERUNIT, ZDATE, ZCREATEDAT, ZINREXCHANGERATE, ZNOTES
-            ) VALUES (?, 6, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                ZUNITS, ZPRICEPERUNIT, ZDATE, ZCREATEDAT, ZINREXCHANGERATE, ZNOTES,
+                ZISREINVESTED, ZREINVESTEDINTOASSETNAME
+            ) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """, (
             new_pk,
+            ent_id,
             data.get('asset_id'),
             data.get('broker_id'),
             data.get('type', 'BUY').upper(),
@@ -72,7 +77,9 @@ class TransactionRepository:
             date_ts,
             created_ts,
             data.get('inr_exchange_rate'),
-            data.get('notes', '')
+            data.get('notes', ''),
+            is_reinv_db,
+            data.get('reinvested_into_asset_name')
         ))
         db.commit()
         return new_pk
@@ -82,11 +89,14 @@ class TransactionRepository:
         db = get_db()
         tx_date = data.get('date') or datetime.now(timezone.utc)
         date_ts = datetime_to_core_data_timestamp(tx_date)
+        is_reinv = data.get('is_reinvested')
+        is_reinv_db = None if is_reinv is None else (1 if is_reinv else 0)
 
         db.execute("""
             UPDATE ZASSETTRANSACTION SET
                 ZASSET = ?, ZBROKER = ?, ZTYPE = ?, ZRAWTYPERAW = ?,
-                ZUNITS = ?, ZPRICEPERUNIT = ?, ZDATE = ?, ZINREXCHANGERATE = ?, ZNOTES = ?
+                ZUNITS = ?, ZPRICEPERUNIT = ?, ZDATE = ?, ZINREXCHANGERATE = ?, ZNOTES = ?,
+                ZISREINVESTED = ?, ZREINVESTEDINTOASSETNAME = ?
             WHERE Z_PK = ?;
         """, (
             data.get('asset_id'),
@@ -98,8 +108,23 @@ class TransactionRepository:
             date_ts,
             data.get('inr_exchange_rate'),
             data.get('notes', ''),
+            is_reinv_db,
+            data.get('reinvested_into_asset_name'),
             tx_id
         ))
+        db.commit()
+
+    @staticmethod
+    def update_reinvestment(tx_id: int, is_reinvested, into_asset_name: str = None):
+        db = get_db()
+        is_reinv_db = None if is_reinvested is None else (1 if is_reinvested else 0)
+        if into_asset_name is not None:
+            db.execute(
+                "UPDATE ZASSETTRANSACTION SET ZISREINVESTED = ?, ZREINVESTEDINTOASSETNAME = ? WHERE Z_PK = ?;",
+                (is_reinv_db, into_asset_name, tx_id)
+            )
+        else:
+            db.execute("UPDATE ZASSETTRANSACTION SET ZISREINVESTED = ? WHERE Z_PK = ?;", (is_reinv_db, tx_id))
         db.commit()
 
     @staticmethod
@@ -122,6 +147,15 @@ class TransactionRepository:
         created_at = core_data_timestamp_to_datetime(d.get('ZCREATEDAT'))
         raw_type = d.get('ZRAWTYPERAW') or d.get('ZTYPE', 'BUY')
 
+        raw_reinv = d.get('ZISREINVESTED')
+        is_reinvested = None if raw_reinv is None else bool(raw_reinv)
+        raw_upper = raw_type.upper()
+        tx_upper = d.get('ZTYPE', 'BUY').upper()
+        is_sell_or_withdrawal = (
+            (tx_upper == 'SELL' or 'SELL' in raw_upper or 'WITHDRAWAL' in raw_upper or 'MATURITY' in raw_upper or 'SURRENDER' in raw_upper)
+            and 'DIVIDEND' not in raw_upper and 'INTEREST' not in raw_upper and 'COUPON' not in raw_upper and tx_upper != 'DIVIDEND'
+        )
+
         return {
             'id': d['Z_PK'],
             'asset_id': d.get('ZASSET'),
@@ -131,13 +165,17 @@ class TransactionRepository:
             'currency_code': d.get('currency_code', 'INR'),
             'broker_id': d.get('ZBROKER'),
             'broker_name': d.get('broker_name', ''),
-            'type': d.get('ZTYPE', 'BUY').upper(),
-            'raw_type': raw_type.upper(),
+            'type': tx_upper,
+            'raw_type': raw_upper,
             'units': d.get('ZUNITS', 0.0) or 0.0,
             'price_per_unit': d.get('ZPRICEPERUNIT', 0.0) or 0.0,
             'date': tx_date,
             'created_at': created_at,
             'inr_exchange_rate': d.get('ZINREXCHANGERATE'),
             'notes': d.get('ZNOTES') or '',
-            'asset_holding_type': d.get('asset_holding_type', 'investment')
+            'asset_holding_type': d.get('asset_holding_type', 'investment'),
+            'is_reinvested': is_reinvested,
+            'is_capital_reinvested': bool(is_reinvested) if is_reinvested is not None else False,
+            'reinvested_into_asset_name': d.get('ZREINVESTEDINTOASSETNAME'),
+            'is_sell_or_withdrawal': is_sell_or_withdrawal
         }

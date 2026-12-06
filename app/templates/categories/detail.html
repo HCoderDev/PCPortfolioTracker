@@ -27,23 +27,43 @@
                 {% if category.is_individual_equity %}
                 <span class="px-2 py-0.5 bg-indigo-950 text-indigo-300 border border-indigo-500/30 text-[10px] font-bold rounded-md uppercase">Equity</span>
                 {% endif %}
+                {% if category.is_bank %}
+                <span class="px-2 py-0.5 bg-emerald-950 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold rounded-md uppercase">Bank</span>
+                {% endif %}
+                {% if category.cmp_config and category.cmp_config.is_enabled %}
+                <span class="px-2 py-0.5 bg-sky-950 text-sky-300 border border-sky-500/30 text-[10px] font-bold rounded-md uppercase">CMP: {{ category.cmp_config.provider_name or 'API' }}</span>
+                {% endif %}
             </div>
             <p class="text-xs text-slate-400 mt-1">Target Allocation: {{ category.target_allocation }}% &middot; LTCG Threshold: {{ category.ltcg_threshold_months }} Months</p>
         </div>
 
-        <div class="flex items-center space-x-2">
+        <div class="flex flex-wrap items-center gap-2">
             {% if category.currency_code != 'INR' %}
             <div class="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800 shrink-0">
                 <button type="button" onclick="setCatCurrencyDisplay('INR')" id="btn-cat-curr-inr" class="px-3 py-1 text-xs font-bold rounded-lg bg-indigo-600 text-white shadow-sm transition">INR (₹) Default</button>
                 <button type="button" onclick="setCatCurrencyDisplay('{{ category.currency_code }}')" id="btn-cat-curr-native" class="px-3 py-1 text-xs font-semibold text-slate-400 hover:text-white transition">{{ category.currency_code }} ($)</button>
             </div>
             {% endif %}
-            <button type="button" onclick="openEditCatModal({id: {{ category.id }}, name: '{{ category.name.replace('\'', '\\\'') }}', currency_code: '{{ category.currency_code }}', target_allocation: {{ category.target_allocation }}, ltcg_threshold_months: {{ category.ltcg_threshold_months }}, last_inr_exchange_rate: {{ category.last_inr_exchange_rate }}, is_individual_equity: {{ 'true' if category.is_individual_equity else 'false' }}})" class="px-3.5 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs rounded-xl shadow-lg shadow-indigo-600/30 transition flex items-center space-x-1.5">
+            {% if not category.is_bank %}
+            <button type="button" onclick="openSubcatDriftModal()" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-sky-300 font-semibold text-xs rounded-xl border border-slate-700 transition flex items-center space-x-1.5">
+                <i class="fa-solid fa-scale-balanced text-xs"></i>
+                <span>Allocation Drift</span>
+            </button>
+            <button type="button" onclick="openCmpConfigModal()" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-amber-300 font-semibold text-xs rounded-xl border border-slate-700 transition flex items-center space-x-1.5">
+                <i class="fa-solid fa-plug text-xs"></i>
+                <span>CMP API</span>
+            </button>
+            <button type="button" onclick="openBulkCmpModal()" class="px-3 py-2 bg-emerald-600/90 hover:bg-emerald-500 text-white font-semibold text-xs rounded-xl transition flex items-center space-x-1.5">
+                <i class="fa-solid fa-arrows-rotate text-xs"></i>
+                <span>Auto-Fetch CMP</span>
+            </button>
+            {% endif %}
+            <button type="button" onclick="openEditCatModal({id: {{ category.id }}, name: '{{ category.name.replace('\'', '\\\'') }}', currency_code: '{{ category.currency_code }}', target_allocation: {{ category.target_allocation }}, ltcg_threshold_months: {{ category.ltcg_threshold_months }}, last_inr_exchange_rate: {{ category.last_inr_exchange_rate }}, is_individual_equity: {{ 'true' if category.is_individual_equity else 'false' }}, is_bank: {{ 'true' if category.is_bank else 'false' }}})" class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs rounded-xl shadow-lg shadow-indigo-600/30 transition flex items-center space-x-1.5">
                 <i class="fa-solid fa-pen-to-square text-xs"></i>
                 <span>Edit Category</span>
             </button>
-            <button onclick="document.getElementById('addSubCatModal').classList.remove('hidden')" class="px-3.5 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs rounded-xl border border-slate-700 transition">
-                + Add Sub-category
+            <button onclick="document.getElementById('addSubCatModal').classList.remove('hidden')" class="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-xs rounded-xl border border-slate-700 transition">
+                + Sub-category
             </button>
         </div>
     </div>
@@ -256,6 +276,116 @@
         {% endif %}
     </div>
 
+    <!-- BANK CATEGORY LINKED ACCOUNTS SECTION -->
+    {% if category.is_bank and bank_section %}
+    <div class="apple-card rounded-3xl p-6 space-y-4 border border-emerald-500/20">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+                <h3 class="font-bold text-base text-white flex items-center gap-2">
+                    <i class="fa-solid fa-building-columns text-emerald-400 text-sm"></i>
+                    <span>Linked Bank Accounts &amp; Fixed Deposits</span>
+                </h3>
+                <p class="text-xs text-slate-400 mt-0.5">
+                    Bank Cash: ₹{{ "{:,.2f}".format(bank_section.total_balance) }} · FDs: ₹{{ "{:,.2f}".format(bank_section.total_fd_value) }} · CC Due: -₹{{ "{:,.2f}".format(bank_section.total_cc_due) }} · Net: <span class="text-emerald-400 font-bold">₹{{ "{:,.2f}".format(bank_section.net_banking_total) }}</span>
+                </p>
+            </div>
+            <div class="flex items-center gap-2">
+                {% if bank_section.unlinked_accounts %}
+                <form method="POST" action="{{ url_for('banking.link_accounts_to_category') }}">
+                    <input type="hidden" name="category_id" value="{{ category.id }}">
+                    <button type="submit" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">
+                        Link All {{ bank_section.unlinked_accounts|length }} Standalone Account(s)
+                    </button>
+                </form>
+                {% endif %}
+                <a href="{{ url_for('banking.dashboard') }}" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200">Open Banking Module &rarr;</a>
+            </div>
+        </div>
+
+        {% if bank_section.linked_accounts %}
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {% for b in bank_section.linked_accounts %}
+            <div class="p-4 rounded-2xl bg-slate-900/70 border border-slate-800 space-y-3">
+                <div class="flex items-start justify-between">
+                    <div>
+                        <a href="{{ url_for('banking.account_detail', acc_id=b.account.id) }}" class="font-bold text-sm text-white hover:text-indigo-400">{{ b.account.display_title }}</a>
+                        <p class="text-[11px] text-slate-400">{{ b.account.account_type }} · {{ b.account.masked_account_number }}</p>
+                    </div>
+                    <span class="text-sm font-bold text-emerald-400 font-mono">₹{{ "{:,.2f}".format(b.metrics.balance) }}</span>
+                </div>
+                {% if b.fds %}
+                <div class="space-y-1 pt-2 border-t border-slate-800/70">
+                    <p class="text-[10px] font-bold uppercase text-slate-500">Linked FDs ({{ b.fds|length }})</p>
+                    {% for f in b.fds %}
+                    <a href="{{ url_for('banking.fd_detail', fd_id=f.fd.id) }}" class="flex justify-between text-xs text-slate-300 hover:text-indigo-400">
+                        <span class="truncate">{{ f.fd.fd_name }} ({{ f.fd.interest_rate }}%)</span>
+                        <span class="font-mono font-semibold text-sky-400">₹{{ "{:,.0f}".format(f.current_value) }}</span>
+                    </a>
+                    {% endfor %}
+                </div>
+                {% endif %}
+                {% if b.cards %}
+                <div class="space-y-1 pt-2 border-t border-slate-800/70">
+                    <p class="text-[10px] font-bold uppercase text-slate-500">Credit Cards ({{ b.cards|length }})</p>
+                    {% for c in b.cards %}
+                    <a href="{{ url_for('banking.card_detail', card_id=c.card.id) }}" class="flex justify-between text-xs text-slate-300 hover:text-indigo-400">
+                        <span class="truncate">{{ c.card.display_name }}</span>
+                        <span class="font-mono font-semibold text-rose-400">-₹{{ "{:,.0f}".format(c.metrics.outstanding) }}</span>
+                    </a>
+                    {% endfor %}
+                </div>
+                {% endif %}
+            </div>
+            {% endfor %}
+        </div>
+        {% else %}
+        <p class="text-xs text-slate-500">No bank accounts linked to this category yet. Click "Link All" above or link accounts from Banking &rarr; Accounts.</p>
+        {% endif %}
+    </div>
+    {% endif %}
+
+    <!-- HOLDING AGE DISTRIBUTION CARD (FIFO Active Lots - Active Buckets Only) -->
+    {% if age_dist and age_dist.has_data %}
+    <div class="apple-card rounded-3xl p-6 space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+                <h3 class="font-bold text-base text-white flex items-center gap-2">
+                    <i class="fa-solid fa-hourglass-half text-indigo-400 text-sm"></i>
+                    <span>Holding Age Distribution</span>
+                </h3>
+                <p class="text-xs text-slate-400">{{ age_dist.caption }}</p>
+            </div>
+            <div class="px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs shrink-0">
+                <span class="text-slate-400">5+ Years Capital: </span>
+                <span class="font-bold text-emerald-400">{{ age_dist.long_term_value | currency(age_dist.currency_code) }} ({{ "%.1f"|format(age_dist.long_term_pct) }}%)</span>
+            </div>
+        </div>
+
+        <!-- Stacked Horizontal Bar (Active Buckets Only) -->
+        <div class="w-full h-3.5 rounded-full bg-slate-900 overflow-hidden flex border border-slate-800">
+            {% for b in age_dist.active_buckets %}
+            <div title="{{ b.label }}: {{ b.value | currency(age_dist.currency_code) }} ({{ '%.1f'|format(b.percentage) }}%)"
+                 style="width: {{ b.percentage }}%; background-color: {{ b.color }};"
+                 class="h-full transition-all"></div>
+            {% endfor %}
+        </div>
+
+        <!-- Active Buckets Grid -->
+        <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
+            {% for b in age_dist.active_buckets %}
+            <div class="p-2.5 rounded-xl bg-slate-900/70 border border-slate-800 text-xs">
+                <div class="flex items-center gap-1.5">
+                    <span class="w-2 h-2 rounded-full shrink-0" style="background-color: {{ b.color }}"></span>
+                    <span class="font-bold text-white truncate">{{ b.label }}</span>
+                </div>
+                <p class="font-mono font-bold text-slate-200 mt-1">{{ b.value | compact_currency(age_dist.currency_code) }}</p>
+                <p class="text-[10px] text-slate-400">{{ "%.1f"|format(b.percentage) }}% · {{ "%.2f"|format(b.units) }}u</p>
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+    {% endif %}
+
     <!-- GROWTH TIMELINE CHART CARD -->
     {% if growth_timeline and growth_timeline|length > 0 %}
     <div class="apple-card rounded-3xl p-6 space-y-4">
@@ -300,74 +430,156 @@
     </div>
     {% endif %}
 
-    <!-- Category Assets Table -->
-    <div class="apple-card rounded-3xl p-6 space-y-4">
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+    <!-- Category Assets Cards & Table (iOS Redesigned Layout) -->
+    <div class="apple-card rounded-3xl p-6 space-y-5">
+        <div class="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
             <div>
                 <h3 class="font-bold text-base text-white">Assets in Category</h3>
-                <p class="text-xs text-slate-400 mt-0.5">{{ active_count }} active holdings{% if sold_count > 0 %}, {{ sold_count }} sold-off{% endif %}</p>
+                <p class="text-xs text-slate-400 mt-0.5">{{ active_count }} active holdings{% if sold_count > 0 %}, {{ sold_count }} sold-off{% endif %} · Displaying in {{ display_currency }}</p>
             </div>
 
-            <div class="flex flex-wrap items-center gap-3 self-start sm:self-auto">
-                <div class="relative min-w-[180px]">
-                    <i class="fa-solid fa-magnifying-glass absolute left-3 top-2.5 text-slate-500 text-xs"></i>
+            <div class="flex flex-wrap items-center gap-2.5">
+                <!-- Grouping Toggle -->
+                <div class="flex items-center bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs font-semibold">
+                    <a href="{{ url_for('categories.category_detail', cat_id=category.id, sort=sort_by, group='subcategory', currency=display_currency) }}"
+                       class="px-2.5 py-1 rounded-lg transition {% if group_by == 'subcategory' %}bg-indigo-600 text-white{% else %}text-slate-400 hover:text-white{% endif %}">By Subcategory</a>
+                    <a href="{{ url_for('categories.category_detail', cat_id=category.id, sort=sort_by, group='all', currency=display_currency) }}"
+                       class="px-2.5 py-1 rounded-lg transition {% if group_by == 'all' %}bg-indigo-600 text-white{% else %}text-slate-400 hover:text-white{% endif %}">All Assets</a>
+                </div>
+
+                <!-- Sort Selector -->
+                <select onchange="window.location='{{ url_for('categories.category_detail', cat_id=category.id, group=group_by, currency=display_currency) }}&sort=' + this.value"
+                        class="bg-slate-950 border border-slate-800 text-slate-200 text-xs rounded-xl px-3 py-1.5 font-semibold focus:border-indigo-500">
+                    {% for skey, slabel in [('investedDesc','Invested High→Low'), ('investedAsc','Invested Low→High'), ('currentValueDesc','Current Value High→Low'), ('gainLossDesc','Gain / Loss High→Low'), ('xirrDesc','XIRR High→Low'), ('nameAsc','Name A→Z'), ('nameDesc','Name Z→A')] %}
+                    <option value="{{ skey }}" {% if sort_by == skey %}selected{% endif %}>{{ slabel }}</option>
+                    {% endfor %}
+                </select>
+
+                <!-- Search -->
+                <div class="relative min-w-[170px]">
+                    <i class="fa-solid fa-magnifying-glass absolute left-3 top-2 text-slate-500 text-xs"></i>
                     <input type="text" id="catAssetSearchInput" onkeyup="filterCategoryAssets()" oninput="filterCategoryAssets()" placeholder="Search assets..."
-                           class="w-full bg-slate-950 border border-slate-800 text-slate-200 text-xs rounded-xl pl-9 pr-3 py-1.5 focus:outline-none focus:border-indigo-500">
+                           class="w-full bg-slate-950 border border-slate-800 text-slate-200 text-xs rounded-xl pl-8 pr-3 py-1.5 focus:outline-none focus:border-indigo-500">
                 </div>
 
                 {% if sold_count > 0 %}
-                <label class="flex items-center space-x-2.5 bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-300 cursor-pointer hover:border-indigo-500/50 transition">
+                <label class="flex items-center space-x-2 bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-xs font-semibold text-slate-300 cursor-pointer hover:border-indigo-500/50 transition">
                     <input type="checkbox" id="toggleSoldOffCat" onchange="filterCategoryAssets()" class="sr-only peer">
-                    <div class="w-8 h-4 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-indigo-600 relative"></div>
-                    <span>Show Sold-Off Assets</span>
+                    <div class="w-8 h-4 bg-slate-800 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-3 after:w-3 after:transition-all peer-checked:bg-indigo-600 relative"></div>
+                    <span>Sold-Off ({{ sold_count }})</span>
                 </label>
                 {% endif %}
             </div>
         </div>
 
-        <div class="overflow-x-auto">
-            <table id="catAssetsTable" data-paginate="10" class="w-full text-left text-xs border-collapse">
-                <thead>
-                    <tr class="bg-slate-950/60 border-b border-slate-800 font-bold uppercase tracking-wider text-slate-400">
-                        <th class="py-3 px-4">Asset Name</th>
-                        <th class="py-3 px-4 text-right">Units</th>
-                        <th class="py-3 px-4 text-right">Invested</th>
-                        <th class="py-3 px-4 text-right">Current Value</th>
-                        <th class="py-3 px-4 text-right">Gain / Loss</th>
-                    </tr>
-                </thead>
-                <tbody class="divide-y divide-slate-800/60 font-mono">
-                    {% for row in assets %}
-                    <tr class="cat-asset-row hover:bg-slate-800/40 cursor-pointer transition {% if row.is_sold_off %}is-sold-off-row hidden{% endif %}" onclick="window.location='{{ url_for('assets.asset_detail', asset_id=row.asset.id) }}'">
-                        <td class="py-3 px-4 font-sans font-semibold text-white">
-                            <div class="flex items-center space-x-2">
-                                <span>{{ row.asset.name }}</span>
-                                {% if row.is_sold_off %}
-                                <span class="px-1.5 py-0.5 bg-slate-800 text-slate-400 text-[9px] font-bold rounded uppercase">Sold Off</span>
-                                {% endif %}
-                            </div>
-                        </td>
-                        <td class="py-3 px-4 text-right text-slate-300">
-                            {% if row.asset.holding_type == 'investment' %}
-                            {{ "%.4f"|format(row.units) }}
-                            {% else %}
-                            -
-                            {% endif %}
-                        </td>
-                        <td class="py-3 px-4 text-right text-slate-300">{{ row.invested | currency(category.currency_code) }}</td>
-                        <td class="py-3 px-4 text-right text-indigo-300 font-bold">{{ row.current_value | currency(category.currency_code) }}</td>
-                        <td class="py-3 px-4 text-right font-bold {% if row.gain_loss >= 0 %}text-emerald-400{% else %}text-rose-400{% endif %}">
-                            {% if row.gain_loss >= 0 %}+{% endif %}{{ row.gain_loss | currency(category.currency_code) }}
-                        </td>
-                    </tr>
-                    {% else %}
-                    <tr>
-                        <td colspan="5" class="py-6 text-center text-slate-500 font-sans">No assets assigned to this category yet.</td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
+        {% macro render_asset_card(row) %}
+        {% set rb = row.recency_badge %}
+        <a href="{{ url_for('assets.asset_detail', asset_id=row.asset.id) }}"
+           class="cat-asset-row block p-4 rounded-2xl bg-slate-900/70 border border-slate-800 hover:border-indigo-500/50 transition space-y-3 {% if row.is_sold_off %}is-sold-off-row hidden{% endif %}">
+            <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0">
+                    <div class="flex items-center gap-2 flex-wrap">
+                        <h4 class="font-bold text-sm text-white truncate">{{ row.asset.name }}</h4>
+                        {% if row.asset.ticker %}
+                        <span class="text-[10px] font-mono text-slate-400">{{ row.asset.ticker }}</span>
+                        {% endif %}
+                        {% if row.is_sold_off %}
+                        <span class="px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 text-[9px] font-bold uppercase">Sold Off</span>
+                        {% endif %}
+                    </div>
+                    <div class="flex items-center gap-2 mt-1 flex-wrap text-[10px]">
+                        {% if rb %}
+                        <span class="px-2 py-0.5 rounded-full font-bold
+                            {% if rb.color == 'emerald' %}bg-emerald-500/15 text-emerald-400
+                            {% elif rb.color == 'amber' %}bg-amber-500/15 text-amber-400
+                            {% elif rb.color == 'rose' %}bg-rose-500/15 text-rose-400
+                            {% else %}bg-slate-800 text-slate-400{% endif %}">
+                            {{ rb.title }}{% if rb.short_label and rb.short_label != rb.title %} ({{ rb.short_label }}){% endif %}
+                        </span>
+                        {% endif %}
+                        {% if row.tx_counts %}
+                        <span class="text-slate-400">{{ row.tx_counts.buy_count }}B · {{ row.tx_counts.sell_count }}S{% if row.tx_counts.rebalanced_sell_count %} ({{ row.tx_counts.rebalanced_sell_count }}R){% endif %}</span>
+                        {% endif %}
+                    </div>
+                </div>
+                <div class="text-right shrink-0">
+                    <p class="text-sm font-extrabold text-white font-mono">{{ row.current_value | compact_currency(display_currency) }}</p>
+                    <p class="text-[11px] font-bold font-mono {% if row.gain_loss >= 0 %}text-emerald-400{% else %}text-rose-400{% endif %}">
+                        {% if row.gain_loss >= 0 %}+{% endif %}{{ row.gain_loss | compact_currency(display_currency) }} ({{ "%.1f"|format(row.gain_loss_pct) }}%)
+                    </p>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-3 gap-2 pt-2 border-t border-slate-800/70 text-[11px]">
+                <div>
+                    <p class="text-slate-500">Invested</p>
+                    <p class="font-mono font-semibold text-slate-200">{{ row.invested | compact_currency(display_currency) }}</p>
+                </div>
+                <div>
+                    <p class="text-slate-500">{% if row.asset.holding_type == 'investment' %}Units / Avg{% else %}Realized{% endif %}</p>
+                    <p class="font-mono font-semibold text-slate-200">
+                        {% if row.asset.holding_type == 'investment' %}{{ "%.2f"|format(row.units) }}{% else %}{{ row.realized_pl | compact_currency(display_currency) }}{% endif %}
+                    </p>
+                </div>
+                <div class="text-right">
+                    <p class="text-slate-500">XIRR</p>
+                    <p class="font-mono font-bold {% if row.lifetime_xirr is not none and row.lifetime_xirr >= 0 %}text-emerald-400{% else %}text-slate-300{% endif %}">
+                        {{ ("%.1f%%"|format(row.lifetime_xirr)) if row.lifetime_xirr is not none else 'N/A' }}
+                    </p>
+                </div>
+            </div>
+
+            {% if row.value_analysis %}
+            <div class="pt-2 border-t border-slate-800/70 flex items-center justify-between text-[11px]">
+                <span class="text-slate-400">IV: <strong class="text-white">{{ row.value_analysis.intrinsic_value | compact_currency(category.currency_code) }}</strong> · CAGR {{ "%.1f"|format(row.value_analysis.projected_cagr) }}%</span>
+                <span class="px-2 py-0.5 rounded-md font-bold {% if row.value_analysis.is_undervalued %}bg-emerald-500/15 text-emerald-400{% else %}bg-rose-500/15 text-rose-400{% endif %}">
+                    MoS {{ "%.1f"|format(row.value_analysis.margin_of_safety) }}%
+                </span>
+            </div>
+            {% endif %}
+        </a>
+        {% endmacro %}
+
+        {% if group_by == 'subcategory' and grouped_active %}
+        <div class="space-y-6">
+            {% for g in grouped_active %}
+            <div class="space-y-3">
+                <div class="flex items-center justify-between pb-1.5 border-b border-slate-800">
+                    <div class="flex items-center gap-2">
+                        <span class="text-sm font-bold text-indigo-300">{{ g.name }}</span>
+                        <span class="text-xs text-slate-500">({{ g.rows|length }})</span>
+                        {% if g.target_allocation > 0 %}
+                        <span class="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-semibold">Target {{ "%.1f"|format(g.target_allocation) }}%</span>
+                        {% endif %}
+                    </div>
+                    <span class="text-xs font-mono font-bold text-white">{{ g.total_value | compact_currency(display_currency) }}</span>
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                    {% for row in g.rows %}{{ render_asset_card(row) }}{% endfor %}
+                </div>
+            </div>
+            {% endfor %}
         </div>
+        {% else %}
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            {% for row in active_rows %}
+                {{ render_asset_card(row) }}
+            {% else %}
+                {% if sold_count == 0 %}
+                <p class="col-span-full py-6 text-center text-xs text-slate-500">No active assets assigned to this category yet.</p>
+                {% endif %}
+            {% endfor %}
+        </div>
+        {% endif %}
+
+        {% if sold_rows %}
+        <div id="soldOffCardsContainer" class="pt-4 border-t border-slate-800/80 space-y-3 hidden">
+            <h4 class="text-xs font-bold uppercase tracking-wider text-slate-400">Sold-Off &amp; Closed Holdings ({{ sold_rows|length }})</h4>
+            <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                {% for row in sold_rows %}{{ render_asset_card(row) }}{% endfor %}
+            </div>
+        </div>
+        {% endif %}
     </div>
 
 </div>
@@ -427,9 +639,15 @@
                 Assets in this category held longer than the LTCG duration qualify for Long Term Capital Gains (LTCG). Shorter durations qualify as STCG.
             </p>
 
-            <div class="flex items-center space-x-2 pt-1">
-                <input type="checkbox" id="edit_cat_is_individual_equity" name="is_individual_equity" class="rounded bg-slate-950 border-slate-800 text-indigo-600 focus:ring-0">
-                <label for="edit_cat_is_individual_equity" class="font-semibold text-slate-300">Is Individual Equity Category</label>
+            <div class="grid grid-cols-2 gap-3 pt-1">
+                <label class="flex items-center space-x-2 font-semibold text-slate-300">
+                    <input type="checkbox" id="edit_cat_is_individual_equity" name="is_individual_equity" onchange="if(this.checked) document.getElementById('edit_cat_is_bank').checked=false;" class="rounded bg-slate-950 border-slate-800 text-indigo-600 focus:ring-0">
+                    <span>Individual Equity</span>
+                </label>
+                <label class="flex items-center space-x-2 font-semibold text-emerald-300">
+                    <input type="checkbox" id="edit_cat_is_bank" name="is_bank" onchange="if(this.checked) document.getElementById('edit_cat_is_individual_equity').checked=false;" class="rounded bg-slate-950 border-slate-800 text-emerald-600 focus:ring-0">
+                    <span>Bank Category</span>
+                </label>
             </div>
 
             <div class="pt-3 border-t border-slate-800 flex items-center justify-between">
@@ -500,6 +718,202 @@
         </form>
     </div>
 </div>
+
+<!-- SUBCATEGORY & ASSET TARGET ALLOCATION DRIFT MODAL -->
+<div id="subcatDriftModal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-3xl max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-5">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+            <div>
+                <h3 class="font-bold text-base text-white flex items-center gap-2">
+                    <i class="fa-solid fa-scale-balanced text-sky-400 text-sm"></i>
+                    <span>Subcategory &amp; Asset Allocation Drift Analysis</span>
+                </h3>
+                <p class="text-xs text-slate-400 mt-0.5">Configure Subcategory &amp; Asset target weights and review drift vs actual allocation.</p>
+            </div>
+            <div class="flex items-center gap-3">
+                <span class="px-2.5 py-1 rounded-full text-[11px] font-bold {% if is_subcat_target_valid %}bg-emerald-500/15 text-emerald-400{% else %}bg-amber-500/15 text-amber-400{% endif %}">
+                    Subcat Sum: {{ "%.1f"|format(subcat_target_sum) }}%
+                </span>
+                <button onclick="document.getElementById('subcatDriftModal').classList.add('hidden')" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+        </div>
+
+        <form method="POST" action="{{ url_for('categories.save_subcategory_targets', cat_id=category.id) }}" class="space-y-4 text-xs">
+            {% for g in subcat_drift_groups %}
+            <div class="p-4 rounded-2xl bg-slate-950/70 border border-slate-800 space-y-3">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                        <p class="font-bold text-sm text-white">{{ g.name }}</p>
+                        <p class="text-[11px] text-slate-400">
+                            Value: {{ g.value_inr | currency('INR') }} · Actual: <strong class="text-indigo-300">{{ "%.1f"|format(g.actual_pct) }}%</strong>
+                            · Drift: <strong class="{% if g.drift_pct|abs <= 2 %}text-emerald-400{% elif g.drift_pct > 0 %}text-rose-400{% else %}text-amber-400{% endif %}">{{ "%+.1f"|format(g.drift_pct) }}%</strong>
+                            ({{ "%+.0f"|format(g.drift_amount_inr) | replace('+','+') }})
+                        </p>
+                    </div>
+                    {% if g.id != 0 %}
+                    <div class="flex items-center gap-1.5">
+                        <label class="text-slate-400">Subcat Target %:</label>
+                        <input type="number" step="0.1" name="subcat_target_{{ g.id }}" value="{{ g.target_pct }}" class="w-20 px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-right font-mono font-bold text-white">
+                    </div>
+                    {% endif %}
+                </div>
+
+                {% if g.assets %}
+                <div class="space-y-1.5 pt-2 border-t border-slate-800/70">
+                    {% for item in g.assets %}
+                    <div class="flex items-center justify-between gap-2 text-[11px]">
+                        <span class="text-slate-300 truncate">{{ item.asset.name }} <span class="text-slate-500">({{ "%.1f"|format(item.cat_pct) }}% of cat)</span></span>
+                        <div class="flex items-center gap-2 shrink-0">
+                            <span class="font-mono {% if item.drift_pct|abs <= 1.5 %}text-emerald-400{% elif item.drift_pct > 0 %}text-rose-400{% else %}text-amber-400{% endif %}">{{ "%+.1f"|format(item.drift_pct) }}%</span>
+                            <input type="number" step="0.1" name="asset_target_{{ item.asset.id }}" value="{{ item.target_pct }}" class="w-16 px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-right font-mono text-white" title="Target % within Category">
+                        </div>
+                    </div>
+                    {% endfor %}
+                </div>
+                {% endif %}
+            </div>
+            {% else %}
+            <p class="text-xs text-slate-500 text-center py-6">No subcategories or active assets yet.</p>
+            {% endfor %}
+
+            <div class="pt-3 border-t border-slate-800 flex justify-end gap-2">
+                <button type="button" onclick="document.getElementById('subcatDriftModal').classList.add('hidden')" class="px-4 py-2 bg-slate-800 text-slate-300 rounded-xl font-semibold">Close</button>
+                <button type="submit" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl font-semibold">Save Target Weights</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- CMP API CONFIGURATION MODAL -->
+<div id="cmpConfigModal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-2xl max-h-[92vh] overflow-y-auto p-6 shadow-2xl space-y-4">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+            <h3 class="font-bold text-base text-white flex items-center gap-2">
+                <i class="fa-solid fa-plug text-amber-400 text-sm"></i>
+                <span>Configure CMP Auto-Update API</span>
+            </h3>
+            <button onclick="document.getElementById('cmpConfigModal').classList.add('hidden')" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+
+        <div class="flex flex-wrap gap-2 text-xs">
+            <span class="text-slate-400 py-1">Presets:</span>
+            <button type="button" onclick="applyCmpPreset('yahoo')" class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-indigo-600 text-slate-200 font-semibold transition">Yahoo Finance</button>
+            <button type="button" onclick="applyCmpPreset('mfapi')" class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-indigo-600 text-slate-200 font-semibold transition">MFAPI.in (Mutual Funds)</button>
+        </div>
+
+        {% set cc = category.cmp_config or {} %}
+        <form method="POST" action="{{ url_for('cmp_updater.save_category_config', cat_id=category.id) }}" class="space-y-3 text-xs">
+            <label class="flex items-center gap-2 text-slate-200 font-semibold">
+                <input type="checkbox" name="is_enabled" id="cmp_is_enabled" value="1" {% if cc.is_enabled %}checked{% endif %} class="rounded">
+                <span>Enable Auto CMP Updater for {{ category.name }}</span>
+            </label>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-slate-400 mb-1">Provider Name</label>
+                    <input type="text" name="provider_name" id="cmp_provider_name" value="{{ cc.provider_name or '' }}" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white">
+                </div>
+                <div>
+                    <label class="block text-slate-400 mb-1">Symbol Placeholder</label>
+                    <input type="text" name="symbol_placeholder" id="cmp_symbol_placeholder" value="{{ cc.symbol_placeholder or '{symbol}' }}" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white font-mono">
+                </div>
+                <div class="sm:col-span-2">
+                    <label class="block text-slate-400 mb-1">Base URL (HTTPS only; use {symbol})</label>
+                    <input type="text" name="base_url" id="cmp_base_url" value="{{ cc.base_url or '' }}" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white font-mono">
+                </div>
+                <div>
+                    <label class="block text-slate-400 mb-1">CMP JSON Path</label>
+                    <input type="text" name="cmp_json_path" id="cmp_json_path" value="{{ cc.cmp_json_path or '' }}" placeholder="chart.result[0].meta.regularMarketPrice" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white font-mono">
+                </div>
+                <div>
+                    <label class="block text-slate-400 mb-1">Date JSON Path</label>
+                    <input type="text" name="date_json_path" id="cmp_date_json_path" value="{{ cc.date_json_path or '' }}" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white font-mono">
+                </div>
+                <div>
+                    <label class="block text-slate-400 mb-1">Currency JSON Path</label>
+                    <input type="text" name="currency_json_path" id="cmp_currency_json_path" value="{{ cc.currency_json_path or '' }}" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white font-mono">
+                </div>
+                <div>
+                    <label class="block text-slate-400 mb-1">Date Format (e.g. dd-MM-yyyy)</label>
+                    <input type="text" name="date_format" id="cmp_date_format" value="{{ cc.date_format or '' }}" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white font-mono">
+                </div>
+                <div>
+                    <label class="block text-slate-400 mb-1">Headers JSON</label>
+                    <textarea name="headers_json" id="cmp_headers_json" rows="2" class="w-full px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-white font-mono">{{ cc.headers_json or '{}' }}</textarea>
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                    <div>
+                        <label class="block text-slate-400 mb-1">Timeout (s)</label>
+                        <input type="number" min="3" max="60" name="timeout_seconds" id="cmp_timeout_seconds" value="{{ cc.timeout_seconds or 15 }}" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white">
+                    </div>
+                    <div>
+                        <label class="block text-slate-400 mb-1">Retries (0-3)</label>
+                        <input type="number" min="0" max="3" name="retry_count" id="cmp_retry_count" value="{{ cc.retry_count if cc.retry_count is defined else 1 }}" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Live Test Connection Strip -->
+            <div class="p-3 rounded-xl bg-slate-950 border border-slate-800 space-y-2">
+                <div class="flex items-center gap-2">
+                    <input type="text" id="cmp_test_symbol" placeholder="Sample symbol (e.g. RELIANCE.NS or 122639)" class="flex-1 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white font-mono">
+                    <button type="button" onclick="testCmpConfig()" class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold">Test API</button>
+                </div>
+                <div id="cmp_test_result" class="hidden text-[11px] p-2 rounded bg-slate-900 text-slate-300 font-mono"></div>
+            </div>
+
+            <div class="pt-2 border-t border-slate-800 flex justify-end gap-2">
+                <button type="button" onclick="document.getElementById('cmpConfigModal').classList.add('hidden')" class="px-4 py-2 bg-slate-800 text-slate-300 rounded-xl font-semibold">Cancel</button>
+                <button type="submit" class="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl font-semibold">Save CMP Config</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- BULK CMP AUTO-FETCH MODAL -->
+<div id="bulkCmpModal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-3xl max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-4">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+            <div>
+                <h3 class="font-bold text-base text-white flex items-center gap-2">
+                    <i class="fa-solid fa-arrows-rotate text-emerald-400 text-sm"></i>
+                    <span>Bulk CMP Auto-Update — {{ category.name }}</span>
+                </h3>
+                <p class="text-xs text-slate-400 mt-0.5">Fetches live prices for all active assets with External CMP Symbols (or Tickers).</p>
+            </div>
+            <button onclick="document.getElementById('bulkCmpModal').classList.add('hidden')" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark"></i></button>
+        </div>
+
+        <div class="flex items-center justify-between">
+            <button type="button" id="btnRunBulkFetch" onclick="runBulkCmpFetch()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">
+                <i class="fa-solid fa-cloud-arrow-down mr-1"></i> Fetch Live Prices Now
+            </button>
+            <span id="bulkCmpStatus" class="text-xs text-slate-400"></span>
+        </div>
+
+        <div id="bulkCmpTableWrap" class="hidden overflow-x-auto">
+            <table class="w-full text-left text-xs border-collapse">
+                <thead>
+                    <tr class="text-[11px] uppercase text-slate-400 border-b border-slate-800">
+                        <th class="py-2 px-2"><input type="checkbox" id="bulkSelectAll" checked onchange="document.querySelectorAll('.bulk-cmp-chk').forEach(c=>{if(!c.disabled) c.checked=this.checked;})"></th>
+                        <th class="py-2 px-2">Asset</th>
+                        <th class="py-2 px-2">Symbol</th>
+                        <th class="py-2 px-2 text-right">Old CMP</th>
+                        <th class="py-2 px-2 text-right">New CMP</th>
+                        <th class="py-2 px-2 text-right">Change</th>
+                        <th class="py-2 px-2">Status</th>
+                    </tr>
+                </thead>
+                <tbody id="bulkCmpTbody" class="divide-y divide-slate-800/70"></tbody>
+            </table>
+        </div>
+
+        <div class="pt-3 border-t border-slate-800 flex justify-end gap-2">
+            <button type="button" onclick="document.getElementById('bulkCmpModal').classList.add('hidden')" class="px-4 py-2 bg-slate-800 text-slate-300 rounded-xl text-xs font-semibold">Close</button>
+            <button type="button" id="btnApplyBulkCmp" onclick="applySelectedBulkCmp()" class="hidden px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-semibold">Apply Selected Updates</button>
+        </div>
+    </div>
+</div>
 {% endblock %}
 
 {% block scripts %}
@@ -513,6 +927,8 @@
         document.getElementById('edit_cat_ltcg_threshold_months').value = (cat.ltcg_threshold_months || 12).toString();
         document.getElementById('edit_cat_last_inr_exchange_rate').value = cat.last_inr_exchange_rate || 1.0;
         document.getElementById('edit_cat_is_individual_equity').checked = !!cat.is_individual_equity;
+        const bankChk = document.getElementById('edit_cat_is_bank');
+        if (bankChk) bankChk.checked = !!cat.is_bank;
 
         document.getElementById('editCatForm').action = '/categories/edit/' + cat.id;
         document.getElementById('editCatModal').classList.remove('hidden');
@@ -695,12 +1111,14 @@
     function filterCategoryAssets() {
         const query = (document.getElementById('catAssetSearchInput')?.value || '').trim().toLowerCase();
         const showSold = document.getElementById('toggleSoldOffCat')?.checked || false;
+        const soldBox = document.getElementById('soldOffCardsContainer');
+        if (soldBox) soldBox.classList.toggle('hidden', !showSold);
 
         const rows = document.querySelectorAll('.cat-asset-row');
         rows.forEach(row => {
             const text = row.textContent.toLowerCase();
             const isSoldOff = row.classList.contains('is-sold-off-row');
-            
+
             let matchesSearch = !query || text.includes(query);
             let matchesSold = !isSoldOff || showSold;
 
@@ -712,11 +1130,6 @@
                 row.setAttribute('data-filtered-out', 'true');
             }
         });
-
-        const table = document.getElementById('catAssetsTable');
-        if (table && typeof paginateTable === 'function') {
-            paginateTable(table.id, 10);
-        }
     }
     window.filterCategoryAssets = filterCategoryAssets;
     window.toggleSoldOffAssetsInCat = filterCategoryAssets;
@@ -969,5 +1382,123 @@
 
     initCategoryPieCharts();
     initCategoryGrowthTimelineChart();
+
+    const CMP_PRESETS_DATA = {{ cmp_presets | tojson }};
+    function openSubcatDriftModal() { document.getElementById('subcatDriftModal')?.classList.remove('hidden'); }
+    function openCmpConfigModal() { document.getElementById('cmpConfigModal')?.classList.remove('hidden'); }
+    function openBulkCmpModal() { document.getElementById('bulkCmpModal')?.classList.remove('hidden'); }
+
+    function applyCmpPreset(key) {
+        const p = CMP_PRESETS_DATA[key];
+        if (!p) return;
+        document.getElementById('cmp_is_enabled').checked = !!p.is_enabled;
+        document.getElementById('cmp_provider_name').value = p.provider_name || '';
+        document.getElementById('cmp_base_url').value = p.base_url || '';
+        document.getElementById('cmp_symbol_placeholder').value = p.symbol_placeholder || '{symbol}';
+        document.getElementById('cmp_cmp_json_path').value = p.cmp_json_path || '';
+        document.getElementById('cmp_date_json_path').value = p.date_json_path || '';
+        document.getElementById('cmp_currency_json_path').value = p.currency_json_path || '';
+        document.getElementById('cmp_date_format').value = p.date_format || '';
+        document.getElementById('cmp_headers_json').value = p.headers_json || '{}';
+        document.getElementById('cmp_timeout_seconds').value = p.timeout_seconds || 15;
+        document.getElementById('cmp_retry_count').value = p.retry_count ?? 1;
+    }
+
+    async function testCmpConfig() {
+        const resBox = document.getElementById('cmp_test_result');
+        resBox.classList.remove('hidden');
+        resBox.textContent = 'Testing endpoint...';
+        const payload = {
+            sample_symbol: document.getElementById('cmp_test_symbol').value.trim(),
+            base_url: document.getElementById('cmp_base_url').value.trim(),
+            symbol_placeholder: document.getElementById('cmp_symbol_placeholder').value.trim(),
+            cmp_json_path: document.getElementById('cmp_cmp_json_path').value.trim(),
+            date_json_path: document.getElementById('cmp_date_json_path').value.trim(),
+            currency_json_path: document.getElementById('cmp_currency_json_path').value.trim(),
+            date_format: document.getElementById('cmp_date_format').value.trim(),
+            headers_json: document.getElementById('cmp_headers_json').value.trim(),
+            timeout_seconds: document.getElementById('cmp_timeout_seconds').value,
+            retry_count: document.getElementById('cmp_retry_count').value,
+        };
+        const r = await fetch('/cmp/category/{{ category.id }}/test', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify(payload)
+        });
+        const d = await r.json();
+        if (d.success) {
+            resBox.textContent = `HTTP ${d.status_code} · Price: ${d.price} (${d.currency || 'N/A'}) · Date: ${d.price_date_str || 'N/A'}`;
+            resBox.className = 'text-[11px] p-2 rounded bg-emerald-950/60 border border-emerald-500/30 text-emerald-300 font-mono';
+        } else {
+            resBox.textContent = `FAILED: ${d.error || 'Unknown error'}`;
+            resBox.className = 'text-[11px] p-2 rounded bg-rose-950/60 border border-rose-500/30 text-rose-300 font-mono';
+        }
+    }
+
+    let _bulkCmpItems = [];
+    async function runBulkCmpFetch() {
+        const st = document.getElementById('bulkCmpStatus');
+        const btn = document.getElementById('btnRunBulkFetch');
+        btn.disabled = true;
+        st.textContent = 'Fetching live quotes...';
+        try {
+            const res = await fetch('/cmp/category/{{ category.id }}/bulk-fetch', { method: 'POST', headers: {'Content-Type': 'application/json'} });
+            const d = await res.json();
+            if (!d.success) {
+                st.textContent = d.error || 'Failed to bulk fetch.';
+                btn.disabled = false;
+                return;
+            }
+            _bulkCmpItems = d.items || [];
+            const tbody = document.getElementById('bulkCmpTbody');
+            tbody.innerHTML = _bulkCmpItems.map((it, idx) => {
+                const ok = it.status === 'success';
+                const chg = ok ? `${it.diff >= 0 ? '+' : ''}${Number(it.diff_pct).toFixed(2)}%` : '—';
+                const chgCls = ok ? (it.diff >= 0 ? 'text-emerald-400' : 'text-rose-400') : 'text-slate-500';
+                return `<tr class="hover:bg-slate-950/40">
+                    <td class="py-2 px-2"><input type="checkbox" class="bulk-cmp-chk" data-idx="${idx}" ${ok ? 'checked' : 'disabled'}></td>
+                    <td class="py-2 px-2 font-semibold text-white">${it.name}</td>
+                    <td class="py-2 px-2 font-mono text-slate-300">${it.symbol || '—'}</td>
+                    <td class="py-2 px-2 text-right font-mono text-slate-400">${Number(it.old_price || 0).toFixed(2)}</td>
+                    <td class="py-2 px-2 text-right font-mono font-bold text-white">${ok ? Number(it.new_price).toFixed(2) : '—'}</td>
+                    <td class="py-2 px-2 text-right font-mono ${chgCls}">${chg}</td>
+                    <td class="py-2 px-2 ${ok ? 'text-emerald-400' : 'text-amber-400'}">${ok ? ('OK ' + (it.price_date_str || '')) : (it.error || it.status)}</td>
+                </tr>`;
+            }).join('');
+            document.getElementById('bulkCmpTableWrap').classList.remove('hidden');
+            const okCount = _bulkCmpItems.filter(x => x.status === 'success').length;
+            st.textContent = `Fetched ${_bulkCmpItems.length} asset(s): ${okCount} succeeded.`;
+            document.getElementById('btnApplyBulkCmp').classList.toggle('hidden', okCount === 0);
+        } catch (err) {
+            st.textContent = 'Error: ' + err;
+        }
+        btn.disabled = false;
+    }
+
+    async function applySelectedBulkCmp() {
+        const updates = [];
+        document.querySelectorAll('.bulk-cmp-chk:checked').forEach(chk => {
+            const it = _bulkCmpItems[parseInt(chk.getAttribute('data-idx'))];
+            if (it && it.status === 'success') {
+                updates.push({ asset_id: it.asset_id, price: it.new_price, price_date_iso: it.price_date_iso });
+            }
+        });
+        if (!updates.length) return;
+        const res = await fetch('/cmp/category/{{ category.id }}/bulk-apply', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ updates })
+        });
+        const d = await res.json();
+        if (d.success) {
+            document.getElementById('bulkCmpModal').classList.add('hidden');
+            if (typeof loadSpaPage === 'function') loadSpaPage(window.location.href, false);
+            else window.location.reload();
+        }
+    }
+
+    if (new URLSearchParams(window.location.search).get('open_drift') === '1') {
+        openSubcatDriftModal();
+    }
 </script>
 {% endblock %}

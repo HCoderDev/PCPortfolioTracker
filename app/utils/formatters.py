@@ -47,3 +47,30 @@ def format_number(val: float, decimals: int = 2) -> str:
     if val is None:
         return "0.00"
     return f"{val:,.{decimals}f}"
+
+
+def format_compact_currency(val: float, currency_code: str = "INR") -> str:
+    """Format currency values in compact Indian (Cr/L/K) or International (B/M/K) notation."""
+    if val is None:
+        val = 0.0
+    sign = "-" if val < 0 else ""
+    abs_val = abs(float(val))
+    code = (currency_code or "INR").upper()
+    symbol = "₹" if code == "INR" else ("$" if code == "USD" else f"{code} ")
+
+    if code == "INR":
+        if abs_val >= 1e7:
+            return f"{sign}{symbol}{abs_val / 1e7:.2f} Cr"
+        if abs_val >= 1e5:
+            return f"{sign}{symbol}{abs_val / 1e5:.2f} L"
+        if abs_val >= 1e3:
+            return f"{sign}{symbol}{abs_val / 1e3:.2f} K"
+        return f"{sign}{symbol}{abs_val:.0f}"
+    else:
+        if abs_val >= 1e9:
+            return f"{sign}{symbol}{abs_val / 1e9:.2f} B"
+        if abs_val >= 1e6:
+            return f"{sign}{symbol}{abs_val / 1e6:.2f} M"
+        if abs_val >= 1e3:
+            return f"{sign}{symbol}{abs_val / 1e3:.2f} K"
+        return f"{sign}{symbol}{abs_val:.2f}"

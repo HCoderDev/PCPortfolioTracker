@@ -320,3 +320,251 @@ class FifoService:
                     ))
 
         return FifoTaxResult(active_lots, realized_trades)
+
+    @staticmethod
+    def formatted_holding_duration(days: int) -> str:
+        days = max(0, int(days or 0))
+        if days < 30:
+            return f"{days}d"
+        if days < 365:
+            months = days // 30
+            rem_days = days % 30
+            return f"{months}mo {rem_days}d" if rem_days > 0 else f"{months}mo"
+        years = days // 365
+        months = (days % 365) // 30
+        return f"{years}yr {months}mo" if months > 0 else f"{years}yr"
+
+    @staticmethod
+    def detailed_fifo_breakdown(asset: dict, transactions: list, category_exchange_rate: float = 1.0) -> dict:
+        """
+        Compute per-transaction FIFO breakdown for MarketAssetDetailView & sale-time tax classification.
+        Returns dict keyed by tx['id'] with buy_status, remaining_units, sold_units, matched_buy_lots,
+        held_unrealized_pl, sold_realized_pl, sold_holding_duration_text, etc.
+        """
+        sorted_txs = sorted(transactions, key=lambda x: (x['date'], x.get('created_at') or x['date'], x.get('id', 0)))
+        curr_price = float(asset.get('current_price') or 0.0)
+        buy_lots = []
+        tx_details = {}
+
+        for tx in sorted_txs:
+            tx_id = tx.get('id')
+            tx_type = tx.get('type', 'BUY').upper()
+            tx_rate = tx.get('inr_exchange_rate') if tx.get('inr_exchange_rate') is not None else category_exchange_rate
+            if tx_type == 'BUY':
+                units = float(tx.get('units') or 0.0)
+                price = float(tx.get('price_per_unit') or 0.0)
+                lot_entry = {
+                    'tx_id': tx_id,
+                    'date': tx['date'],
+                    'original_units': units,
+                    'remaining_units': units,
+                    'buy_price': price,
+                    'buy_rate': tx_rate,
+                    'matched_sales': [],
+                    'sold_realized_pl': 0.0,
+                    'sold_realized_pl_inr': 0.0,
+                }
+                buy_lots.append(lot_entry)
+                tx_details[tx_id] = {
+                    'tx_id': tx_id,
+                    'type': 'BUY',
+                    'buy_status': 'fullyHeld',
+                    'buy_status_label': '100% Held',
+                    'original_units': units,
+                    'remaining_units': units,
+                    'sold_units': 0.0,
+                    'held_unrealized_pl': (curr_price - price) * units,
+                    'sold_realized_pl': 0.0,
+                    'sold_realized_pl_inr': 0.0,
+                    'matched_buy_lots': lot_entry['matched_sales'],
+                    'sold_holding_duration_text': '',
+                }
+            elif tx_type == 'SELL':
+                units_to_sell = float(tx.get('units') or 0.0)
+                sell_price = float(tx.get('price_per_unit') or 0.0)
+                matched = []
+                sell_realized = 0.0
+                sell_realized_inr = 0.0
+
+                for lot in buy_lots:
+                    if units_to_sell <= 1e-9:
+                        break
+                    if lot['remaining_units'] > 1e-9:
+                        taken = min(units_to_sell, lot['remaining_units'])
+                        gain = (sell_price - lot['buy_price']) * taken
+                        gain_inr = (sell_price * tx_rate - lot['buy_price'] * lot['buy_rate']) * taken
+                        held_days = max(0, (tx['date'] - lot['date']).days)
+                        match_info = {
+                            'buy_tx_id': lot['tx_id'],
+                            'sell_tx_id': tx_id,
+                            'buy_date': lot['date'],
+                            'sell_date': tx['date'],
+                            'units_taken': taken,
+                            'buy_price': lot['buy_price'],
+                            'sell_price': sell_price,
+                            'realized_gain': gain,
+                            'realized_gain_inr': gain_inr,
+                            'holding_days': held_days,
+                            'holding_duration_text': FifoService.formatted_holding_duration(held_days),
+                        }
+                        matched.append(match_info)
+                        lot['matched_sales'].append(match_info)
+                        lot['remaining_units'] -= taken
+                        lot['sold_realized_pl'] += gain
+                        lot['sold_realized_pl_inr'] += gain_inr
+                        sell_realized += gain
+                        sell_realized_inr += gain_inr
+                        units_to_sell -= taken
+
+                tx_details[tx_id] = {
+                    'tx_id': tx_id,
+                    'type': 'SELL',
+                    'realized_pl': sell_realized,
+                    'realized_pl_inr': sell_realized_inr,
+                    'matched_buy_lots': matched,
+                }
+
+        # Finalize buy statuses after all sales are processed
+        for lot in buy_lots:
+            det = tx_details.get(lot['tx_id'])
+            if not det:
+                continue
+            rem = max(0.0, lot['remaining_units'])
+            orig = lot['original_units']
+            sold = max(0.0, orig - rem)
+            det['remaining_units'] = rem
+            det['sold_units'] = sold
+            det['held_unrealized_pl'] = (curr_price - lot['buy_price']) * rem
+            det['sold_realized_pl'] = lot['sold_realized_pl']
+            det['sold_realized_pl_inr'] = lot['sold_realized_pl_inr']
+
+            if rem <= 1e-6:
+                det['buy_status'] = 'fullySold'
+                det['buy_status_label'] = 'Sold Out'
+            elif sold > 1e-6:
+                det['buy_status'] = 'partiallySold'
+                det['buy_status_label'] = 'Partially Sold'
+            else:
+                det['buy_status'] = 'fullyHeld'
+                det['buy_status_label'] = '100% Held'
+
+            if lot['matched_sales']:
+                total_u = sum(m['units_taken'] for m in lot['matched_sales'])
+                avg_days = int(sum(m['holding_days'] * m['units_taken'] for m in lot['matched_sales']) / total_u) if total_u > 0 else lot['matched_sales'][0]['holding_days']
+                det['sold_holding_duration_text'] = FifoService.formatted_holding_duration(avg_days)
+
+        return tx_details
+
+    HOLDING_AGE_BUCKETS = [
+        {'id': 'under1Y', 'label': '< 1 year', 'short_label': '<1Y', 'color': '#FF453A', 'min_y': -1.0, 'max_y': 1.0, 'is_long_term': False},
+        {'id': 'y1To2', 'label': '1–2 years', 'short_label': '1–2Y', 'color': '#FF9F0A', 'min_y': 1.0, 'max_y': 2.0, 'is_long_term': False},
+        {'id': 'y2To3', 'label': '2–3 years', 'short_label': '2–3Y', 'color': '#FFD60A', 'min_y': 2.0, 'max_y': 3.0, 'is_long_term': False},
+        {'id': 'y3To4', 'label': '3–4 years', 'short_label': '3–4Y', 'color': '#64D2FF', 'min_y': 3.0, 'max_y': 4.0, 'is_long_term': False},
+        {'id': 'y4To5', 'label': '4–5 years', 'short_label': '4–5Y', 'color': '#0A84FF', 'min_y': 4.0, 'max_y': 5.0, 'is_long_term': False},
+        {'id': 'y5To7', 'label': '5–7 years', 'short_label': '5–7Y', 'color': '#5E5CE6', 'min_y': 5.0, 'max_y': 7.0, 'is_long_term': True},
+        {'id': 'y7To10', 'label': '7–10 years', 'short_label': '7–10Y', 'color': '#BF5AF2', 'min_y': 7.0, 'max_y': 10.0, 'is_long_term': True},
+        {'id': 'over10Y', 'label': '10+ years', 'short_label': '10Y+', 'color': '#30D158', 'min_y': 10.0, 'max_y': 1e9, 'is_long_term': True},
+    ]
+
+    @staticmethod
+    def calculate_holding_age_distribution(assets_with_txs: list, rate_map: dict = None, currency_code: str = "INR") -> dict:
+        """
+        Calculate FIFO-based Holding Age Distribution across active unitized lots.
+        Matches iOS HoldingAgeDistributionCard.swift + FifoCalculator.swift (ecbaed3 / a5801a1).
+        assets_with_txs: list of (asset_dict, transactions_list)
+        """
+        now_dt = datetime.now(timezone.utc)
+        buckets = {
+            b['id']: {
+                'id': b['id'],
+                'label': b['label'],
+                'short_label': b['short_label'],
+                'color': b['color'],
+                'is_long_term': b['is_long_term'],
+                'units': 0.0,
+                'value': 0.0,
+                'percentage': 0.0,
+            }
+            for b in FifoService.HOLDING_AGE_BUCKETS
+        }
+
+        total_units = 0.0
+        total_value = 0.0
+
+        for asset, txs in assets_with_txs:
+            if asset.get('holding_type', 'investment') != 'investment':
+                continue
+            rate = (rate_map or {}).get(asset['id'], 1.0)
+            fifo_res = FifoService.calculate(txs)
+            cmp_price = float(asset.get('current_price') or 0.0)
+
+            for lot in fifo_res.holdings:
+                u = float(lot.remaining_units)
+                if u <= 1e-6:
+                    continue
+                days = max(0, (now_dt - lot.date).days)
+                years = days / 365.25
+                val = u * cmp_price * rate
+
+                bucket_id = 'over10Y'
+                for b in FifoService.HOLDING_AGE_BUCKETS:
+                    if b['min_y'] <= years < b['max_y']:
+                        bucket_id = b['id']
+                        break
+
+                buckets[bucket_id]['units'] += u
+                buckets[bucket_id]['value'] += val
+                total_units += u
+                total_value += val
+
+        if total_units <= 0:
+            return {
+                'has_data': False,
+                'total_units': 0.0,
+                'total_value': 0.0,
+                'long_term_value': 0.0,
+                'long_term_units': 0.0,
+                'long_term_pct': 0.0,
+                'active_buckets': [],
+                'all_buckets': [],
+                'currency_code': currency_code,
+                'caption': '',
+            }
+
+        ordered_buckets = []
+        long_term_value = 0.0
+        long_term_units = 0.0
+
+        for b_def in FifoService.HOLDING_AGE_BUCKETS:
+            b = buckets[b_def['id']]
+            if total_value > 0:
+                b['percentage'] = (b['value'] / total_value) * 100.0
+            else:
+                b['percentage'] = (b['units'] / total_units) * 100.0
+            if b['is_long_term']:
+                long_term_value += b['value']
+                long_term_units += b['units']
+            ordered_buckets.append(b)
+
+        long_term_pct = (long_term_value / total_value * 100.0) if total_value > 0 else (long_term_units / total_units * 100.0)
+        active_buckets = [b for b in ordered_buckets if b['units'] > 1e-6]
+
+        if long_term_pct >= 50.0:
+            caption = f"🏆 {int(round(long_term_pct))}% of your holding is 5+ years old! Exceptional long-term discipline."
+        elif long_term_pct > 0.0:
+            caption = f"🌱 {int(round(long_term_pct))}% is held for over 5 years. Patient holding lets compounding work its magic."
+        else:
+            caption = "⏳ Hold your units for the long term (3–5+ years) to maximize compounding and tax efficiency."
+
+        return {
+            'has_data': True,
+            'total_units': total_units,
+            'total_value': total_value,
+            'long_term_value': long_term_value,
+            'long_term_units': long_term_units,
+            'long_term_pct': long_term_pct,
+            'active_buckets': active_buckets if active_buckets else ordered_buckets,
+            'all_buckets': ordered_buckets,
+            'currency_code': currency_code,
+            'caption': caption,
+        }

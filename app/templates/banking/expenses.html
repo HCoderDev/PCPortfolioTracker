@@ -1,0 +1,282 @@
+{% extends "base.html" %}
+{% block title %}Expenses — iPortfolioTracker{% endblock %}
+{% block header_title %}Expense Tracker{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+    {% include "banking/_subnav.html" %}
+
+    <!-- Period & Filter Toolbar -->
+    <div class="apple-card p-4 space-y-3">
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div class="flex items-center gap-1.5">
+                {% for p, lbl in [('monthly','Monthly'), ('yearly','Yearly'), ('decadely','Decadely (2026+)')] %}
+                <a href="{{ url_for('banking.expenses_dashboard', period=p, year=selected_year, month=selected_month, decade=selected_decade) }}"
+                   class="px-3.5 py-2 rounded-xl text-xs font-semibold transition {% if period == p %}bg-indigo-600 text-white{% else %}bg-slate-900 text-slate-400 hover:text-white{% endif %}">
+                    {{ lbl }}
+                </a>
+                {% endfor %}
+            </div>
+
+            <form method="GET" action="{{ url_for('banking.expenses_dashboard') }}" class="flex flex-wrap items-center gap-2">
+                <input type="hidden" name="period" value="{{ period }}">
+                {% if period == 'monthly' %}
+                <select name="month" class="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white">
+                    {% for m, mname in [(1,'Jan'),(2,'Feb'),(3,'Mar'),(4,'Apr'),(5,'May'),(6,'Jun'),(7,'Jul'),(8,'Aug'),(9,'Sep'),(10,'Oct'),(11,'Nov'),(12,'Dec')] %}
+                    <option value="{{ m }}" {% if selected_month == m %}selected{% endif %}>{{ mname }}</option>
+                    {% endfor %}
+                </select>
+                {% endif %}
+                {% if period in ('monthly', 'yearly') %}
+                <select name="year" class="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white">
+                    {% for y in available_years %}<option value="{{ y }}" {% if selected_year == y %}selected{% endif %}>{{ y }}</option>{% endfor %}
+                </select>
+                {% else %}
+                <select name="decade" class="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white">
+                    {% for d in [2026, 2036] %}<option value="{{ d }}" {% if selected_decade == d %}selected{% endif %}>{{ d }}–{{ d+9 }}</option>{% endfor %}
+                </select>
+                {% endif %}
+                <select name="source" class="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white">
+                    <option value="all">All Sources</option>
+                    {% for s in ['Bank Account', 'Cash in Hand', 'Credit Card', 'External / Unspecified'] %}
+                    <option value="{{ s }}" {% if source_filter == s %}selected{% endif %}>{{ s }}</option>
+                    {% endfor %}
+                </select>
+                <select name="category_id" class="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white">
+                    <option value="all">All Categories</option>
+                    {% for c in all_exp_cats %}<option value="{{ c.id }}" {% if cat_filter == (c.id|string) %}selected{% endif %}>{{ c.name }}</option>{% endfor %}
+                </select>
+                <input type="text" name="q" value="{{ search_q }}" placeholder="Search title/merchant..." class="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white w-36">
+                <button type="submit" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold">Apply</button>
+            </form>
+
+            <div class="flex items-center gap-2">
+                <button type="button" onclick="document.getElementById('manageCatsModal').classList.remove('hidden')" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold">Categories</button>
+                <button type="button" onclick="document.getElementById('addExpenseModal').classList.remove('hidden')" class="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold shadow-lg shadow-amber-600/20">+ Record Expense</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- KPI Row -->
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div class="apple-card p-4">
+            <p class="text-[11px] font-bold uppercase text-slate-400">Total Period Spend</p>
+            <p class="text-2xl font-extrabold text-amber-400 mt-1">₹{{ "{:,.2f}".format(total_spend) }}</p>
+        </div>
+        <div class="apple-card p-4">
+            <p class="text-[11px] font-bold uppercase text-slate-400">Expense Entries</p>
+            <p class="text-2xl font-extrabold text-white mt-1">{{ expenses|length }}</p>
+        </div>
+        <div class="apple-card p-4">
+            <p class="text-[11px] font-bold uppercase text-slate-400">Average Transaction</p>
+            <p class="text-2xl font-extrabold text-sky-400 mt-1">₹{{ "{:,.2f}".format(avg_tx) }}</p>
+        </div>
+    </div>
+
+    <!-- Trend Chart + Category Budgets + Source Breakdown -->
+    <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div class="lg:col-span-2 apple-card p-5">
+            <h3 class="text-sm font-bold text-white mb-3">{{ 'Decade Trend' if period == 'decadely' else ('Monthly Spend Breakdown (' ~ selected_year ~ ')') }}</h3>
+            <div class="h-60"><canvas id="expenseChart"></canvas></div>
+        </div>
+        <div class="apple-card p-5 space-y-4">
+            <div>
+                <h3 class="text-sm font-bold text-white mb-2">By Category &amp; Budgets</h3>
+                <div class="space-y-2.5 max-h-48 overflow-y-auto pr-1">
+                    {% for c in cat_breakdown %}
+                    <div class="text-xs space-y-1">
+                        <div class="flex items-center justify-between">
+                            <span class="flex items-center gap-2 text-white font-medium">
+                                <i class="{{ c.icon }}" style="color: {{ c.color }}"></i>
+                                <span>{{ c.name }} ({{ c.count }})</span>
+                            </span>
+                            <span class="font-bold text-slate-200">₹{{ "{:,.0f}".format(c.total) }}{% if c.budget %} / ₹{{ "{:,.0f}".format(c.budget) }}{% endif %}</span>
+                        </div>
+                        {% if c.budget %}
+                        <div class="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                            <div class="h-full rounded-full {% if c.budget_pct > 100 %}bg-rose-500{% elif c.budget_pct > 80 %}bg-amber-500{% else %}bg-emerald-500{% endif %}" style="width: {{ [c.budget_pct, 100]|min }}%"></div>
+                        </div>
+                        {% endif %}
+                    </div>
+                    {% else %}
+                    <p class="text-xs text-slate-500">No expenses in this period.</p>
+                    {% endfor %}
+                </div>
+            </div>
+            <div class="pt-3 border-t border-slate-800">
+                <h4 class="text-xs font-bold uppercase text-slate-400 mb-2">By Payment Source</h4>
+                <div class="space-y-1 text-xs">
+                    {% for s, amt in src_totals.items() %}
+                    <div class="flex justify-between"><span class="text-slate-300">{{ s }}</span><span class="font-bold text-white">₹{{ "{:,.2f}".format(amt) }}</span></div>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Expense Entries Table -->
+    <div class="apple-card p-5 overflow-x-auto">
+        <table class="w-full text-left border-collapse" data-paginate="15">
+            <thead>
+                <tr class="text-[11px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-800">
+                    <th class="py-2.5 px-3">Date</th>
+                    <th class="py-2.5 px-3">Title &amp; Merchant</th>
+                    <th class="py-2.5 px-3">Category</th>
+                    <th class="py-2.5 px-3">Payment Source</th>
+                    <th class="py-2.5 px-3 text-right">Amount</th>
+                    <th class="py-2.5 px-3 text-right">Action</th>
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-800/70 text-xs">
+                {% for e in expenses %}
+                <tr>
+                    <td class="py-2.5 px-3 text-slate-300">{{ e.expense_date.strftime('%d-%m-%Y') if e.expense_date else '—' }}</td>
+                    <td class="py-2.5 px-3">
+                        <p class="font-bold text-white">{{ e.title }}</p>
+                        {% if e.merchant %}<p class="text-[11px] text-slate-400">{{ e.merchant }}</p>{% endif %}
+                    </td>
+                    <td class="py-2.5 px-3">
+                        <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-slate-800 text-slate-200 font-semibold">
+                            <i class="{{ e.category_fa_icon }}" style="color: {{ e.category_color }}"></i>
+                            <span>{{ e.category_name }}</span>
+                        </span>
+                    </td>
+                    <td class="py-2.5 px-3 text-slate-300">{{ e.payment_source }}{% if e.source_label %} ({{ e.source_label }}){% endif %}</td>
+                    <td class="py-2.5 px-3 text-right font-bold text-amber-400">₹{{ "{:,.2f}".format(e.amount) }}</td>
+                    <td class="py-2.5 px-3 text-right">
+                        <form method="POST" action="{{ url_for('banking.delete_expense', exp_id=e.id) }}" onsubmit="return confirm('Delete expense entry?')">
+                            <button type="submit" class="px-2 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 font-semibold">Del</button>
+                        </form>
+                    </td>
+                </tr>
+                {% else %}
+                <tr><td colspan="6" class="py-6 text-center text-slate-500">No expenses found for selected filters.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Record Expense Modal -->
+<div id="addExpenseModal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div class="apple-card w-full max-w-md p-6 space-y-4 border border-slate-700">
+        <div class="flex items-center justify-between">
+            <h3 class="text-lg font-bold text-white">Record Expense</h3>
+            <button type="button" onclick="document.getElementById('addExpenseModal').classList.add('hidden')" class="text-slate-400 hover:text-white text-lg">&times;</button>
+        </div>
+        <form method="POST" action="{{ url_for('banking.create_expense') }}" class="space-y-3">
+            <div class="grid grid-cols-2 gap-3">
+                <div class="col-span-2">
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Title *</label>
+                    <input type="text" name="title" required class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white" placeholder="Weekly Groceries">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Amount (₹) *</label>
+                    <input type="number" step="0.01" min="0.01" name="amount" required class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Date</label>
+                    <input type="date" name="expense_date" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Category</label>
+                    <select name="expense_category_id" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                        {% for c in exp_cats %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Payment Source</label>
+                    <select name="payment_source" id="exp_src" onchange="toggleExpSourcePickers()" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                        <option value="Bank Account">Bank Account</option>
+                        <option value="Cash in Hand">Cash in Hand</option>
+                        <option value="Credit Card">Credit Card</option>
+                        <option value="External / Unspecified">External / Unspecified</option>
+                    </select>
+                </div>
+            </div>
+            <div id="exp_bank_box">
+                <label class="block text-xs font-semibold text-slate-400 mb-1">Bank Account</label>
+                <select name="bank_account_id" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                    {% for a in accounts if not a.is_cash_in_hand %}<option value="{{ a.id }}">{{ a.display_title }}</option>{% endfor %}
+                </select>
+            </div>
+            <div id="exp_cc_box" class="hidden">
+                <label class="block text-xs font-semibold text-slate-400 mb-1">Credit Card</label>
+                <select name="credit_card_id" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                    {% for c in cards %}<option value="{{ c.id }}">{{ c.display_name }}</option>{% endfor %}
+                </select>
+            </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-400 mb-1">Merchant</label>
+                <input type="text" name="merchant" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+                <button type="button" onclick="document.getElementById('addExpenseModal').classList.add('hidden')" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-sm font-semibold">Cancel</button>
+                <button type="submit" class="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-sm font-semibold">Save Expense</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Manage Expense Categories Modal -->
+<div id="manageCatsModal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div class="apple-card w-full max-w-lg max-h-[85vh] overflow-y-auto p-6 space-y-4 border border-slate-700">
+        <div class="flex items-center justify-between">
+            <h3 class="text-lg font-bold text-white">Expense Categories &amp; Monthly Budgets</h3>
+            <button type="button" onclick="document.getElementById('manageCatsModal').classList.add('hidden')" class="text-slate-400 hover:text-white text-lg">&times;</button>
+        </div>
+        <form method="POST" action="{{ url_for('banking.save_expense_category') }}" class="grid grid-cols-3 gap-2 p-3 rounded-xl bg-slate-900/70 border border-slate-800">
+            <input type="text" name="name" required placeholder="New Category Name" class="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white">
+            <input type="number" step="100" name="monthly_budget" placeholder="Monthly Budget ₹" class="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white">
+            <button type="submit" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold">+ Add</button>
+        </form>
+        <div class="space-y-2">
+            {% for c in all_exp_cats %}
+            <div class="p-2.5 rounded-xl bg-slate-900/50 border border-slate-800 flex items-center justify-between text-xs">
+                <span class="flex items-center gap-2 font-semibold text-white">
+                    <i class="{{ c.fa_icon }}" style="color: {{ c.color_hex }}"></i>
+                    <span>{{ c.name }}</span>
+                </span>
+                <div class="flex items-center gap-2">
+                    <span class="text-slate-400">{{ ('Budget ₹{:,.0f}'.format(c.monthly_budget)) if c.monthly_budget else 'No Budget' }}</span>
+                    <form method="POST" action="{{ url_for('banking.delete_expense_category', cat_id=c.id) }}" onsubmit="return confirm('Delete category {{ c.name|e }}?')">
+                        <button type="submit" class="text-rose-400 hover:text-rose-300 font-semibold">Del</button>
+                    </form>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function toggleExpSourcePickers() {
+    const s = document.getElementById('exp_src').value;
+    document.getElementById('exp_bank_box').classList.toggle('hidden', s !== 'Bank Account');
+    document.getElementById('exp_cc_box').classList.toggle('hidden', s !== 'Credit Card');
+}
+(function() {
+    const el = document.getElementById('expenseChart');
+    if (!el) return;
+    const prev = Chart.getChart(el);
+    if (prev) prev.destroy();
+    new Chart(el, {
+        type: 'bar',
+        data: {
+            labels: {{ chart_labels | tojson }},
+            datasets: [{ label: 'Spend (₹)', data: {{ chart_values | tojson }}, backgroundColor: '#f59e0b', borderRadius: 6 }]
+        },
+        options: {
+            responsive: true, maintainAspectRatio: false,
+            plugins: { legend: { display: false } },
+            scales: {
+                x: { ticks: { color: '#94a3b8', font: { size: 11 } }, grid: { display: false } },
+                y: { ticks: { color: '#94a3b8', font: { size: 11 } }, grid: { color: 'rgba(148,163,184,0.1)' } }
+            }
+        }
+    });
+})();
+</script>
+{% endblock %}

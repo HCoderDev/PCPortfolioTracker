@@ -4,7 +4,14 @@ from app.repositories.category_repository import CategoryRepository
 from app.repositories.asset_repository import AssetRepository
 from app.repositories.currency_repository import CurrencyRepository
 from app.repositories.transaction_repository import TransactionRepository
+from app.repositories.banking_repository import (
+    BankAccountRepository,
+    BankTransactionRepository,
+    FixedDepositRepository,
+    FDInterestRepository,
+)
 from app.services.portfolio_service import PortfolioService
+from app.services.banking_service import BankingCalculator
 
 snapshots_bp = Blueprint('snapshots', __name__)
 
@@ -78,6 +85,72 @@ def create_snapshot():
             'current_value_inr': cat_val_inr,
             'exchange_rate_to_inr': rate,
             'assets': asset_snaps
+        })
+
+    # Include Banking Accounts & Fixed Deposits synthetic category snapshots (c4b7a7f)
+    bank_accounts = BankAccountRepository.get_all(include_archived=False)
+    if bank_accounts:
+        bank_snaps = []
+        b_tot = 0.0
+        for acc in bank_accounts:
+            txs = BankTransactionRepository.get_by_account(acc['id'])
+            bal = BankingCalculator.account_balance(acc, txs)
+            if bal != 0:
+                b_tot += bal
+                bank_snaps.append({
+                    'asset_name': acc['display_title'],
+                    'units': 1.0,
+                    'current_price': bal,
+                    'invested_value': bal,
+                    'current_value': bal,
+                    'invested_value_inr': bal,
+                    'current_value_inr': bal,
+                })
+        if bank_snaps:
+            total_inv_inr += b_tot
+            total_val_inr += b_tot
+            category_snapshots.append({
+                'category_name': 'Bank Accounts',
+                'currency_code': 'INR',
+                'invested_value': b_tot,
+                'current_value': b_tot,
+                'invested_value_inr': b_tot,
+                'current_value_inr': b_tot,
+                'exchange_rate_to_inr': 1.0,
+                'assets': bank_snaps,
+            })
+
+    active_fds = [f for f in FixedDepositRepository.get_all() if f['status'] in ('Active', 'Awaiting Instructions')]
+    if active_fds:
+        fd_snaps = []
+        fd_inv_tot = 0.0
+        fd_val_tot = 0.0
+        for fd in active_fds:
+            ints = FDInterestRepository.get_by_fd(fd['id'])
+            val = BankingCalculator.current_fd_value(fd, ints)
+            prin = float(fd.get('principal_amount') or 0.0)
+            fd_inv_tot += prin
+            fd_val_tot += val
+            fd_snaps.append({
+                'asset_name': fd['fd_name'],
+                'units': 1.0,
+                'current_price': val,
+                'invested_value': prin,
+                'current_value': val,
+                'invested_value_inr': prin,
+                'current_value_inr': val,
+            })
+        total_inv_inr += fd_inv_tot
+        total_val_inr += fd_val_tot
+        category_snapshots.append({
+            'category_name': 'Fixed Deposits',
+            'currency_code': 'INR',
+            'invested_value': fd_inv_tot,
+            'current_value': fd_val_tot,
+            'invested_value_inr': fd_inv_tot,
+            'current_value_inr': fd_val_tot,
+            'exchange_rate_to_inr': 1.0,
+            'assets': fd_snaps,
         })
 
     new_id = SnapshotRepository.create_snapshot(note, total_inv_inr, total_val_inr, category_snapshots)

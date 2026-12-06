@@ -314,11 +314,12 @@
                 <div class="bg-slate-950 p-1 rounded-xl border border-slate-800 flex space-x-1 shrink-0 self-start sm:self-auto">
                     <button type="button" onclick="setInflowPeriod('monthly')" id="btn-period-monthly" class="inflow-period-btn px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 text-white shadow-sm transition">Monthly</button>
                     <button type="button" onclick="setInflowPeriod('yearly')" id="btn-period-yearly" class="inflow-period-btn px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white transition">Yearly</button>
+                    <button type="button" onclick="setInflowPeriod('custom')" id="btn-period-custom" class="inflow-period-btn px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white transition">Custom</button>
                     <button type="button" onclick="setInflowPeriod('lifetime')" id="btn-period-lifetime" class="inflow-period-btn px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white transition">Lifetime</button>
                 </div>
             </div>
 
-            <!-- Month & Year Controls -->
+            <!-- Month & Year & Custom Controls -->
             <div id="inflow-time-controls" class="flex flex-wrap items-center gap-3 pt-2 border-t border-slate-800/60">
                 <div id="inflow-month-container" class="flex items-center space-x-2 text-xs">
                     <label class="text-slate-400 font-medium">Month:</label>
@@ -343,24 +344,36 @@
                     <select id="inflow-year-select" onchange="updateInflowsView()" class="bg-slate-950 border border-slate-800 text-white rounded-xl px-3 py-1.5 font-semibold focus:outline-none focus:border-indigo-500">
                     </select>
                 </div>
+
+                <div id="inflow-custom-container" class="hidden flex flex-wrap items-center gap-2 text-xs">
+                    <label class="text-slate-400 font-medium">From:</label>
+                    <input type="date" id="inflow-custom-start" onchange="updateInflowsView()" class="bg-slate-950 border border-slate-800 text-white rounded-xl px-3 py-1.5 font-semibold">
+                    <label class="text-slate-400 font-medium">To:</label>
+                    <input type="date" id="inflow-custom-end" onchange="updateInflowsView()" class="bg-slate-950 border border-slate-800 text-white rounded-xl px-3 py-1.5 font-semibold">
+                </div>
             </div>
 
             <!-- Summary Card -->
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-4 pt-2">
                 <div class="bg-slate-900/60 p-4 rounded-2xl border border-slate-800/60">
-                    <p class="text-xs font-medium text-slate-400">Capital Injected (Outflows)</p>
+                    <p class="text-xs font-medium text-slate-400">New Capital Injected</p>
                     <p id="inflow-summary-injected" class="text-xl font-extrabold text-indigo-400 font-mono mt-1">₹0.00</p>
-                    <p class="text-[11px] text-slate-500 mt-0.5">Total Deposits</p>
+                    <p class="text-[11px] text-slate-500 mt-0.5">Deposits &minus; Reinvested</p>
+                </div>
+                <div class="bg-purple-950/20 p-4 rounded-2xl border border-purple-500/30">
+                    <p class="text-xs font-medium text-purple-300">Rebalanced</p>
+                    <p id="inflow-summary-rebalanced" class="text-xl font-extrabold text-purple-400 font-mono mt-1">₹0.00</p>
+                    <p class="text-[11px] text-slate-500 mt-0.5">Internal Reinvestment</p>
                 </div>
                 <div class="bg-slate-900/60 p-4 rounded-2xl border border-slate-800/60">
-                    <p class="text-xs font-medium text-slate-400">Payouts &amp; Returns (Inflows)</p>
+                    <p class="text-xs font-medium text-slate-400">Cashed Out Returns</p>
                     <p id="inflow-summary-payouts" class="text-xl font-extrabold text-emerald-400 font-mono mt-1">₹0.00</p>
                     <p class="text-[11px] text-slate-500 mt-0.5">Withdrawals &amp; Interest</p>
                 </div>
                 <div class="bg-slate-900/60 p-4 rounded-2xl border border-slate-800/60">
                     <p class="text-xs font-medium text-slate-400">Net Cash Flow</p>
                     <p id="inflow-summary-netflow" class="text-xl font-extrabold text-white font-mono mt-1">₹0.00</p>
-                    <p class="text-[11px] text-slate-500 mt-0.5">Capital Injected &minus; Payouts</p>
+                    <p class="text-[11px] text-slate-500 mt-0.5">New Injected &minus; Cashed Out</p>
                 </div>
             </div>
         </div>
@@ -886,7 +899,8 @@
             amount: {{ tx.price_per_unit }},
             units: {{ tx.units }},
             price: {{ tx.price_per_unit }},
-            notes: "{{ tx.notes or '' }}",
+            is_reinvested: {{ 'true' if tx.is_reinvested is sameas true else ('false' if tx.is_reinvested is sameas false else 'null') }},
+            notes: "{{ (tx.notes or '').replace('"', '\\"') }}",
             broker: "{{ tx.broker_name or '' }}"
         }{% if not loop.last %},{% endif %}
         {% endfor %}
@@ -932,16 +946,24 @@
 
         const monthContainer = document.getElementById('inflow-month-container');
         const yearContainer = document.getElementById('inflow-year-container');
+        const customContainer = document.getElementById('inflow-custom-container');
 
         if (period === 'monthly') {
             if (monthContainer) monthContainer.classList.remove('hidden');
             if (yearContainer) yearContainer.classList.remove('hidden');
+            if (customContainer) customContainer.classList.add('hidden');
         } else if (period === 'yearly') {
             if (monthContainer) monthContainer.classList.add('hidden');
             if (yearContainer) yearContainer.classList.remove('hidden');
+            if (customContainer) customContainer.classList.add('hidden');
+        } else if (period === 'custom') {
+            if (monthContainer) monthContainer.classList.add('hidden');
+            if (yearContainer) yearContainer.classList.add('hidden');
+            if (customContainer) customContainer.classList.remove('hidden');
         } else {
             if (monthContainer) monthContainer.classList.add('hidden');
             if (yearContainer) yearContainer.classList.add('hidden');
+            if (customContainer) customContainer.classList.add('hidden');
         }
 
         updateInflowsView();
@@ -950,37 +972,48 @@
     function updateInflowsView() {
         const monthVal = parseInt(document.getElementById('inflow-month-select')?.value || '1');
         const yearVal = parseInt(document.getElementById('inflow-year-select')?.value || new Date().getFullYear().toString());
+        const cStart = document.getElementById('inflow-custom-start')?.value || '';
+        const cEnd = document.getElementById('inflow-custom-end')?.value || '';
 
         let filtered = [];
         if (currentInflowPeriod === 'lifetime') {
             filtered = inflowsTxData;
         } else if (currentInflowPeriod === 'yearly') {
             filtered = inflowsTxData.filter(tx => tx.year === yearVal);
+        } else if (currentInflowPeriod === 'custom') {
+            filtered = inflowsTxData.filter(tx => (!cStart || tx.date >= cStart) && (!cEnd || tx.date <= cEnd));
         } else {
             filtered = inflowsTxData.filter(tx => tx.year === yearVal && tx.month === monthVal);
         }
 
-        let injected = 0.0;
-        let payouts = 0.0;
+        let totalBuys = 0.0;
+        let reinvestedSells = 0.0;
+        let cashedOutSells = 0.0;
 
         filtered.forEach(tx => {
             if (tx.type === 'BUY') {
-                injected += tx.amount;
+                totalBuys += tx.amount;
             } else if (tx.type === 'SELL') {
-                payouts += tx.amount;
+                if (tx.is_reinvested === true) reinvestedSells += tx.amount;
+                else cashedOutSells += tx.amount;
             }
         });
 
+        const rebalanced = reinvestedSells > 0 ? (totalBuys > 0 ? Math.min(totalBuys, reinvestedSells) : reinvestedSells) : 0.0;
+        const injected = Math.max(0.0, totalBuys - reinvestedSells);
+        const payouts = cashedOutSells;
         const netFlow = injected - payouts;
         const currencyCode = "{{ category.currency_code if category else 'INR' }}";
         const symbol = currencyCode === 'USD' ? '$' : '₹';
 
         const injectedEl = document.getElementById('inflow-summary-injected');
+        const rebEl = document.getElementById('inflow-summary-rebalanced');
         const payoutsEl = document.getElementById('inflow-summary-payouts');
         const netflowEl = document.getElementById('inflow-summary-netflow');
         const countEl = document.getElementById('inflow-tx-count');
 
         if (injectedEl) injectedEl.innerText = symbol + injected.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        if (rebEl) rebEl.innerText = symbol + rebalanced.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         if (payoutsEl) payoutsEl.innerText = symbol + payouts.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         if (netflowEl) {
             const prefix = netFlow >= 0 ? '+' : '';

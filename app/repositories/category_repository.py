@@ -1,6 +1,7 @@
-from app.db import get_db, get_next_pk
+from app.db import get_db, get_next_pk, get_entity_and_next_pk
 from app.utils.date_utils import core_data_timestamp_to_datetime, datetime_to_core_data_timestamp
 from app.services.transaction_type_registry import TransactionTypeRegistry
+
 
 class CategoryRepository:
     @staticmethod
@@ -19,30 +20,60 @@ class CategoryRepository:
     def get_subcategories(cat_id: int):
         db = get_db()
         rows = db.execute("SELECT * FROM ZSUBCATEGORY WHERE ZCATEGORY = ? ORDER BY ZNAME ASC;", (cat_id,)).fetchall()
-        return [{'id': r['Z_PK'], 'category_id': r['ZCATEGORY'], 'name': r['ZNAME']} for r in rows]
+        return [
+            {
+                'id': r['Z_PK'],
+                'category_id': r['ZCATEGORY'],
+                'name': r['ZNAME'],
+                'target_allocation': float(dict(r).get('ZTARGETALLOCATIONRAW') or 0.0),
+            }
+            for r in rows
+        ]
 
     @staticmethod
     def create(data: dict) -> int:
         db = get_db()
-        new_pk = get_next_pk("Category")
+        ent_id, new_pk = get_entity_and_next_pk("Category")
         last_updated_ts = datetime_to_core_data_timestamp(data['last_updated_date']) if data.get('last_updated_date') else None
+        is_bank = bool(data.get('is_bank', False))
+        is_equity = False if is_bank else bool(data.get('is_individual_equity', False))
+        cmp_cfg = data.get('cmp_config') or {}
         db.execute("""
             INSERT INTO ZCATEGORY (
                 Z_PK, Z_ENT, Z_OPT, ZNAME, ZCURRENCYCODE, ZLASTINREXCHANGERATE,
-                ZCONVERTTOINR, ZISINDIVIDUALEQUITY, ZTARGETALLOCATION, ZLTCGTHRESHOLDMONTHS,
-                ZPASSIVETRANSACTIONTYPESRAW, ZLASTUPDATEDDATE
-            ) VALUES (?, 3, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                ZCONVERTTOINR, ZISINDIVIDUALEQUITY, ZISBANK, ZTARGETALLOCATION, ZLTCGTHRESHOLDMONTHS,
+                ZPASSIVETRANSACTIONTYPESRAW, ZLASTUPDATEDDATE,
+                ZCMPAUTOUPDATEENABLEDRAW, ZCMPPROVIDERNAMERAW, ZCMPBASEURLRAW,
+                ZCMPHTTPMETHODRAW, ZCMPHEADERSJSONRAW, ZCMPQUERYPARAMSJSONRAW,
+                ZCMPSYMBOLPLACEHOLDERRAW, ZCMPJSONPATHRAW, ZCMPDATEJSONPATHRAW,
+                ZCMPCURRENCYJSONPATHRAW, ZCMPDATEFORMATRAW, ZCMPTIMEOUTSECONDSRAW, ZCMPRETRYCOUNTRAW
+            ) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """, (
             new_pk,
+            ent_id,
             data.get('name'),
             data.get('currency_code', 'INR'),
             data.get('last_inr_exchange_rate', 1.0),
             1 if data.get('convert_to_inr', True) else 0,
-            1 if data.get('is_individual_equity', False) else 0,
+            1 if is_equity else 0,
+            1 if is_bank else 0,
             data.get('target_allocation', 0.0),
             data.get('ltcg_threshold_months', 12),
             data.get('passive_transaction_types_raw', ''),
-            last_updated_ts
+            last_updated_ts,
+            1 if cmp_cfg.get('is_enabled') else 0,
+            cmp_cfg.get('provider_name', ''),
+            cmp_cfg.get('base_url', ''),
+            cmp_cfg.get('http_method', 'GET') or 'GET',
+            cmp_cfg.get('headers_json', '{}') or '{}',
+            cmp_cfg.get('query_params_json', '{}') or '{}',
+            cmp_cfg.get('symbol_placeholder', '{symbol}') or '{symbol}',
+            cmp_cfg.get('cmp_json_path', ''),
+            cmp_cfg.get('date_json_path', ''),
+            cmp_cfg.get('currency_json_path', ''),
+            cmp_cfg.get('date_format', ''),
+            max(3, min(int(cmp_cfg.get('timeout_seconds', 15) or 15), 60)),
+            max(0, min(int(cmp_cfg.get('retry_count', 1) if cmp_cfg.get('retry_count') is not None else 1), 3)),
         ))
         db.commit()
         return new_pk
@@ -51,10 +82,12 @@ class CategoryRepository:
     def update(cat_id: int, data: dict):
         db = get_db()
         last_updated_ts = datetime_to_core_data_timestamp(data['last_updated_date']) if data.get('last_updated_date') else None
+        is_bank = bool(data.get('is_bank', False))
+        is_equity = False if is_bank else bool(data.get('is_individual_equity', False))
         db.execute("""
             UPDATE ZCATEGORY SET
                 ZNAME = ?, ZCURRENCYCODE = ?, ZLASTINREXCHANGERATE = ?,
-                ZCONVERTTOINR = ?, ZISINDIVIDUALEQUITY = ?, ZTARGETALLOCATION = ?,
+                ZCONVERTTOINR = ?, ZISINDIVIDUALEQUITY = ?, ZISBANK = ?, ZTARGETALLOCATION = ?,
                 ZLTCGTHRESHOLDMONTHS = ?, ZPASSIVETRANSACTIONTYPESRAW = ?, ZLASTUPDATEDDATE = ?
             WHERE Z_PK = ?;
         """, (
@@ -62,11 +95,52 @@ class CategoryRepository:
             data.get('currency_code', 'INR'),
             data.get('last_inr_exchange_rate', 1.0),
             1 if data.get('convert_to_inr', True) else 0,
-            1 if data.get('is_individual_equity', False) else 0,
+            1 if is_equity else 0,
+            1 if is_bank else 0,
             data.get('target_allocation', 0.0),
             data.get('ltcg_threshold_months', 12),
             data.get('passive_transaction_types_raw', ''),
             last_updated_ts,
+            cat_id
+        ))
+        db.commit()
+
+    @staticmethod
+    def update_cmp_config(cat_id: int, cfg: dict):
+        db = get_db()
+        placeholder = (cfg.get('symbol_placeholder') or '{symbol}').strip() or '{symbol}'
+        timeout = max(3, min(int(cfg.get('timeout_seconds', 15) or 15), 60))
+        retries = max(0, min(int(cfg.get('retry_count', 1) if cfg.get('retry_count') is not None else 1), 3))
+        db.execute("""
+            UPDATE ZCATEGORY SET
+                ZCMPAUTOUPDATEENABLEDRAW = ?,
+                ZCMPPROVIDERNAMERAW = ?,
+                ZCMPBASEURLRAW = ?,
+                ZCMPHTTPMETHODRAW = ?,
+                ZCMPHEADERSJSONRAW = ?,
+                ZCMPQUERYPARAMSJSONRAW = ?,
+                ZCMPSYMBOLPLACEHOLDERRAW = ?,
+                ZCMPJSONPATHRAW = ?,
+                ZCMPDATEJSONPATHRAW = ?,
+                ZCMPCURRENCYJSONPATHRAW = ?,
+                ZCMPDATEFORMATRAW = ?,
+                ZCMPTIMEOUTSECONDSRAW = ?,
+                ZCMPRETRYCOUNTRAW = ?
+            WHERE Z_PK = ?;
+        """, (
+            1 if cfg.get('is_enabled') else 0,
+            cfg.get('provider_name', ''),
+            cfg.get('base_url', ''),
+            (cfg.get('http_method') or 'GET').upper(),
+            cfg.get('headers_json', '{}') or '{}',
+            cfg.get('query_params_json', '{}') or '{}',
+            placeholder,
+            cfg.get('cmp_json_path', ''),
+            cfg.get('date_json_path', ''),
+            cfg.get('currency_json_path', ''),
+            cfg.get('date_format', ''),
+            timeout,
+            retries,
             cat_id
         ))
         db.commit()
@@ -86,12 +160,21 @@ class CategoryRepository:
         db.commit()
 
     @staticmethod
-    def create_subcategory(category_id: int, name: str) -> int:
+    def create_subcategory(category_id: int, name: str, target_allocation: float = 0.0) -> int:
         db = get_db()
-        new_pk = get_next_pk("SubCategory")
-        db.execute("INSERT INTO ZSUBCATEGORY (Z_PK, Z_ENT, Z_OPT, ZCATEGORY, ZNAME) VALUES (?, 8, 1, ?, ?);", (new_pk, category_id, name))
+        ent_id, new_pk = get_entity_and_next_pk("SubCategory")
+        db.execute(
+            "INSERT INTO ZSUBCATEGORY (Z_PK, Z_ENT, Z_OPT, ZCATEGORY, ZNAME, ZTARGETALLOCATIONRAW) VALUES (?, ?, 1, ?, ?, ?);",
+            (new_pk, ent_id, category_id, name, float(target_allocation or 0.0))
+        )
         db.commit()
         return new_pk
+
+    @staticmethod
+    def update_subcategory_target(subcategory_id: int, target_allocation: float):
+        db = get_db()
+        db.execute("UPDATE ZSUBCATEGORY SET ZTARGETALLOCATIONRAW = ? WHERE Z_PK = ?;", (float(target_allocation or 0.0), subcategory_id))
+        db.commit()
 
     @staticmethod
     def delete_subcategory(subcategory_id: int):
@@ -156,6 +239,24 @@ class CategoryRepository:
         passive_types = set([p.strip().upper() for p in passive_types_raw.split('|||') if p.strip()]) if passive_types_raw else set()
 
         last_updated_date = core_data_timestamp_to_datetime(d.get('ZLASTUPDATEDDATE')) if d.get('ZLASTUPDATEDDATE') is not None else None
+        is_bank = bool(d.get('ZISBANK', 0))
+        is_equity = False if is_bank else bool(d.get('ZISINDIVIDUALEQUITY', False))
+
+        cmp_config = {
+            'is_enabled': bool(d.get('ZCMPAUTOUPDATEENABLEDRAW', 0)),
+            'provider_name': d.get('ZCMPPROVIDERNAMERAW') or '',
+            'base_url': d.get('ZCMPBASEURLRAW') or '',
+            'http_method': d.get('ZCMPHTTPMETHODRAW') or 'GET',
+            'headers_json': d.get('ZCMPHEADERSJSONRAW') or '{}',
+            'query_params_json': d.get('ZCMPQUERYPARAMSJSONRAW') or '{}',
+            'symbol_placeholder': d.get('ZCMPSYMBOLPLACEHOLDERRAW') or '{symbol}',
+            'cmp_json_path': d.get('ZCMPJSONPATHRAW') or '',
+            'date_json_path': d.get('ZCMPDATEJSONPATHRAW') or '',
+            'currency_json_path': d.get('ZCMPCURRENCYJSONPATHRAW') or '',
+            'date_format': d.get('ZCMPDATEFORMATRAW') or '',
+            'timeout_seconds': max(3, min(int(d.get('ZCMPTIMEOUTSECONDSRAW') or 15), 60)),
+            'retry_count': max(0, min(int(d.get('ZCMPRETRYCOUNTRAW') if d.get('ZCMPRETRYCOUNTRAW') is not None else 1), 3)),
+        }
 
         return {
             'id': d['Z_PK'],
@@ -163,10 +264,12 @@ class CategoryRepository:
             'currency_code': d.get('ZCURRENCYCODE', 'INR'),
             'last_inr_exchange_rate': d.get('ZLASTINREXCHANGERATE', 1.0) or 1.0,
             'convert_to_inr': bool(d.get('ZCONVERTTOINR', True)),
-            'is_individual_equity': bool(d.get('ZISINDIVIDUALEQUITY', False)),
+            'is_individual_equity': is_equity,
+            'is_bank': is_bank,
             'target_allocation': d.get('ZTARGETALLOCATION', 0.0) or 0.0,
             'ltcg_threshold_months': d.get('ZLTCGTHRESHOLDMONTHS', 12) or 12,
             'passive_transaction_types_raw': passive_types_raw,
             'passive_transaction_types': passive_types,
-            'last_updated_date': last_updated_date
+            'last_updated_date': last_updated_date,
+            'cmp_config': cmp_config,
         }

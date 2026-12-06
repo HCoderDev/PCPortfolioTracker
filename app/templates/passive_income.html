@@ -30,13 +30,16 @@
         <div class="border-t border-slate-800/60 my-2"></div>
 
         <!-- Period Type Selector -->
-        <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-            <div class="bg-slate-950 p-1 rounded-2xl border border-slate-800 flex space-x-1 shrink-0">
+        <div class="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
+            <div class="bg-slate-950 p-1 rounded-2xl border border-slate-800 flex flex-wrap gap-1 shrink-0">
                 <a href="{{ url_for('passive_income.index', period='monthly', year=selected_year, month=selected_month, filter=income_filter) }}" class="px-4 py-2 rounded-xl text-xs font-bold transition {% if period_type == 'monthly' %}bg-indigo-600 text-white shadow-sm{% else %}text-slate-400 hover:text-white{% endif %}">
                     Monthly
                 </a>
                 <a href="{{ url_for('passive_income.index', period='yearly', year=selected_year, month=selected_month, filter=income_filter) }}" class="px-4 py-2 rounded-xl text-xs font-bold transition {% if period_type == 'yearly' %}bg-indigo-600 text-white shadow-sm{% else %}text-slate-400 hover:text-white{% endif %}">
                     Yearly
+                </a>
+                <a href="{{ url_for('passive_income.index', period='custom', start_date=start_date_str, end_date=end_date_str, filter=income_filter) }}" class="px-4 py-2 rounded-xl text-xs font-bold transition {% if period_type == 'custom' %}bg-indigo-600 text-white shadow-sm{% else %}text-slate-400 hover:text-white{% endif %}">
+                    Custom
                 </a>
                 <a href="{{ url_for('passive_income.index', period='lifetime', year=selected_year, month=selected_month, filter=income_filter) }}" class="px-4 py-2 rounded-xl text-xs font-bold transition {% if period_type == 'lifetime' %}bg-indigo-600 text-white shadow-sm{% else %}text-slate-400 hover:text-white{% endif %}">
                     Lifetime
@@ -45,7 +48,17 @@
 
             <!-- Controls & Filters Row -->
             <div class="flex flex-wrap items-center gap-3 text-xs w-full sm:w-auto">
-                {% if period_type != 'lifetime' %}
+                {% if period_type == 'custom' %}
+                <form method="GET" action="{{ url_for('passive_income.index') }}" class="flex flex-wrap items-center gap-2">
+                    <input type="hidden" name="period" value="custom">
+                    <input type="hidden" name="filter" value="{{ income_filter }}">
+                    <label class="text-slate-400 font-medium">From:</label>
+                    <input type="date" name="start_date" value="{{ start_date_str }}" class="bg-slate-950 border border-slate-800 text-white rounded-xl px-2.5 py-1.5 font-semibold">
+                    <label class="text-slate-400 font-medium">To:</label>
+                    <input type="date" name="end_date" value="{{ end_date_str }}" class="bg-slate-950 border border-slate-800 text-white rounded-xl px-2.5 py-1.5 font-semibold">
+                    <button type="submit" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold">Apply</button>
+                </form>
+                {% elif period_type != 'lifetime' %}
                 <!-- Year Select -->
                 <div class="flex items-center space-x-1.5">
                     <label class="text-slate-400 font-medium">Year:</label>
@@ -105,6 +118,8 @@
                         Month of {{ selected_month }}/{{ selected_year }}
                     {% elif period_type == 'yearly' %}
                         Calendar Year {{ selected_year }}
+                    {% elif period_type == 'custom' %}
+                        {{ start_date_str }} &ndash; {{ end_date_str }}
                     {% else %}
                         Lifetime ({{ starting_year }} &ndash; {{ current_year }})
                     {% endif %}
@@ -141,16 +156,71 @@
                 {% else %}
                 <h3 class="text-sm font-semibold text-slate-400 italic">No payouts logged</h3>
                 {% endif %}
-                <div class="flex items-center space-x-3 text-[11px] text-slate-400 mt-2 font-mono border-t border-slate-800/60 pt-2">
+                <div class="flex items-center flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-400 mt-2 font-mono border-t border-slate-800/60 pt-2">
                     <span>Div: <strong class="text-emerald-400">{{ total_dividends | currency('INR') }}</strong></span>
                     <span>Int: <strong class="text-indigo-400">{{ total_interest | currency('INR') }}</strong></span>
+                    {% if bank_pi_total %}<span>Bank/FD: <strong class="text-sky-400">{{ bank_pi_total | currency('INR') }}</strong></span>{% endif %}
                 </div>
             </div>
         </div>
     </div>
 
+    {% if consolidated_income and consolidated_income.lifetime > 0 %}
+    <!-- CONSOLIDATED PASSIVE INCOME SECTION (BANKING + INVESTMENTS) -->
+    <div class="apple-card rounded-3xl p-6 space-y-5 border border-emerald-500/20">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+                <h3 class="font-bold text-base text-white flex items-center gap-2">
+                    <i class="fa-solid fa-layer-group text-emerald-400 text-sm"></i>
+                    <span>Consolidated Passive Income (Investments + Banking &amp; FDs)</span>
+                </h3>
+                <p class="text-xs text-slate-400 mt-0.5">Combines Portfolio Dividends, REITs, Bonds with Savings &amp; FD Interest across Financial Years</p>
+            </div>
+            <span class="px-3 py-1 rounded-full text-xs font-bold {% if consolidated_income.fy_growth_pct >= 0 %}bg-emerald-500/15 text-emerald-400{% else %}bg-rose-500/15 text-rose-400{% endif %}">
+                FY Growth ({{ consolidated_income.prev_fy_label }} &rarr; {{ consolidated_income.current_fy_label }}): {{ "%+.1f"|format(consolidated_income.fy_growth_pct) }}%
+            </span>
+        </div>
+
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+            <div class="p-3.5 rounded-2xl bg-slate-900/70 border border-slate-800">
+                <p class="text-slate-400">This Month</p>
+                <p class="text-lg font-extrabold text-white font-mono mt-0.5">{{ consolidated_income.this_month | currency('INR') }}</p>
+            </div>
+            <div class="p-3.5 rounded-2xl bg-slate-900/70 border border-slate-800">
+                <p class="text-slate-400">This Quarter</p>
+                <p class="text-lg font-extrabold text-sky-400 font-mono mt-0.5">{{ consolidated_income.this_quarter | currency('INR') }}</p>
+            </div>
+            <div class="p-3.5 rounded-2xl bg-slate-900/70 border border-slate-800">
+                <p class="text-slate-400">FY {{ consolidated_income.current_fy_label }} (Avg ₹{{ "{:,.0f}".format(consolidated_income.avg_monthly) }}/m)</p>
+                <p class="text-lg font-extrabold text-emerald-400 font-mono mt-0.5">{{ consolidated_income.current_fy | currency('INR') }}</p>
+            </div>
+            <div class="p-3.5 rounded-2xl bg-slate-900/70 border border-slate-800">
+                <p class="text-slate-400">Consolidated Lifetime</p>
+                <p class="text-lg font-extrabold text-indigo-400 font-mono mt-0.5">{{ consolidated_income.lifetime | currency('INR') }}</p>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-center">
+            <div class="space-y-2.5">
+                {% for b in consolidated_income.buckets %}
+                <div class="space-y-1 text-xs">
+                    <div class="flex justify-between">
+                        <span class="text-slate-200 font-semibold">{{ b.name }}</span>
+                        <span class="font-mono text-white font-bold">{{ b.amount | currency('INR') }} ({{ "%.1f"|format(b.pct) }}%)</span>
+                    </div>
+                    <div class="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                        <div class="h-full rounded-full bg-emerald-500" style="width: {{ b.pct }}%"></div>
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+            <div class="h-52"><canvas id="consolidatedFyChart"></canvas></div>
+        </div>
+    </div>
+    {% endif %}
+
     <!-- BREAKDOWN VIEWS SECTION -->
-    {% if period_type == 'monthly' %}
+    {% if period_type in ('monthly', 'custom') %}
     <!-- MONTHLY CATEGORY BREAKDOWN -->
     <div class="apple-card rounded-3xl p-6 space-y-4">
         <h3 class="font-bold text-base text-white">Income Breakdown by Category &amp; Asset</h3>
@@ -606,5 +676,30 @@
         const sel = document.getElementById('rules_cat_select');
         if (sel) loadCatRules(sel.value);
     });
+
+    (function() {
+        const el = document.getElementById('consolidatedFyChart');
+        if (!el) return;
+        const prev = Chart.getChart(el);
+        if (prev) prev.destroy();
+        new Chart(el, {
+            type: 'bar',
+            data: {
+                labels: {{ (consolidated_income.fy_labels if consolidated_income else []) | tojson }},
+                datasets: [
+                    { label: 'Investment Passive Income (₹)', data: {{ (consolidated_income.fy_inv_vals if consolidated_income else []) | tojson }}, backgroundColor: '#6366f1', borderRadius: 4 },
+                    { label: 'Bank & FD Interest (₹)', data: {{ (consolidated_income.fy_bank_vals if consolidated_income else []) | tojson }}, backgroundColor: '#10b981', borderRadius: 4 }
+                ]
+            },
+            options: {
+                responsive: true, maintainAspectRatio: false,
+                plugins: { legend: { position: 'bottom', labels: { color: '#94a3b8', font: { size: 11 } } } },
+                scales: {
+                    x: { stacked: true, ticks: { color: '#94a3b8', font: { size: 11 } }, grid: { display: false } },
+                    y: { stacked: true, ticks: { color: '#94a3b8', font: { size: 11 } }, grid: { color: 'rgba(148,163,184,0.1)' } }
+                }
+            }
+        });
+    })();
 </script>
 {% endblock %}

@@ -3,7 +3,9 @@ from app.repositories.category_repository import CategoryRepository
 from app.repositories.asset_repository import AssetRepository
 from app.repositories.currency_repository import CurrencyRepository
 from app.repositories.transaction_repository import TransactionRepository
+from app.repositories.banking_repository import BankAccountRepository
 from app.services.portfolio_service import PortfolioService
+from app.services.banking_service import BankingPortfolioIntegration
 
 rebalancer_bp = Blueprint('rebalancer', __name__)
 
@@ -16,6 +18,9 @@ def index():
     total_portfolio_inr = 0.0
     category_rebalance_rows = []
 
+    rollup = BankingPortfolioIntegration.account_rollup_map()
+    all_bank_accs = BankAccountRepository.get_all(include_archived=False)
+
     for cat in categories:
         cat_assets = [a for a in all_assets if a['category_id'] == cat['id']]
         rate = PortfolioService.current_inr_exchange_rate(cat, currencies)
@@ -25,6 +30,12 @@ def index():
             txs = TransactionRepository.get_by_asset(asset['id'])
             if PortfolioService.is_sold_off(asset, txs): continue
             cat_val_inr += PortfolioService.current_value_inr(asset, txs, rate)
+
+        if cat.get('is_bank'):
+            for b_acc in all_bank_accs:
+                if b_acc.get('category_id') == cat['id']:
+                    m = rollup.get(b_acc['id'], {'balance': 0.0, 'fd_value': 0.0})
+                    cat_val_inr += (m['balance'] + m['fd_value']) * rate
 
         total_portfolio_inr += cat_val_inr
 

@@ -104,23 +104,37 @@
 
         <!-- Secondary Quick Stats (Current Price & XIRR) -->
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <!-- Editable Current Price Card -->
-            <button onclick="document.getElementById('editAssetModal').classList.remove('hidden')" class="apple-card rounded-2xl p-4 text-left transition hover:border-indigo-500/50 group">
-                <div class="flex items-center justify-between">
-                    <div>
-                        <p class="text-xs font-semibold text-slate-400">Current Market Price (CMP)</p>
-                        <p id="hero-cmp-display" class="text-xl font-extrabold text-white font-mono mt-0.5">
-                            {{ (asset.current_price * exchange_rate) | currency('INR') }}
-                        </p>
+            <!-- Editable Current Price Card + Auto CMP Fetch -->
+            <div class="apple-card rounded-2xl p-4 flex items-center justify-between gap-3">
+                <button type="button" onclick="document.getElementById('editAssetModal').classList.remove('hidden')" class="text-left group flex-1 min-w-0">
+                    <p class="text-xs font-semibold text-slate-400">Current Market Price (CMP)</p>
+                    <p id="hero-cmp-display" class="text-xl font-extrabold text-white font-mono mt-0.5 group-hover:text-indigo-300 transition">
+                        {{ (asset.current_price * exchange_rate) | currency('INR') }}
+                    </p>
+                    <div class="flex items-center gap-2 flex-wrap mt-0.5">
                         {% if category and category.currency_code != 'INR' %}
-                        <p id="hero-cmp-subtext" class="text-[10px] text-slate-400 font-sans mt-0.5">({{ asset.current_price | currency(category.currency_code) }})</p>
+                        <p id="hero-cmp-subtext" class="text-[10px] text-slate-400 font-sans">({{ asset.current_price | currency(category.currency_code) }})</p>
+                        {% endif %}
+                        {% if asset.external_cmp_symbol %}
+                        <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-sky-400">{{ asset.external_cmp_symbol }}</span>
+                        {% endif %}
+                        {% if asset.cmp_last_retrieved_at %}
+                        <span class="text-[10px] text-slate-500">Fetched {{ asset.cmp_last_retrieved_at.strftime('%d-%m-%Y') }}</span>
                         {% endif %}
                     </div>
-                    <div class="w-9 h-9 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 group-hover:bg-indigo-600 group-hover:text-white transition">
+                </button>
+                <div class="flex items-center gap-2 shrink-0">
+                    {% if category and category.cmp_config and category.cmp_config.is_enabled %}
+                    <button type="button" onclick="fetchAssetCmp()" class="px-3 py-2 rounded-xl bg-emerald-600/90 hover:bg-emerald-500 text-white text-xs font-semibold transition flex items-center gap-1.5" title="Fetch Latest CMP via API">
+                        <i class="fa-solid fa-arrows-rotate text-xs"></i>
+                        <span>Fetch CMP</span>
+                    </button>
+                    {% endif %}
+                    <button type="button" onclick="document.getElementById('editAssetModal').classList.remove('hidden')" class="w-9 h-9 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 hover:bg-indigo-600 hover:text-white transition" title="Edit CMP & Asset Settings">
                         <i class="fa-solid fa-pen text-xs"></i>
-                    </div>
+                    </button>
                 </div>
-            </button>
+            </div>
 
             <!-- XIRR Mode Card -->
             <div class="apple-card rounded-2xl p-4 flex items-center justify-between">
@@ -344,6 +358,41 @@
             </div>
         </div>
 
+        {% if age_dist and age_dist.has_data %}
+        <!-- Holding Age Distribution Card (FIFO Active Lots - Active Buckets Only) -->
+        <div class="apple-card rounded-3xl p-6 space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                    <h3 class="font-semibold text-sm tracking-tight text-white flex items-center gap-2">
+                        <i class="fa-solid fa-hourglass-half text-indigo-400 text-xs"></i>
+                        <span>Holding Age Distribution (FIFO Lots)</span>
+                    </h3>
+                    <p class="text-xs text-slate-400 mt-0.5">{{ age_dist.caption }}</p>
+                </div>
+                <span class="px-3 py-1 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs font-bold text-emerald-400 shrink-0">
+                    5+Y: {{ age_dist.long_term_value | currency(age_dist.currency_code) }} ({{ "%.1f"|format(age_dist.long_term_pct) }}%)
+                </span>
+            </div>
+            <div class="w-full h-3 rounded-full bg-slate-900 overflow-hidden flex border border-slate-800">
+                {% for b in age_dist.active_buckets %}
+                <div title="{{ b.label }}: {{ b.value | currency(age_dist.currency_code) }} ({{ '%.1f'|format(b.percentage) }}%)" style="width: {{ b.percentage }}%; background-color: {{ b.color }};" class="h-full"></div>
+                {% endfor %}
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {% for b in age_dist.active_buckets %}
+                <div class="p-2.5 rounded-xl bg-slate-900/70 border border-slate-800 text-xs">
+                    <div class="flex items-center gap-1.5">
+                        <span class="w-2 h-2 rounded-full shrink-0" style="background-color: {{ b.color }}"></span>
+                        <span class="font-bold text-white">{{ b.label }}</span>
+                    </div>
+                    <p class="font-mono font-semibold text-slate-200 mt-1">{{ b.value | compact_currency(age_dist.currency_code) }}</p>
+                    <p class="text-[10px] text-slate-400">{{ "%.1f"|format(b.percentage) }}% · {{ "%.2f"|format(b.units) }}u</p>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+        {% endif %}
+
     </div>
 
     <!-- TAB 2: TRANSACTIONS (iOS CARD LIST LAYOUT) -->
@@ -360,7 +409,7 @@
             {% for tx in transactions %}
             <div class="apple-card rounded-2xl p-4 transition hover:border-indigo-500/50 space-y-3">
                 <!-- Primary Row -->
-                <div onclick="openEditTxModal({id: {{ tx.id }}, type: '{{ tx.type }}', raw_type: '{{ tx.raw_type }}', date: '{{ tx.date.strftime('%Y-%m-%d') if tx.date else '' }}', units: {{ tx.units }}, price_per_unit: {{ tx.price_per_unit }}, broker_id: '{{ tx.broker_id or '' }}', notes: '{{ tx.notes or '' }}'})" class="flex items-center justify-between gap-4 cursor-pointer group">
+                <div onclick="openEditTxModal({id: {{ tx.id }}, type: '{{ tx.type }}', raw_type: '{{ tx.raw_type }}', date: '{{ tx.date.strftime('%Y-%m-%d') if tx.date else '' }}', units: {{ tx.units }}, price_per_unit: {{ tx.price_per_unit }}, broker_id: '{{ tx.broker_id or '' }}', notes: '{{ (tx.notes or '').replace('\'', '\\\'') }}', is_reinvested: {{ 'true' if tx.is_reinvested is sameas true else ('false' if tx.is_reinvested is sameas false else 'null') }}, reinvested_into: '{{ (tx.reinvested_into_asset_name or '').replace('\'', '\\\'') }}'})" class="flex items-center justify-between gap-4 cursor-pointer group">
                     <div class="flex items-center space-x-3.5 min-w-0">
                         {% set raw_u = (tx.raw_type or tx.type or '').upper() %}
                         {% if raw_u in ['BUY', 'PURCHASE'] %}{% set icon_cls = 'fa-cart-shopping' %}{% set circle_cls = 'bg-indigo-500/15 text-indigo-400 border border-indigo-500/30' %}
@@ -384,14 +433,35 @@
                         <div class="min-w-0">
                             <div class="flex items-center space-x-2 flex-wrap gap-y-1">
                                 <h4 class="font-semibold text-sm text-white group-hover:text-indigo-300 transition">{{ tx.raw_type }}</h4>
-                                {% if tx.active_lot %}
-                                <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase {% if tx.active_lot.tax_category == 'LTCG' %}bg-emerald-950 text-emerald-300 border border-emerald-500/30{% else %}bg-amber-950 text-amber-300 border border-amber-500/30{% endif %}">
-                                    {{ tx.active_lot.tax_category }} ({{ tx.active_lot.holding_age_days }}d)
+                                {% if tx.tax_badge %}
+                                <span title="{{ tx.tax_badge.full_label }} ({{ tx.tax_badge.held_duration_text }})" class="px-2 py-0.5 rounded text-[10px] font-bold uppercase
+                                    {% if tx.tax_badge.color == 'purple' %}bg-purple-950 text-purple-300 border border-purple-500/30
+                                    {% elif tx.tax_badge.color == 'emerald' %}bg-emerald-950 text-emerald-300 border border-emerald-500/30
+                                    {% else %}bg-amber-950 text-amber-300 border border-amber-500/30{% endif %}">
+                                    {{ tx.tax_badge.label }}{% if tx.tax_badge.is_realized_at_sale %} at Sale{% endif %} ({{ tx.tax_badge.held_duration_text }})
                                 </span>
-                                {% elif tx.type == 'BUY' %}
-                                <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-800 text-slate-400 border border-slate-700">
-                                    Fully Sold
-                                </span>
+                                {% endif %}
+                                {% if tx.fifo_detail and tx.type == 'BUY' %}
+                                    {% if tx.fifo_detail.buy_status == 'fullySold' %}
+                                    <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-800 text-slate-400 border border-slate-700">Sold Out</span>
+                                    {% elif tx.fifo_detail.buy_status == 'partiallySold' %}
+                                    <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-sky-950 text-sky-300 border border-sky-500/30">Part Sold ({{ "%.2f"|format(tx.fifo_detail.remaining_units) }}u left)</span>
+                                    {% endif %}
+                                {% endif %}
+                                {% if tx.type == 'SELL' %}
+                                    {% if tx.is_reinvested is sameas true %}
+                                    <span class="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-950 text-purple-300 border border-purple-500/30">
+                                        <i class="fa-solid fa-rotate mr-0.5"></i> REBALANCED{% if tx.reinvested_into_asset_name %} &rarr; {{ tx.reinvested_into_asset_name }}{% endif %}
+                                    </span>
+                                    {% elif tx.is_reinvested is sameas false %}
+                                    <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-800 text-slate-300 border border-slate-700">CASHED OUT</span>
+                                    {% else %}
+                                    <span class="inline-flex items-center gap-1" onclick="event.stopPropagation()">
+                                        <span class="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-950/60 text-amber-300 border border-amber-500/30">Unclassified Sell:</span>
+                                        <button type="button" onclick="setTxReinvest({{ tx.id }}, 'true')" class="px-1.5 py-0.5 rounded bg-purple-600/80 hover:bg-purple-500 text-white text-[10px] font-bold">Reinvested</button>
+                                        <button type="button" onclick="setTxReinvest({{ tx.id }}, 'false')" class="px-1.5 py-0.5 rounded bg-slate-700 hover:bg-slate-600 text-slate-200 text-[10px] font-bold">Cash Out</button>
+                                    </span>
+                                    {% endif %}
                                 {% endif %}
                                 {% if tx.broker_name %}
                                 <span class="px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-900 border border-slate-800 text-slate-300">
@@ -435,31 +505,51 @@
                         <span>FIFO Tax Lot Breakdown</span>
                         <span>Transaction ID #{{ tx.id }}</span>
                     </div>
-                    {% if tx.active_lot %}
+                    {% if tx.type == 'BUY' and tx.fifo_detail %}
                     <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 text-slate-300">
                         <div>
-                            <span class="text-slate-500 block text-[10px]">Active Remaining Units</span>
-                            <span class="font-bold text-white">{{ "%.4f"|format(tx.active_lot.remaining_units) }} / {{ "%.4f"|format(tx.units) }}</span>
+                            <span class="text-slate-500 block text-[10px]">Remaining / Sold</span>
+                            <span class="font-bold text-white">{{ "%.4f"|format(tx.fifo_detail.remaining_units) }} left · {{ "%.4f"|format(tx.fifo_detail.sold_units) }} sold</span>
                         </div>
                         <div>
-                            <span class="text-slate-500 block text-[10px]">Tax Rate / Age</span>
-                            <span class="font-bold text-indigo-300">{{ tx.active_lot.tax_category }} ({{ "%.1f"|format(tx.active_lot.tax_rate * 100) }}%) &middot; {{ tx.active_lot.holding_age_days }}d</span>
+                            <span class="text-slate-500 block text-[10px]">Holding / Tax Classification</span>
+                            <span class="font-bold text-indigo-300">{{ tx.tax_badge.full_label if tx.tax_badge else '' }} ({{ tx.tax_badge.held_duration_text if tx.tax_badge else '' }})</span>
                         </div>
                         <div>
-                            <span class="text-slate-500 block text-[10px]">Cost Basis (Buy Price)</span>
-                            <span class="font-bold text-white">{{ tx.active_lot.buy_price_inr | currency('INR') }}</span>
+                            <span class="text-slate-500 block text-[10px]">Unrealized (Held Lots)</span>
+                            <span class="font-bold {% if tx.fifo_detail.held_unrealized_pl >= 0 %}text-emerald-400{% else %}text-rose-400{% endif %}">
+                                {{ "%+.2f"|format(tx.fifo_detail.held_unrealized_pl * exchange_rate) }} INR
+                            </span>
                         </div>
                         <div>
-                            <span class="text-slate-500 block text-[10px]">Unrealized P&amp;L</span>
-                            <span class="font-bold {% if tx.active_lot.unrealized_gain_inr >= 0 %}text-emerald-400{% else %}text-rose-400{% endif %}">
-                                {% if tx.active_lot.unrealized_gain_inr >= 0 %}+{% endif %}{{ tx.active_lot.unrealized_gain_inr | currency('INR') }}
+                            <span class="text-slate-500 block text-[10px]">Realized (Sold Lots)</span>
+                            <span class="font-bold {% if tx.fifo_detail.sold_realized_pl_inr >= 0 %}text-emerald-400{% else %}text-rose-400{% endif %}">
+                                {{ "%+.2f"|format(tx.fifo_detail.sold_realized_pl_inr) }} INR
                             </span>
                         </div>
                     </div>
-                    {% elif tx.type == 'BUY' %}
-                    <p class="text-slate-500 italic text-[11px]">This BUY transaction has been fully sold off in subsequent sell trades (0 active FIFO units remaining).</p>
+                    {% elif tx.type == 'SELL' and tx.fifo_detail %}
+                    <div class="space-y-2">
+                        <div class="flex items-center justify-between text-slate-300">
+                            <span>Realized FIFO P&amp;L:</span>
+                            <span class="font-bold {% if tx.fifo_detail.realized_pl_inr >= 0 %}text-emerald-400{% else %}text-rose-400{% endif %}">
+                                {{ "%+.2f"|format(tx.fifo_detail.realized_pl_inr) }} INR
+                            </span>
+                        </div>
+                        {% if tx.fifo_detail.matched_buy_lots %}
+                        <div class="space-y-1 text-[11px] text-slate-400">
+                            <p class="font-semibold text-slate-300">Matched FIFO Buy Lots:</p>
+                            {% for m in tx.fifo_detail.matched_buy_lots %}
+                            <div class="flex items-center justify-between bg-slate-900/70 px-2.5 py-1 rounded">
+                                <span>Buy {{ m.buy_date | date_fmt }} · {{ "%.4f"|format(m.units_taken) }}u @ {{ "%.2f"|format(m.buy_price) }} ({{ m.holding_duration_text }})</span>
+                                <span class="font-bold {% if m.realized_gain_inr >= 0 %}text-emerald-400{% else %}text-rose-400{% endif %}">{{ "%+.2f"|format(m.realized_gain_inr) }}</span>
+                            </div>
+                            {% endfor %}
+                        </div>
+                        {% endif %}
+                    </div>
                     {% else %}
-                    <p class="text-slate-500 italic text-[11px]">Non-BUY entry (Cash Flow / Realized Trade).</p>
+                    <p class="text-slate-500 italic text-[11px]">Income / Cash Flow entry.</p>
                     {% endif %}
 
                     {% if tx.broker_name or tx.notes %}
@@ -489,11 +579,12 @@
                 <div class="bg-slate-950 p-1 rounded-xl border border-slate-800 flex space-x-1 shrink-0 self-start sm:self-auto">
                     <button type="button" onclick="setInflowPeriod('monthly')" id="btn-period-monthly" class="inflow-period-btn px-3 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 text-white shadow-sm transition">Monthly</button>
                     <button type="button" onclick="setInflowPeriod('yearly')" id="btn-period-yearly" class="inflow-period-btn px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white transition">Yearly</button>
+                    <button type="button" onclick="setInflowPeriod('custom')" id="btn-period-custom" class="inflow-period-btn px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white transition">Custom</button>
                     <button type="button" onclick="setInflowPeriod('lifetime')" id="btn-period-lifetime" class="inflow-period-btn px-3 py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white transition">Lifetime</button>
                 </div>
             </div>
 
-            <!-- Month & Year Controls -->
+            <!-- Month / Year / Custom Date Controls -->
             <div id="inflow-time-controls" class="flex flex-wrap items-center gap-3 pt-2 border-t border-slate-800/60">
                 <div id="inflow-month-container" class="flex items-center space-x-2 text-xs">
                     <label class="text-slate-400 font-medium">Month:</label>
@@ -518,24 +609,36 @@
                     <select id="inflow-year-select" onchange="updateInflowsView()" class="bg-slate-950 border border-slate-800 text-white rounded-xl px-3 py-1.5 font-semibold focus:outline-none focus:border-indigo-500">
                     </select>
                 </div>
+
+                <div id="inflow-custom-container" class="hidden flex flex-wrap items-center gap-2 text-xs">
+                    <label class="text-slate-400 font-medium">From:</label>
+                    <input type="date" id="inflow-custom-start" onchange="updateInflowsView()" class="bg-slate-950 border border-slate-800 text-white rounded-xl px-3 py-1.5 font-semibold">
+                    <label class="text-slate-400 font-medium">To:</label>
+                    <input type="date" id="inflow-custom-end" onchange="updateInflowsView()" class="bg-slate-950 border border-slate-800 text-white rounded-xl px-3 py-1.5 font-semibold">
+                </div>
             </div>
 
-            <!-- Summary Card -->
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
+            <!-- Summary Cards -->
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-4 pt-2">
                 <div class="bg-slate-900/60 p-4 rounded-2xl border border-slate-800/60">
-                    <p class="text-xs font-medium text-slate-400">Capital Injected (Outflows)</p>
+                    <p class="text-xs font-medium text-slate-400">New Capital Injected</p>
                     <p id="inflow-summary-injected" class="text-xl font-extrabold text-indigo-400 font-mono mt-1">₹0.00</p>
-                    <p class="text-[11px] text-slate-500 mt-0.5">Total Purchases / Deposits</p>
+                    <p class="text-[11px] text-slate-500 mt-0.5">Net new money (Buys &minus; Reinvested)</p>
+                </div>
+                <div class="bg-purple-950/20 p-4 rounded-2xl border border-purple-500/30">
+                    <p class="text-xs font-medium text-purple-300">Rebalanced / Swapped</p>
+                    <p id="inflow-summary-rebalanced" class="text-xl font-extrabold text-purple-400 font-mono mt-1">₹0.00</p>
+                    <p class="text-[11px] text-slate-500 mt-0.5">Proceeds reinvested internally</p>
                 </div>
                 <div class="bg-slate-900/60 p-4 rounded-2xl border border-slate-800/60">
-                    <p class="text-xs font-medium text-slate-400">Payouts &amp; Returns (Inflows)</p>
+                    <p class="text-xs font-medium text-slate-400">Cashed Out Returns</p>
                     <p id="inflow-summary-payouts" class="text-xl font-extrabold text-emerald-400 font-mono mt-1">₹0.00</p>
-                    <p class="text-[11px] text-slate-500 mt-0.5">Sales, Withdrawals &amp; Dividends</p>
+                    <p class="text-[11px] text-slate-500 mt-0.5">External Sells &amp; Withdrawals</p>
                 </div>
                 <div class="bg-slate-900/60 p-4 rounded-2xl border border-slate-800/60">
                     <p class="text-xs font-medium text-slate-400">Net Cash Flow</p>
                     <p id="inflow-summary-netflow" class="text-xl font-extrabold text-white font-mono mt-1">₹0.00</p>
-                    <p class="text-[11px] text-slate-500 mt-0.5">Capital Injected &minus; Payouts</p>
+                    <p class="text-[11px] text-slate-500 mt-0.5">New Injected &minus; Cashed Out</p>
                 </div>
             </div>
         </div>
@@ -596,6 +699,51 @@
             <a href="{{ url_for('analysis.stock_dcf_analysis', asset_id=asset.id) }}" class="px-4 py-2.5 bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs rounded-xl shadow-lg shadow-purple-600/30 transition shrink-0 text-center">
                 {% if dcf_analysis %}Edit DCF{% else %}Perform DCF Valuation{% endif %}
             </a>
+        </div>
+
+        <!-- Buy Decision Helper Card -->
+        <div class="apple-card rounded-3xl p-6 space-y-4">
+            <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                <div>
+                    <h4 class="font-bold text-base text-white flex items-center gap-2">
+                        <i class="fa-solid fa-bullseye text-emerald-400 text-sm"></i>
+                        <span>Buy Decision Target Bands</span>
+                        {% if decision_helper %}
+                        <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-{{ decision_helper.rating.color }}-500/15 text-{{ decision_helper.rating.color }}-400 border border-{{ decision_helper.rating.color }}-500/30">
+                            {{ decision_helper.rating.label }}
+                        </span>
+                        {% endif %}
+                    </h4>
+                    <p class="text-xs text-slate-400 mt-1">Track Strong Buy, Buy, Accumulate, Hold, and Avoid prices for {{ asset.name }}.</p>
+                </div>
+                <button type="button" onclick="document.getElementById('assetDecisionModal').classList.remove('hidden')" class="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs rounded-xl transition shrink-0">
+                    {% if decision_helper %}Edit Target Bands{% else %}Configure Target Bands{% endif %}
+                </button>
+            </div>
+            {% if decision_helper %}
+            <div class="grid grid-cols-5 gap-2 text-center text-xs">
+                <div class="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20">
+                    <p class="text-[10px] font-bold text-emerald-400">Strong Buy</p>
+                    <p class="font-bold text-white mt-0.5">{{ decision_helper.currency_symbol }}{{ "{:,.2f}".format(decision_helper.strong_buy_price) }}</p>
+                </div>
+                <div class="p-2.5 rounded-xl bg-green-500/10 border border-green-500/20">
+                    <p class="text-[10px] font-bold text-green-400">Buy</p>
+                    <p class="font-bold text-white mt-0.5">{{ decision_helper.currency_symbol }}{{ "{:,.2f}".format(decision_helper.buy_price) }}</p>
+                </div>
+                <div class="p-2.5 rounded-xl bg-sky-500/10 border border-sky-500/20">
+                    <p class="text-[10px] font-bold text-sky-400">Accumulate</p>
+                    <p class="font-bold text-white mt-0.5">{{ decision_helper.currency_symbol }}{{ "{:,.2f}".format(decision_helper.accumulate_price) }}</p>
+                </div>
+                <div class="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/20">
+                    <p class="text-[10px] font-bold text-amber-400">Hold</p>
+                    <p class="font-bold text-white mt-0.5">{{ decision_helper.currency_symbol }}{{ "{:,.2f}".format(decision_helper.hold_price) }}</p>
+                </div>
+                <div class="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/20">
+                    <p class="text-[10px] font-bold text-rose-400">Avoid / Sell</p>
+                    <p class="font-bold text-white mt-0.5">{{ decision_helper.currency_symbol }}{{ "{:,.2f}".format(decision_helper.avoid_price) }}</p>
+                </div>
+            </div>
+            {% endif %}
         </div>
     </div>
     {% endif %}
@@ -706,6 +854,21 @@
                 <input type="text" name="notes" placeholder="Order ID or memo..." class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
             </div>
 
+            <div id="add_tx_reinvest_wrap" class="hidden grid grid-cols-2 gap-3 pt-2 border-t border-slate-800">
+                <div>
+                    <label class="block font-semibold text-purple-300 mb-1">Sell Capital Classification</label>
+                    <select name="is_reinvested" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                        <option value="">Ask Later / Unclassified</option>
+                        <option value="true">Reinvested / Rebalanced</option>
+                        <option value="false">Cashed Out (External)</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">Reinvested Into (Opt)</label>
+                    <input type="text" name="reinvested_into_asset_name" placeholder="Target asset..." class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                </div>
+            </div>
+
             <div class="pt-3 border-t border-slate-800 flex justify-end space-x-2">
                 <button type="button" onclick="document.getElementById('addTxModal').classList.add('hidden')" class="px-4 py-2 bg-slate-800 text-slate-300 rounded-xl font-semibold hover:bg-slate-700">Cancel</button>
                 <button type="submit" class="px-4 py-2 bg-indigo-600 text-white rounded-xl font-semibold hover:bg-indigo-500 shadow-md shadow-indigo-600/30">Save Transaction</button>
@@ -778,6 +941,14 @@
                 <div>
                     <label class="block font-semibold text-slate-300 mb-1">Current CMP / Price</label>
                     <input type="number" step="any" name="current_price" value="{{ asset.current_price or 0.0 }}" class="w-full bg-slate-950 border border-slate-800 text-white font-mono rounded-xl p-2.5">
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">External CMP API Symbol</label>
+                    <input type="text" name="external_cmp_symbol" value="{{ asset.external_cmp_symbol or '' }}" placeholder="e.g. RELIANCE.NS or 122639" class="w-full bg-slate-950 border border-slate-800 text-white font-mono rounded-xl p-2.5">
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">Target Weight (% in Category)</label>
+                    <input type="number" step="0.1" name="target_allocation" value="{{ asset.target_allocation or 0.0 }}" class="w-full bg-slate-950 border border-slate-800 text-white font-mono rounded-xl p-2.5">
                 </div>
             </div>
 
@@ -974,6 +1145,21 @@
                 </div>
             </div>
 
+            <div id="edit_tx_reinvest_wrap" class="hidden grid grid-cols-2 gap-3 pt-2 border-t border-slate-800">
+                <div>
+                    <label class="block font-semibold text-purple-300 mb-1">Sell Capital Classification</label>
+                    <select id="edit_tx_is_reinvested" name="is_reinvested" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                        <option value="">Unclassified</option>
+                        <option value="true">Reinvested / Rebalanced</option>
+                        <option value="false">Cashed Out (External)</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">Reinvested Into (Opt)</label>
+                    <input type="text" id="edit_tx_reinvested_into" name="reinvested_into_asset_name" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                </div>
+            </div>
+
             <div class="pt-3 border-t border-slate-800 flex items-center justify-between">
                 <button type="button" onclick="deleteCurrentTx()" class="px-4 py-2 bg-rose-600/90 hover:bg-rose-500 text-white rounded-xl font-semibold transition shadow-md shadow-rose-600/20 flex items-center space-x-1.5">
                     <i class="fa-solid fa-trash text-xs"></i>
@@ -1034,6 +1220,11 @@
         if (priceLabel) {
             priceLabel.textContent = isIncome ? 'Payout Amount' : 'Price per Unit / Amount';
         }
+        const reinvestId = selectEl.id === 'add_tx_type' ? 'add_tx_reinvest_wrap' : 'edit_tx_reinvest_wrap';
+        const reinvestWrap = document.getElementById(reinvestId);
+        if (reinvestWrap) {
+            reinvestWrap.classList.toggle('hidden', !['SELL', 'REDEMPTION', 'WITHDRAWAL'].includes(val));
+        }
     }
     function formatDateDDMMYYYY(dateStr) {
         if (!dateStr) return '';
@@ -1068,7 +1259,11 @@
         document.getElementById('edit_tx_price').value = tx.price_per_unit || 0;
         document.getElementById('edit_tx_broker_id').value = tx.broker_id || '';
         document.getElementById('edit_tx_notes').value = tx.notes || '';
-        
+        const reEl = document.getElementById('edit_tx_is_reinvested');
+        if (reEl) reEl.value = tx.is_reinvested === true ? 'true' : (tx.is_reinvested === false ? 'false' : '');
+        const reInto = document.getElementById('edit_tx_reinvested_into');
+        if (reInto) reInto.value = tx.reinvested_into || '';
+
         handleTxTypeChange(document.getElementById('edit_tx_type'), 'edit_tx_units_wrap', 'edit_tx_price_label');
         
         document.getElementById('editTxForm').action = '/transactions/edit/' + tx.id;
@@ -1118,7 +1313,8 @@
             amount: {{ (tx.price_per_unit * (tx.units if tx.type in ['BUY', 'SELL'] else 1.0)) }},
             units: {{ tx.units }},
             price: {{ tx.price_per_unit }},
-            notes: "{{ tx.notes or '' }}",
+            is_reinvested: {{ 'true' if tx.is_reinvested is sameas true else ('false' if tx.is_reinvested is sameas false else 'null') }},
+            notes: "{{ (tx.notes or '').replace('"', '\\"') }}",
             broker: "{{ tx.broker_name or '' }}"
         }{% if not loop.last %},{% endif %}
         {% endfor %}
@@ -1164,16 +1360,24 @@
 
         const monthContainer = document.getElementById('inflow-month-container');
         const yearContainer = document.getElementById('inflow-year-container');
+        const customContainer = document.getElementById('inflow-custom-container');
 
         if (period === 'monthly') {
             if (monthContainer) monthContainer.classList.remove('hidden');
             if (yearContainer) yearContainer.classList.remove('hidden');
+            if (customContainer) customContainer.classList.add('hidden');
         } else if (period === 'yearly') {
             if (monthContainer) monthContainer.classList.add('hidden');
             if (yearContainer) yearContainer.classList.remove('hidden');
+            if (customContainer) customContainer.classList.add('hidden');
+        } else if (period === 'custom') {
+            if (monthContainer) monthContainer.classList.add('hidden');
+            if (yearContainer) yearContainer.classList.add('hidden');
+            if (customContainer) customContainer.classList.remove('hidden');
         } else {
             if (monthContainer) monthContainer.classList.add('hidden');
             if (yearContainer) yearContainer.classList.add('hidden');
+            if (customContainer) customContainer.classList.add('hidden');
         }
 
         updateInflowsView();
@@ -1182,37 +1386,48 @@
     function updateInflowsView() {
         const monthVal = parseInt(document.getElementById('inflow-month-select')?.value || '1');
         const yearVal = parseInt(document.getElementById('inflow-year-select')?.value || new Date().getFullYear().toString());
+        const cStart = document.getElementById('inflow-custom-start')?.value || '';
+        const cEnd = document.getElementById('inflow-custom-end')?.value || '';
 
         let filtered = [];
         if (currentInflowPeriod === 'lifetime') {
             filtered = inflowsTxData;
         } else if (currentInflowPeriod === 'yearly') {
             filtered = inflowsTxData.filter(tx => tx.year === yearVal);
+        } else if (currentInflowPeriod === 'custom') {
+            filtered = inflowsTxData.filter(tx => (!cStart || tx.date >= cStart) && (!cEnd || tx.date <= cEnd));
         } else {
             filtered = inflowsTxData.filter(tx => tx.year === yearVal && tx.month === monthVal);
         }
 
-        let injected = 0.0;
-        let payouts = 0.0;
+        let totalBuys = 0.0;
+        let reinvestedSells = 0.0;
+        let cashedOutSells = 0.0;
 
         filtered.forEach(tx => {
             if (tx.type === 'BUY') {
-                injected += tx.amount;
+                totalBuys += tx.amount;
             } else if (tx.type === 'SELL') {
-                payouts += tx.amount;
+                if (tx.is_reinvested === true) reinvestedSells += tx.amount;
+                else cashedOutSells += tx.amount;
             }
         });
 
+        const rebalanced = reinvestedSells > 0 ? (totalBuys > 0 ? Math.min(totalBuys, reinvestedSells) : reinvestedSells) : 0.0;
+        const injected = Math.max(0.0, totalBuys - reinvestedSells);
+        const payouts = cashedOutSells;
         const netFlow = injected - payouts;
         const currencyCode = "{{ category.currency_code if category else 'INR' }}";
         const symbol = currencyCode === 'USD' ? '$' : '₹';
 
         const injectedEl = document.getElementById('inflow-summary-injected');
+        const rebEl = document.getElementById('inflow-summary-rebalanced');
         const payoutsEl = document.getElementById('inflow-summary-payouts');
         const netflowEl = document.getElementById('inflow-summary-netflow');
         const countEl = document.getElementById('inflow-tx-count');
 
         if (injectedEl) injectedEl.innerText = symbol + injected.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        if (rebEl) rebEl.innerText = symbol + rebalanced.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         if (payoutsEl) payoutsEl.innerText = symbol + payouts.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
         if (netflowEl) {
             const prefix = netFlow >= 0 ? '+' : '';
@@ -1304,5 +1519,101 @@
     document.addEventListener('DOMContentLoaded', () => {
         initInflowsTab();
     });
+
+    async function setTxReinvest(txId, val) {
+        const fd = new FormData();
+        fd.append('is_reinvested', val);
+        const res = await fetch('/transactions/reinvest/' + txId, {
+            method: 'POST',
+            headers: {'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json'},
+            body: fd
+        });
+        if (res.ok) {
+            if (typeof loadSpaPage === 'function') loadSpaPage(window.location.href, false);
+            else window.location.reload();
+        }
+    }
+
+    let _fetchedCmpQuote = null;
+    async function fetchAssetCmp() {
+        document.getElementById('assetCmpModal').classList.remove('hidden');
+        document.getElementById('assetCmpBody').innerHTML = '<p class="text-xs text-slate-400">Querying configured category CMP API...</p>';
+        document.getElementById('btnApplyAssetCmp').classList.add('hidden');
+        const res = await fetch('/cmp/asset/{{ asset.id }}/fetch', { method: 'POST', headers: {'Content-Type': 'application/json'} });
+        const d = await res.json();
+        if (d.success) {
+            _fetchedCmpQuote = d;
+            const chgCls = d.diff >= 0 ? 'text-emerald-400' : 'text-rose-400';
+            document.getElementById('assetCmpBody').innerHTML = `
+                <div class="grid grid-cols-2 gap-3 text-xs bg-slate-950 p-3 rounded-xl border border-slate-800">
+                    <div><p class="text-slate-400">Current CMP</p><p class="font-bold text-white">${Number(d.old_price).toFixed(2)}</p></div>
+                    <div><p class="text-slate-400">Fetched CMP (${d.symbol})</p><p class="font-extrabold text-emerald-400">${Number(d.new_price).toFixed(2)}</p></div>
+                    <div><p class="text-slate-400">Change</p><p class="font-bold ${chgCls}">${d.diff >= 0 ? '+' : ''}${Number(d.diff).toFixed(2)} (${Number(d.diff_pct).toFixed(2)}%)</p></div>
+                    <div><p class="text-slate-400">Source Date</p><p class="font-semibold text-white">${d.price_date_str || 'Today'}</p></div>
+                </div>`;
+            document.getElementById('btnApplyAssetCmp').classList.remove('hidden');
+        } else {
+            document.getElementById('assetCmpBody').innerHTML = `<p class="text-xs text-rose-400">Error: ${d.error || 'Could not fetch CMP.'}</p>`;
+        }
+    }
+
+    async function applyAssetCmp() {
+        if (!_fetchedCmpQuote) return;
+        const res = await fetch('/cmp/asset/{{ asset.id }}/apply', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ price: _fetchedCmpQuote.new_price, price_date_iso: _fetchedCmpQuote.price_date_iso })
+        });
+        if (res.ok) {
+            document.getElementById('assetCmpModal').classList.add('hidden');
+            if (typeof loadSpaPage === 'function') loadSpaPage(window.location.href, false);
+            else window.location.reload();
+        }
+    }
 </script>
+
+<!-- Asset CMP Fetch Modal -->
+<div id="assetCmpModal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-6 space-y-4">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+            <h3 class="font-bold text-base text-white">Live CMP Quote Preview</h3>
+            <button type="button" onclick="document.getElementById('assetCmpModal').classList.add('hidden')" class="text-slate-400 hover:text-white">&times;</button>
+        </div>
+        <div id="assetCmpBody"></div>
+        <div class="flex justify-end gap-2 pt-2">
+            <button type="button" onclick="document.getElementById('assetCmpModal').classList.add('hidden')" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-semibold">Close</button>
+            <button type="button" id="btnApplyAssetCmp" onclick="applyAssetCmp()" class="hidden px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">Apply New CMP</button>
+        </div>
+    </div>
+</div>
+
+<!-- Buy Decision Helper Modal for Asset -->
+<div id="assetDecisionModal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-6 space-y-4">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+            <h3 class="font-bold text-base text-white">Buy Decision Target Bands</h3>
+            <button type="button" onclick="document.getElementById('assetDecisionModal').classList.add('hidden')" class="text-slate-400 hover:text-white">&times;</button>
+        </div>
+        <form method="POST" action="{{ url_for('buy_decision.save') }}" class="space-y-3 text-xs">
+            <input type="hidden" name="helper_id" value="{{ decision_helper.id if decision_helper else '' }}">
+            <input type="hidden" name="asset_id" value="{{ asset.id }}">
+            <input type="hidden" name="name" value="{{ asset.name }}">
+            <input type="hidden" name="ticker" value="{{ asset.ticker or '' }}">
+            <input type="hidden" name="currency_code" value="{{ category.currency_code if category else 'INR' }}">
+            <input type="hidden" name="redirect_to" value="{{ url_for('assets.asset_detail', asset_id=asset.id) }}">
+            <div class="grid grid-cols-2 gap-3">
+                <div><label class="block text-emerald-400 font-semibold mb-1">Strong Buy &le;</label><input type="number" step="any" name="strong_buy_price" value="{{ decision_helper.strong_buy_price if decision_helper else '' }}" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white"></div>
+                <div><label class="block text-green-400 font-semibold mb-1">Buy &le;</label><input type="number" step="any" name="buy_price" value="{{ decision_helper.buy_price if decision_helper else '' }}" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white"></div>
+                <div><label class="block text-sky-400 font-semibold mb-1">Accumulate &le;</label><input type="number" step="any" name="accumulate_price" value="{{ decision_helper.accumulate_price if decision_helper else '' }}" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white"></div>
+                <div><label class="block text-amber-400 font-semibold mb-1">Hold &le;</label><input type="number" step="any" name="hold_price" value="{{ decision_helper.hold_price if decision_helper else '' }}" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white"></div>
+                <div class="col-span-2"><label class="block text-rose-400 font-semibold mb-1">Avoid / Sell &gt;</label><input type="number" step="any" name="avoid_price" value="{{ decision_helper.avoid_price if decision_helper else '' }}" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white"></div>
+            </div>
+            <div><label class="block text-slate-400 font-semibold mb-1">Notes</label><input type="text" name="notes" value="{{ decision_helper.notes if decision_helper else '' }}" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white"></div>
+            <div class="flex justify-end gap-2 pt-2">
+                <button type="button" onclick="document.getElementById('assetDecisionModal').classList.add('hidden')" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 font-semibold">Cancel</button>
+                <button type="submit" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold">Save Bands</button>
+            </div>
+        </form>
+    </div>
+</div>
 {% endblock %}

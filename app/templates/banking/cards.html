@@ -1,0 +1,125 @@
+{% extends "base.html" %}
+{% block title %}Credit Cards — iPortfolioTracker{% endblock %}
+{% block header_title %}Credit Cards{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+    {% include "banking/_subnav.html" %}
+
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div class="apple-card p-4">
+            <p class="text-[11px] font-bold uppercase text-slate-400">Total Outstanding Debt</p>
+            <p class="text-2xl font-extrabold text-rose-400 mt-1">₹{{ "{:,.2f}".format(total_outstanding) }}</p>
+        </div>
+        <div class="apple-card p-4">
+            <p class="text-[11px] font-bold uppercase text-slate-400">Combined Credit Limit</p>
+            <p class="text-2xl font-extrabold text-white mt-1">₹{{ "{:,.2f}".format(total_limit) }}</p>
+        </div>
+        <div class="apple-card p-4 flex items-center justify-between">
+            <div>
+                <p class="text-[11px] font-bold uppercase text-slate-400">Available Credit</p>
+                <p class="text-2xl font-extrabold text-emerald-400 mt-1">₹{{ "{:,.2f}".format(total_available) }}</p>
+            </div>
+            <button type="button" onclick="document.getElementById('createCardModal').classList.remove('hidden')" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold">+ Add Card</button>
+        </div>
+    </div>
+
+    {% if card_rows %}
+    <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+        {% for r in card_rows %}
+        {% set c = r.card %}
+        {% set m = r.metrics %}
+        <div class="apple-card p-5 space-y-4 border border-slate-800 hover:border-indigo-500/40 transition">
+            <div class="flex items-start justify-between">
+                <div>
+                    <a href="{{ url_for('banking.card_detail', card_id=c.id) }}" class="text-base font-bold text-white hover:text-indigo-400">{{ c.display_name }}</a>
+                    <p class="text-[11px] text-slate-400 mt-0.5">Linked: {{ c.bank_account_label }} · Bill {{ c.billing_cycle_day }}th · Due {{ c.payment_due_day }}th</p>
+                </div>
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-300">{{ c.status }}</span>
+            </div>
+
+            <div class="grid grid-cols-2 gap-3 p-3 rounded-xl bg-slate-950/70 border border-slate-800/80 text-xs">
+                <div>
+                    <p class="text-[10px] text-slate-500">Outstanding</p>
+                    <p class="text-lg font-extrabold text-rose-400">₹{{ "{:,.2f}".format(m.outstanding) }}</p>
+                </div>
+                <div class="text-right">
+                    <p class="text-[10px] text-slate-500">Available Limit</p>
+                    <p class="text-lg font-bold text-emerald-400">₹{{ "{:,.2f}".format(m.available_credit) }}</p>
+                </div>
+            </div>
+
+            <div class="space-y-1">
+                <div class="flex justify-between text-[11px] text-slate-400">
+                    <span>Credit Utilization</span>
+                    <span class="font-bold {% if m.utilization_pct > 75 %}text-rose-400{% elif m.utilization_pct > 30 %}text-amber-400{% else %}text-emerald-400{% endif %}">{{ m.utilization_pct }}%</span>
+                </div>
+                <div class="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                    <div class="h-full rounded-full {% if m.utilization_pct > 75 %}bg-rose-500{% elif m.utilization_pct > 30 %}bg-amber-500{% else %}bg-emerald-500{% endif %}" style="width: {{ m.utilization_pct }}%"></div>
+                </div>
+            </div>
+
+            <div class="pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs">
+                <span class="text-slate-400">Limit: ₹{{ "{:,.0f}".format(c.credit_limit) }}</span>
+                <a href="{{ url_for('banking.card_detail', card_id=c.id) }}" class="font-semibold text-indigo-400 hover:text-indigo-300">Open Card &rarr;</a>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+    {% else %}
+    <div class="apple-card p-10 text-center">
+        <i class="fa-solid fa-credit-card text-3xl text-slate-600 mb-3"></i>
+        <p class="text-base font-semibold text-white">No Credit Cards Tracked</p>
+    </div>
+    {% endif %}
+</div>
+
+<!-- Create Card Modal -->
+<div id="createCardModal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div class="apple-card w-full max-w-md p-6 space-y-4 border border-slate-700">
+        <div class="flex items-center justify-between">
+            <h3 class="text-lg font-bold text-white">Add Credit Card</h3>
+            <button type="button" onclick="document.getElementById('createCardModal').classList.add('hidden')" class="text-slate-400 hover:text-white text-lg">&times;</button>
+        </div>
+        <form method="POST" action="{{ url_for('banking.create_card') }}" class="space-y-3">
+            <div class="grid grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Card Name *</label>
+                    <input type="text" name="card_name" required class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white" placeholder="HDFC Regalia">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Last 4 Digits</label>
+                    <input type="text" maxlength="4" name="last_four_digits" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white" placeholder="4821">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Credit Limit (₹)</label>
+                    <input type="number" step="0.01" name="credit_limit" value="200000" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Opening Unbilled (₹)</label>
+                    <input type="number" step="0.01" name="opening_outstanding" value="0" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Statement Day (1-28)</label>
+                    <input type="number" min="1" max="28" name="billing_cycle_day" value="15" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Due Day (1-28)</label>
+                    <input type="number" min="1" max="28" name="payment_due_day" value="5" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+            </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-400 mb-1">Default Payment Bank Account</label>
+                <select name="bank_account_id" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                    <option value="">None / Select at Payment</option>
+                    {% for a in accounts %}<option value="{{ a.id }}">{{ a.display_title }}</option>{% endfor %}
+                </select>
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+                <button type="button" onclick="document.getElementById('createCardModal').classList.add('hidden')" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-sm font-semibold">Cancel</button>
+                <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold">Save Card</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}

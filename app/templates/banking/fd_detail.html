@@ -1,0 +1,351 @@
+{% extends "base.html" %}
+{% block title %}{{ fd.fd_name }} — iPortfolioTracker{% endblock %}
+{% block header_title %}{{ fd.fd_name }}{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+    {% include "banking/_subnav.html" %}
+
+    <!-- Hero Valuation -->
+    <div class="apple-card p-6 bg-gradient-to-br from-slate-900 to-emerald-950/20 border border-slate-800">
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div>
+                <div class="flex items-center gap-2.5 flex-wrap">
+                    <h2 class="text-2xl font-extrabold text-white">{{ fd.fd_name }}</h2>
+                    <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-indigo-500/15 text-indigo-400">{{ fd.deposit_kind }}</span>
+                    <span class="px-2.5 py-0.5 rounded-full text-xs font-bold
+                        {% if fd.status == 'Active' %}bg-emerald-500/15 text-emerald-400
+                        {% elif fd.status == 'Awaiting Instructions' %}bg-rose-500/15 text-rose-400
+                        {% else %}bg-slate-800 text-slate-400{% endif %}">{{ fd.status }}</span>
+                </div>
+                <p class="text-xs text-slate-400 mt-1">{{ fd.bank_account_label }}{% if fd.fd_number %} · #{{ fd.fd_number }}{% endif %} · {{ fd.interest_rate }}% p.a. ({{ fd.interest_type }} / {{ fd.compounding_frequency }})</p>
+                <div class="flex items-baseline gap-6 mt-3 flex-wrap">
+                    <div>
+                        <p class="text-[11px] text-slate-400">Current Value</p>
+                        <p class="text-3xl font-extrabold text-emerald-400">₹{{ "{:,.2f}".format(current_value) }}</p>
+                    </div>
+                    <div>
+                        <p class="text-[11px] text-slate-400">Accrued Interest</p>
+                        <p class="text-xl font-bold text-white">₹{{ "{:,.2f}".format(accrued_interest) }}</p>
+                    </div>
+                    <div>
+                        <p class="text-[11px] text-slate-400">Expected Maturity</p>
+                        <p class="text-xl font-bold text-sky-400">₹{{ "{:,.2f}".format(expected_maturity) }}</p>
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex flex-wrap gap-2">
+                {% if fd.status in ('Active', 'Awaiting Instructions') %}
+                <button type="button" onclick="openFdDetailModal('maturityModal')" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-lg shadow-indigo-600/20">
+                    Execute Maturity / Renewal / Close
+                </button>
+                <button type="button" onclick="openFdDetailModal('interestEntryModal')" class="px-3.5 py-2 rounded-xl bg-emerald-600/90 hover:bg-emerald-500 text-white text-xs font-semibold">
+                    + Record Interest / TDS
+                </button>
+                {% if fd.deposit_kind == 'Recurring Deposit (RD)' %}
+                <form method="POST" action="{{ url_for('banking.rd_installment', fd_id=fd.id) }}">
+                    <button type="submit" class="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold">+ Pay RD Installment</button>
+                </form>
+                {% endif %}
+                {% endif %}
+                <button type="button" onclick="openFdDetailModal('confirmedMatModal')" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold">
+                    Bank-Confirmed Override
+                </button>
+            </div>
+        </div>
+
+        <!-- Tenure Progress -->
+        <div class="mt-5 pt-4 border-t border-slate-800/80 space-y-1.5">
+            <div class="flex items-center justify-between text-xs text-slate-400">
+                <span>Booked: {{ fd.booking_date.strftime('%d-%m-%Y') if fd.booking_date else '—' }}</span>
+                <span class="font-bold text-white">{{ progress_pct }}% Elapsed · {{ urgency.label }}</span>
+                <span>Matures: {{ fd.maturity_date.strftime('%d-%m-%Y') if fd.maturity_date else '—' }}</span>
+            </div>
+            <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                <div class="h-full rounded-full bg-indigo-500" style="width: {{ progress_pct }}%"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Key Details Grid -->
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="apple-card p-4">
+            <p class="text-[11px] text-slate-400 uppercase font-bold">Principal</p>
+            <p class="text-lg font-bold text-white mt-1">₹{{ "{:,.2f}".format(fd.principal_amount) }}</p>
+        </div>
+        <div class="apple-card p-4">
+            <p class="text-[11px] text-slate-400 uppercase font-bold">Projected Formula</p>
+            <p class="text-lg font-bold text-slate-200 mt-1">₹{{ "{:,.2f}".format(fd.projected_maturity_amount) }}</p>
+        </div>
+        <div class="apple-card p-4">
+            <p class="text-[11px] text-slate-400 uppercase font-bold">Bank Confirmed</p>
+            <p class="text-lg font-bold text-sky-400 mt-1">{{ ("₹{:,.2f}".format(fd.bank_confirmed_maturity_amount)) if fd.bank_confirmed_maturity_amount else 'Not Set' }}</p>
+        </div>
+        <div class="apple-card p-4">
+            <p class="text-[11px] text-slate-400 uppercase font-bold">TDS Deducted Total</p>
+            <p class="text-lg font-bold text-amber-400 mt-1">₹{{ "{:,.2f}".format(fd.tds_deducted_total) }}</p>
+        </div>
+    </div>
+
+    <!-- Periodic Payout Schedule (Non-Cumulative FDs) -->
+    {% if schedule %}
+    <div class="apple-card p-5 space-y-3">
+        <h3 class="text-sm font-bold text-white">Scheduled Periodic Interest Payouts ({{ fd.payout_frequency }})</h3>
+        <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-xs">
+                <thead>
+                    <tr class="text-[11px] text-slate-400 uppercase border-b border-slate-800">
+                        <th class="py-2 px-3">#</th>
+                        <th class="py-2 px-3">Due Date</th>
+                        <th class="py-2 px-3">FY</th>
+                        <th class="py-2 px-3 text-right">Scheduled Amount</th>
+                        <th class="py-2 px-3">Status</th>
+                        <th class="py-2 px-3 text-right">Action</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-800/70">
+                    {% for item in schedule %}
+                    <tr>
+                        <td class="py-2 px-3 text-slate-400">{{ item.index }}</td>
+                        <td class="py-2 px-3 text-white font-medium">{{ item.due_date_str }}</td>
+                        <td class="py-2 px-3 text-slate-300">{{ item.financial_year }}</td>
+                        <td class="py-2 px-3 text-right font-bold text-emerald-400">₹{{ "{:,.2f}".format(item.amount) }}</td>
+                        <td class="py-2 px-3">
+                            {% if item.is_paid %}<span class="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-bold">Paid</span>
+                            {% elif item.is_due %}<span class="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-400 font-bold">Due</span>
+                            {% else %}<span class="px-2 py-0.5 rounded-full bg-slate-800 text-slate-400">Scheduled</span>{% endif %}
+                        </td>
+                        <td class="py-2 px-3 text-right">
+                            {% if not item.is_paid and fd.status in ('Active', 'Awaiting Instructions') %}
+                            <form method="POST" action="{{ url_for('banking.record_fd_interest', fd_id=fd.id) }}" class="inline">
+                                <input type="hidden" name="gross_interest" value="{{ item.amount }}">
+                                <input type="hidden" name="tds_amount" value="0">
+                                <input type="hidden" name="credit_date" value="{{ item.due_date_str }}">
+                                <input type="hidden" name="interest_kind" value="Periodic Payout">
+                                <input type="hidden" name="credited_to_bank_account" value="1">
+                                <input type="hidden" name="schedule_period_key" value="{{ item.period_key }}">
+                                <button type="submit" class="px-2.5 py-1 rounded-lg bg-emerald-600/80 hover:bg-emerald-500 text-white font-semibold">Credit Payout</button>
+                            </form>
+                            {% else %}—{% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- Recorded FD Interest & Renewal Lineage -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div class="apple-card p-5 space-y-3">
+            <h3 class="text-sm font-bold text-white">Recorded Interest &amp; TDS Entries ({{ interest_txs|length }})</h3>
+            <div class="space-y-2">
+                {% for t in interest_txs %}
+                <div class="p-3 rounded-xl bg-slate-900/70 border border-slate-800 flex items-center justify-between text-xs">
+                    <div>
+                        <p class="font-bold text-white">{{ t.interest_kind }} ({{ t.financial_year }})</p>
+                        <p class="text-[11px] text-slate-400">{{ t.credit_date.strftime('%d-%m-%Y') if t.credit_date else '—' }}{% if t.credited_to_bank_account %} · Credited to Bank{% else %} · Accrued / TDS{% endif %}</p>
+                    </div>
+                    <div class="text-right">
+                        <p class="font-bold text-emerald-400">Gross ₹{{ "{:,.2f}".format(t.gross_interest) }}</p>
+                        <p class="text-[11px] text-slate-400">TDS ₹{{ "{:,.2f}".format(t.tds_amount) }} · Net ₹{{ "{:,.2f}".format(t.net_interest) }}</p>
+                    </div>
+                </div>
+                {% else %}
+                <p class="text-xs text-slate-500">No interest / TDS entries recorded yet.</p>
+                {% endfor %}
+            </div>
+        </div>
+
+        <div class="apple-card p-5 space-y-3">
+            <h3 class="text-sm font-bold text-white">Renewal Lineage Chain ({{ renewal_chain|length }})</h3>
+            <div class="space-y-2">
+                {% for r in renewal_chain %}
+                <div class="p-3 rounded-xl bg-slate-900/70 border border-slate-800 text-xs">
+                    <div class="flex items-center justify-between">
+                        <span class="font-bold text-indigo-400">{{ r.renewal_type }}</span>
+                        <span class="text-slate-400">{{ r.renewal_date.strftime('%d-%m-%Y') if r.renewal_date else '—' }}</span>
+                    </div>
+                    <p class="text-slate-300 mt-1">Prev ₹{{ "{:,.0f}".format(r.previous_principal) }} &rarr; New ₹{{ "{:,.0f}".format(r.new_principal) }} @ {{ r.new_interest_rate }}% ({{ r.new_tenure_summary }})</p>
+                </div>
+                {% else %}
+                <p class="text-xs text-slate-500">No prior renewals linked to this deposit.</p>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Maturity / Renewal / Premature Execution Modal -->
+<div id="maturityModal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div class="apple-card w-full max-w-xl max-h-[92vh] overflow-y-auto p-6 space-y-4 border border-slate-700">
+        <div class="flex items-center justify-between">
+            <h3 class="text-lg font-bold text-white">FD Maturity &amp; Renewal Instruction</h3>
+            <button type="button" onclick="closeFdDetailModal('maturityModal')" class="text-slate-400 hover:text-white text-lg">&times;</button>
+        </div>
+
+        <form method="POST" action="{{ url_for('banking.execute_fd_maturity', fd_id=fd.id) }}" class="space-y-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Instruction Type</label>
+                    <select name="instruction_type" id="mat_type" onchange="toggleRenewalFields(); fetchMaturityQuote();" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                        <option value="Close FD">Close FD (Credit Principal + Interest)</option>
+                        <option value="Auto-Renew Principal + Interest">Auto-Renew Principal + Interest</option>
+                        <option value="Auto-Renew Principal Only">Auto-Renew Principal Only (Credit Net Interest)</option>
+                        <option value="Partial Renewal">Partial Renewal</option>
+                        <option value="Premature Closure">Premature Closure</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Execution Date</label>
+                    <input type="date" name="execution_date" id="mat_date" value="{{ today_iso }}" onchange="fetchMaturityQuote()" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+                <label class="flex items-center gap-2 text-xs text-slate-300 pt-2">
+                    <input type="checkbox" name="is_premature" id="mat_premature" value="1" onchange="fetchMaturityQuote()" class="rounded">
+                    <span>Premature / Early Withdrawal</span>
+                </label>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Penalty Rate (% p.a.)</label>
+                    <input type="number" step="0.01" name="penalty_rate" id="mat_penalty" value="1.0" oninput="fetchMaturityQuote()" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">TDS Deducted (₹)</label>
+                    <input type="number" step="0.01" name="tds_amount" id="mat_tds" value="0" oninput="fetchMaturityQuote()" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Bank Final Quote Override (₹)</label>
+                    <input type="number" step="0.01" name="manual_maturity_override" id="mat_override" oninput="fetchMaturityQuote()" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white" placeholder="Optional">
+                </div>
+            </div>
+
+            <!-- Live Maturity Quote Preview -->
+            <div class="p-3.5 rounded-xl bg-slate-950 border border-indigo-500/30 space-y-1.5 text-xs">
+                <div class="flex justify-between"><span class="text-slate-400">Gross Interest Earned:</span><span id="mq_gross" class="font-bold text-white">₹{{ "{:,.2f}".format(maturity_quote.gross_interest_earned) }}</span></div>
+                <div class="flex justify-between"><span class="text-slate-400">Net Unpaid Interest:</span><span id="mq_net_int" class="font-bold text-emerald-400">₹{{ "{:,.2f}".format(maturity_quote.net_unpaid_interest) }}</span></div>
+                <div class="flex justify-between border-t border-slate-800 pt-1.5"><span class="font-bold text-indigo-300">Total Net Settlement Payout:</span><span id="mq_total" class="font-extrabold text-white">₹{{ "{:,.2f}".format(maturity_quote.total_net_payout) }}</span></div>
+            </div>
+
+            <!-- Renewal Config -->
+            <div id="renewalConfigBox" class="hidden grid grid-cols-2 sm:grid-cols-3 gap-3 p-3.5 rounded-xl bg-slate-900/70 border border-slate-800">
+                <div class="col-span-2 sm:col-span-3 text-xs font-bold text-indigo-300">New Renewed Deposit Terms</div>
+                <div>
+                    <label class="block text-[11px] text-slate-400 mb-1">New FD Name</label>
+                    <input type="text" name="new_fd_name" value="{{ fd.fd_name }} (Renewed)" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white">
+                </div>
+                <div>
+                    <label class="block text-[11px] text-slate-400 mb-1">New Rate (%)</label>
+                    <input type="number" step="0.01" name="new_interest_rate" value="{{ fd.interest_rate }}" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white">
+                </div>
+                <div>
+                    <label class="block text-[11px] text-slate-400 mb-1">Years / Mos / Days</label>
+                    <div class="grid grid-cols-3 gap-1">
+                        <input type="number" name="new_tenure_years" value="{{ fd.tenure_years }}" class="w-full px-1.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white">
+                        <input type="number" name="new_tenure_months" value="{{ fd.tenure_months }}" class="w-full px-1.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white">
+                        <input type="number" name="new_tenure_days" value="{{ fd.tenure_days }}" class="w-full px-1.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white">
+                    </div>
+                </div>
+            </div>
+
+            <div>
+                <label class="block text-xs font-semibold text-slate-400 mb-1">Notes</label>
+                <input type="text" name="notes" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+            </div>
+
+            <div class="flex justify-end gap-2 pt-2">
+                <button type="button" onclick="closeFdDetailModal('maturityModal')" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-sm font-semibold">Cancel</button>
+                <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold">Confirm &amp; Execute</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Record Interest / TDS Modal -->
+<div id="interestEntryModal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div class="apple-card w-full max-w-md p-6 space-y-4 border border-slate-700">
+        <div class="flex items-center justify-between">
+            <h3 class="text-lg font-bold text-white">Record FD Interest / TDS</h3>
+            <button type="button" onclick="closeFdDetailModal('interestEntryModal')" class="text-slate-400 hover:text-white text-lg">&times;</button>
+        </div>
+        <form method="POST" action="{{ url_for('banking.record_fd_interest', fd_id=fd.id) }}" class="space-y-3">
+            <div class="grid grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Gross Interest (₹)</label>
+                    <input type="number" step="0.01" name="gross_interest" required class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">TDS Amount (₹)</label>
+                    <input type="number" step="0.01" name="tds_amount" value="0" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Credit Date</label>
+                    <input type="date" name="credit_date" value="{{ today_iso }}" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Kind</label>
+                    <select name="interest_kind" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                        <option value="Periodic Payout">Periodic Payout</option>
+                        <option value="Annual FY Accrual">Annual FY Accrual (Cumulative/TDS)</option>
+                    </select>
+                </div>
+            </div>
+            <label class="flex items-center gap-2 text-xs text-slate-300">
+                <input type="checkbox" name="credited_to_bank_account" value="1" checked class="rounded">
+                <span>Credit Net Interest to Linked Bank Account Ledger</span>
+            </label>
+            <div class="flex justify-end gap-2 pt-2">
+                <button type="button" onclick="closeFdDetailModal('interestEntryModal')" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-sm font-semibold">Cancel</button>
+                <button type="submit" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold">Save Interest Entry</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Bank Confirmed Maturity Modal -->
+<div id="confirmedMatModal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div class="apple-card w-full max-w-sm p-6 space-y-4 border border-slate-700">
+        <div class="flex items-center justify-between">
+            <h3 class="text-base font-bold text-white">Bank-Confirmed Maturity Amount</h3>
+            <button type="button" onclick="closeFdDetailModal('confirmedMatModal')" class="text-slate-400 hover:text-white text-lg">&times;</button>
+        </div>
+        <form method="POST" action="{{ url_for('banking.set_confirmed_maturity', fd_id=fd.id) }}" class="space-y-3">
+            <input type="number" step="0.01" name="bank_confirmed_maturity_amount" value="{{ fd.bank_confirmed_maturity_amount or '' }}" placeholder="Leave blank to clear override" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+            <div class="flex justify-end gap-2">
+                <button type="button" onclick="closeFdDetailModal('confirmedMatModal')" class="px-3.5 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-semibold">Cancel</button>
+                <button type="submit" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold">Save Override</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function openFdDetailModal(id) { document.getElementById(id).classList.remove('hidden'); }
+function closeFdDetailModal(id) { document.getElementById(id).classList.add('hidden'); }
+function toggleRenewalFields() {
+    const t = document.getElementById('mat_type').value;
+    const isRenew = t.includes('Renew');
+    document.getElementById('renewalConfigBox').classList.toggle('hidden', !isRenew);
+    if (t === 'Premature Closure') {
+        document.getElementById('mat_premature').checked = true;
+    }
+}
+async function fetchMaturityQuote() {
+    const dt = document.getElementById('mat_date').value;
+    const prem = document.getElementById('mat_premature').checked ? '1' : '0';
+    const pen = document.getElementById('mat_penalty').value || '0';
+    const tds = document.getElementById('mat_tds').value || '0';
+    const ov = document.getElementById('mat_override').value || '';
+    const qs = new URLSearchParams({ execution_date: dt, is_premature: prem, penalty_rate: pen, tds_amount: tds, manual_override: ov });
+    const res = await fetch('/banking/fds/{{ fd.id }}/maturity-quote?' + qs.toString());
+    if (!res.ok) return;
+    const q = await res.json();
+    const fmt = v => '₹' + Number(v || 0).toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+    document.getElementById('mq_gross').textContent = fmt(q.gross_interest_earned);
+    document.getElementById('mq_net_int').textContent = fmt(q.net_unpaid_interest);
+    document.getElementById('mq_total').textContent = fmt(q.total_net_payout);
+}
+</script>
+{% endblock %}

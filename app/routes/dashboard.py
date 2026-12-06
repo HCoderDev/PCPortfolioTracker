@@ -5,7 +5,18 @@ from app.repositories.currency_repository import CurrencyRepository
 from app.repositories.transaction_repository import TransactionRepository
 from app.repositories.reminder_repository import ReminderRepository
 from app.repositories.user_repository import UserRepository
+from app.repositories.banking_repository import (
+    BankAccountRepository,
+    BankTransactionRepository,
+    FixedDepositRepository,
+    FDInterestRepository,
+    CreditCardRepository,
+    CreditCardTransactionRepository,
+    PassiveIncomeEntryRepository,
+    ExpenseEntryRepository,
+)
 from app.services.portfolio_service import PortfolioService
+from app.services.banking_service import BankingCalculator, BankingPortfolioIntegration
 from app.services.fi_service import FiService
 from app.services.xirr_service import XirrService
 from app.utils.date_utils import parse_iso_date
@@ -91,6 +102,32 @@ def index():
         cat_gain_loss_inr = cat_val_inr - cat_inv_inr
         cat_gain_loss_pct = (cat_gain_loss_inr / cat_inv_inr * 100.0) if cat_inv_inr > 0 else 0.0
 
+        cat_bank_rows = []
+        if cat.get('is_bank'):
+            rollup = BankingPortfolioIntegration.account_rollup_map()
+            linked_accs = [a for a in BankAccountRepository.get_all(include_archived=False) if a.get('category_id') == cat['id']]
+            for b_acc in linked_accs:
+                m = rollup.get(b_acc['id'], {'balance': 0.0, 'fd_principal': 0.0, 'fd_value': 0.0, 'cc_outstanding': 0.0, 'total_value': 0.0})
+                b_inv = (m['balance'] + m['fd_principal']) * inr_rate
+                b_val = m['total_value'] * inr_rate
+                cat_invested += (m['balance'] + m['fd_principal'])
+                cat_current_val += m['total_value']
+                cat_inv_inr += b_inv
+                cat_val_inr += b_val
+                total_invested_inr += b_inv
+                total_networth_inr += b_val
+                cat_bank_rows.append({'account': b_acc, 'metrics': m, 'value_inr': b_val})
+
+            # Refresh allocation slice and gain/loss after banking items
+            if cat_val_inr > 0:
+                existing_slice = next((s for s in category_allocations if s['label'] == cat['name']), None)
+                if existing_slice:
+                    existing_slice['value'] = cat_val_inr
+                else:
+                    category_allocations.append({'label': cat['name'], 'value': cat_val_inr})
+            cat_gain_loss_inr = cat_val_inr - cat_inv_inr
+            cat_gain_loss_pct = (cat_gain_loss_inr / cat_inv_inr * 100.0) if cat_inv_inr > 0 else 0.0
+
         category_cards.append({
             'category': cat,
             'invested': cat_inv_inr,
@@ -101,8 +138,64 @@ def index():
             'cat_inv_inr': cat_inv_inr,
             'gain_loss': cat_gain_loss_inr,
             'gain_loss_pct': cat_gain_loss_pct,
-            'assets': asset_rows
+            'assets': asset_rows,
+            'bank_rows': cat_bank_rows,
         })
+
+    # Include standalone (unlinked) bank accounts, standalone FDs, and subtract standalone credit card dues (c4b7a7f)
+    all_active_accs = BankAccountRepository.get_all(include_archived=False)
+    rollup_map = BankingPortfolioIntegration.account_rollup_map()
+    standalone_bank_bal = 0.0
+    for b_acc in all_active_accs:
+        if not b_acc.get('category_id'):
+            standalone_bank_bal += rollup_map.get(b_acc['id'], {}).get('balance', 0.0)
+
+    all_fds = FixedDepositRepository.get_all()
+    standalone_fd_val = 0.0
+    standalone_fd_prin = 0.0
+    linked_acc_ids = {a['id'] for a in all_active_accs if a.get('category_id')}
+    for f in all_fds:
+        if f['status'] in ('Active', 'Awaiting Instructions') and f.get('bank_account_id') not in linked_acc_ids:
+            ints = FDInterestRepository.get_by_fd(f['id'])
+            standalone_fd_val += BankingCalculator.current_fd_value(f, ints)
+            standalone_fd_prin += float(f['principal_amount'] or 0.0)
+
+    standalone_cc_out = 0.0
+    for c in CreditCardRepository.get_all():
+        if c['status'] != 'Closed' and c.get('bank_account_id') not in linked_acc_ids:
+            standalone_cc_out += BankingCalculator.credit_card_outstanding(c, CreditCardTransactionRepository.get_by_card(c['id']))
+
+    if standalone_bank_bal > 0:
+        category_allocations.append({'label': 'Bank Balances', 'value': standalone_bank_bal})
+    if standalone_fd_val > 0:
+        category_allocations.append({'label': 'Fixed Deposits', 'value': standalone_fd_val})
+
+    total_invested_inr += standalone_bank_bal + standalone_fd_prin
+    total_networth_inr += standalone_bank_bal + standalone_fd_val - standalone_cc_out
+
+    # Banking module summary card metrics
+    banking_totals = BankingPortfolioIntegration.total_banking_assets_inr()
+    now_dt = datetime.now(timezone.utc)
+    cur_fy = BankingCalculator.indian_financial_year(now_dt)
+    fy_interest = sum(float(p['gross_amount'] or 0.0) for p in PassiveIncomeEntryRepository.get_all() if p['financial_year'] == cur_fy)
+    month_spend = sum(
+        float(e['amount'] or 0.0)
+        for e in ExpenseEntryRepository.get_all()
+        if e.get('expense_date') and e['expense_date'].year == now_dt.year and e['expense_date'].month == now_dt.month
+    )
+    fd_action_count = sum(1 for f in all_fds if BankingCalculator.urgency_status(f, now_dt)['key'] == 'actionRequired')
+    fd_maturing_30d = sum(1 for f in all_fds if (BankingCalculator.urgency_status(f, now_dt)['days_remaining'] is not None and 0 <= BankingCalculator.urgency_status(f, now_dt)['days_remaining'] <= 30))
+
+    banking_summary = {
+        'net_banking_inr': banking_totals['net_banking_inr'],
+        'total_bank_balance': banking_totals['total_bank_balance'],
+        'total_fd_value': banking_totals['total_fd_value'],
+        'total_cc_outstanding': banking_totals['total_cc_outstanding'],
+        'fy_interest': round(fy_interest, 2),
+        'this_month_spend': round(month_spend, 2),
+        'action_count': fd_action_count,
+        'maturing_30d_count': fd_maturing_30d,
+    }
 
     # Portfolio Allocation Percentages
     for card in category_cards:
@@ -212,6 +305,7 @@ def index():
         fi_result=fi_result,
         display_currency=display_currency,
         total_categories=len(categories),
-        total_assets=len([a for a in all_assets if not PortfolioService.is_sold_off(a, TransactionRepository.get_by_asset(a['id']))])
+        total_assets=len([a for a in all_assets if not PortfolioService.is_sold_off(a, TransactionRepository.get_by_asset(a['id']))]),
+        banking_summary=banking_summary,
     )
 

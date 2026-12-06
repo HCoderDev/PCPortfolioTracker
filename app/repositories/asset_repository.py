@@ -1,4 +1,4 @@
-from app.db import get_db, get_next_pk
+from app.db import get_db, get_next_pk, get_entity_and_next_pk
 from app.utils.date_utils import core_data_timestamp_to_datetime, datetime_to_core_data_timestamp
 
 class AssetRepository:
@@ -45,7 +45,7 @@ class AssetRepository:
     @staticmethod
     def create(data: dict) -> int:
         db = get_db()
-        new_pk = get_next_pk("Asset")
+        ent_id, new_pk = get_entity_and_next_pk("Asset")
         maturity_ts = datetime_to_core_data_timestamp(data.get('maturity_date')) if data.get('maturity_date') else None
 
         db.execute("""
@@ -53,10 +53,12 @@ class AssetRepository:
                 Z_PK, Z_ENT, Z_OPT, ZNAME, ZCURRENTPRICE, ZCATEGORY, ZSUBCATEGORY,
                 ZTAXCOUNTRYRAW, ZTAXASSETTYPERAW, ZHOLDINGTYPERAW, ZTICKERRAW, ZALIASESRAW,
                 ZISCOMPLETEDRAW, ZINTERESTRATERAW, ZPRINCIPALAMOUNTRAW, ZMATURITYDATERAW,
-                ZPAYOUTFREQUENCYRAW, ZPREMIUMAMOUNTRAW, ZPREMIUMTERMYEARSRAW, ZPOLICYNUMBERRAW, ZINSTITUTIONNAMERAW
-            ) VALUES (?, 1, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                ZPAYOUTFREQUENCYRAW, ZPREMIUMAMOUNTRAW, ZPREMIUMTERMYEARSRAW, ZPOLICYNUMBERRAW, ZINSTITUTIONNAMERAW,
+                ZTARGETALLOCATIONRAW, ZEXTERNALCMPSYMBOLRAW
+            ) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """, (
             new_pk,
+            ent_id,
             data.get('name'),
             data.get('current_price', 0.0),
             data.get('category_id'),
@@ -74,7 +76,9 @@ class AssetRepository:
             data.get('premium_amount', 0.0),
             data.get('premium_term_years', 0),
             data.get('policy_number', ''),
-            data.get('institution_name', '')
+            data.get('institution_name', ''),
+            float(data.get('target_allocation', 0.0) or 0.0),
+            (data.get('external_cmp_symbol') or '').strip()
         ))
         db.commit()
         return new_pk
@@ -90,7 +94,8 @@ class AssetRepository:
                 ZTAXCOUNTRYRAW = ?, ZTAXASSETTYPERAW = ?, ZHOLDINGTYPERAW = ?, ZTICKERRAW = ?,
                 ZALIASESRAW = ?, ZISCOMPLETEDRAW = ?, ZINTERESTRATERAW = ?, ZPRINCIPALAMOUNTRAW = ?,
                 ZMATURITYDATERAW = ?, ZPAYOUTFREQUENCYRAW = ?, ZPREMIUMAMOUNTRAW = ?,
-                ZPREMIUMTERMYEARSRAW = ?, ZPOLICYNUMBERRAW = ?, ZINSTITUTIONNAMERAW = ?
+                ZPREMIUMTERMYEARSRAW = ?, ZPOLICYNUMBERRAW = ?, ZINSTITUTIONNAMERAW = ?,
+                ZTARGETALLOCATIONRAW = ?, ZEXTERNALCMPSYMBOLRAW = ?
             WHERE Z_PK = ?;
         """, (
             data.get('name'),
@@ -111,6 +116,8 @@ class AssetRepository:
             data.get('premium_term_years', 0),
             data.get('policy_number', ''),
             data.get('institution_name', ''),
+            float(data.get('target_allocation', 0.0) or 0.0),
+            (data.get('external_cmp_symbol') or '').strip(),
             asset_id
         ))
         db.commit()
@@ -119,6 +126,35 @@ class AssetRepository:
     def update_price(asset_id: int, current_price: float):
         db = get_db()
         db.execute("UPDATE ZASSET SET ZCURRENTPRICE = ? WHERE Z_PK = ?;", (current_price, asset_id))
+        db.commit()
+
+    @staticmethod
+    def update_cmp_metadata(asset_id: int, current_price: float, external_cmp_date=None, retrieved_at=None):
+        db = get_db()
+        ext_ts = datetime_to_core_data_timestamp(external_cmp_date) if external_cmp_date else None
+        ret_ts = datetime_to_core_data_timestamp(retrieved_at) if retrieved_at else None
+        if ext_ts is not None:
+            db.execute(
+                "UPDATE ZASSET SET ZCURRENTPRICE = ?, ZEXTERNALCMPDATERAW = ?, ZCMPLASTRETRIEVEDATRAW = ? WHERE Z_PK = ?;",
+                (float(current_price), ext_ts, ret_ts, asset_id)
+            )
+        else:
+            db.execute(
+                "UPDATE ZASSET SET ZCURRENTPRICE = ?, ZCMPLASTRETRIEVEDATRAW = ? WHERE Z_PK = ?;",
+                (float(current_price), ret_ts, asset_id)
+            )
+        db.commit()
+
+    @staticmethod
+    def update_target_allocation(asset_id: int, target_allocation: float):
+        db = get_db()
+        db.execute("UPDATE ZASSET SET ZTARGETALLOCATIONRAW = ? WHERE Z_PK = ?;", (float(target_allocation or 0.0), asset_id))
+        db.commit()
+
+    @staticmethod
+    def mark_completed(asset_id: int, is_completed: bool = True):
+        db = get_db()
+        db.execute("UPDATE ZASSET SET ZISCOMPLETEDRAW = ? WHERE Z_PK = ?;", (1 if is_completed else 0, asset_id))
         db.commit()
 
     @staticmethod
@@ -147,31 +183,39 @@ class AssetRepository:
         subcategory_name = d.get('subcategory_name', '') or ''
         combined_cat = f"{category_name} {subcategory_name}".lower()
 
-        if raw_holding and str(raw_holding).strip():
+        if raw_holding and str(raw_holding).strip() and str(raw_holding).strip() != 'investment':
             holding_type = str(raw_holding).strip()
         else:
-            if any(k in combined_cat for k in ['bank', 'savings', 'checking', 'current', 'wallet', 'cash']):
-                holding_type = 'bankAccount'
-            elif any(k in combined_cat for k in ['fixed deposit', 'fd', 'rd', 'term deposit', 'recurring deposit']):
-                holding_type = 'fixedDeposit'
-            elif any(k in combined_cat for k in ['post office', 'ppf', 'nsc', 'kvp', 'mis', 'sukanya', 'ssy']):
+            cat_lower = category_name.lower()
+            if 'post office' in cat_lower or 'ppf' in cat_lower or 'nsc' in cat_lower:
                 holding_type = 'postOffice'
-            elif any(k in combined_cat for k in ['insurance', 'annuity', 'lic', 'policy', 'ulip', 'endowment', 'term insurance']):
+            elif 'bank' in cat_lower or 'savings' in cat_lower or 'cash' in cat_lower:
+                holding_type = 'bankBalance'
+            elif 'fixed deposit' in cat_lower or 'fd' in cat_lower or 'rd' in cat_lower:
+                holding_type = 'fixedDeposit'
+            elif 'lic' in cat_lower or 'insurance' in cat_lower or 'annuity' in cat_lower:
                 holding_type = 'insuranceAnnuity'
-            elif any(k in combined_cat for k in ['epf', 'pf', 'provident', 'pension', 'nps']):
+            elif 'epf' in cat_lower or 'provident' in cat_lower:
                 holding_type = 'epf'
+            elif raw_holding and str(raw_holding).strip():
+                holding_type = str(raw_holding).strip()
             else:
                 holding_type = 'investment'
 
         if raw_tax and str(raw_tax).strip():
             tax_asset_type = str(raw_tax).strip()
         else:
-            if holding_type == 'bankAccount':
+            if holding_type in ['bankAccount', 'bankBalance']:
                 tax_asset_type = 'cash'
             elif holding_type in ['fixedDeposit', 'postOffice', 'insuranceAnnuity', 'epf']:
                 tax_asset_type = 'debt'
             else:
                 tax_asset_type = 'equity'
+
+        ticker = d.get('ZTICKERRAW') or ''
+        ext_symbol = (d.get('ZEXTERNALCMPSYMBOLRAW') or '').strip()
+        ext_cmp_date = core_data_timestamp_to_datetime(d.get('ZEXTERNALCMPDATERAW')) if d.get('ZEXTERNALCMPDATERAW') is not None else None
+        cmp_retrieved_at = core_data_timestamp_to_datetime(d.get('ZCMPLASTRETRIEVEDATRAW')) if d.get('ZCMPLASTRETRIEVEDATRAW') is not None else None
 
         return {
             'id': d['Z_PK'],
@@ -185,7 +229,7 @@ class AssetRepository:
             'tax_country': d.get('ZTAXCOUNTRYRAW') or ('India' if d.get('category_currency') == 'INR' else 'United States'),
             'tax_asset_type': tax_asset_type,
             'holding_type': holding_type,
-            'ticker': d.get('ZTICKERRAW') or '',
+            'ticker': ticker,
             'aliases_raw': raw_aliases,
             'aliases': aliases,
             'is_completed': bool(d.get('ZISCOMPLETEDRAW')),
@@ -197,6 +241,11 @@ class AssetRepository:
             'premium_term_years': d.get('ZPREMIUMTERMYEARSRAW') or 0,
             'policy_number': d.get('ZPOLICYNUMBERRAW') or '',
             'institution_name': d.get('ZINSTITUTIONNAMERAW') or '',
+            'target_allocation': float(d.get('ZTARGETALLOCATIONRAW') or 0.0),
+            'external_cmp_symbol': ext_symbol,
+            'effective_cmp_symbol': ext_symbol if ext_symbol else ticker,
+            'external_cmp_date': ext_cmp_date,
+            'cmp_last_retrieved_at': cmp_retrieved_at,
             'value_analysis_id': d.get('ZVALUEANALYSIS'),
             'dcf_analysis_id': d.get('ZDCFANALYSIS')
         }

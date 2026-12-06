@@ -1,7 +1,7 @@
 from flask import Blueprint, render_template, Response, current_app, send_file, request, flash, redirect, url_for
 from app.repositories.transaction_repository import TransactionRepository
 from app.repositories.asset_repository import AssetRepository
-from app.db import close_db
+from app.db import close_db, _MIGRATED_SIGNATURES
 import csv
 import io
 import os
@@ -85,6 +85,7 @@ def import_db():
         # Blindly replace database file contents
         with open(db_path, 'wb') as f:
             f.write(file_bytes)
+        _MIGRATED_SIGNATURES.clear()
         
         flash("Database content blindly replaced and imported successfully! All application views updated.", "success")
     except Exception as e:

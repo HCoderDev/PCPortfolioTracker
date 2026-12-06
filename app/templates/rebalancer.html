@@ -60,9 +60,12 @@
                     <tbody class="divide-y divide-slate-800/60 font-mono">
                         {% for row in categories %}
                         <tr class="hover:bg-slate-800/40 transition">
-                            <td class="py-3.5 px-4 font-sans font-bold text-white flex items-center space-x-2">
-                                <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
-                                <span>{{ row.category.name }}</span>
+                            <td class="py-3.5 px-4 font-sans font-bold text-white flex items-center justify-between space-x-2">
+                                <span class="flex items-center space-x-2">
+                                    <span class="w-2 h-2 rounded-full bg-indigo-500"></span>
+                                    <span>{{ row.category.name }}</span>
+                                </span>
+                                <a href="{{ url_for('categories.category_detail', cat_id=row.category.id, open_drift=1) }}" class="text-[10px] px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-indigo-600 text-indigo-300 hover:text-white font-semibold transition">Subcategory Drift &rarr;</a>
                             </td>
                             <td class="py-3.5 px-4 text-right text-slate-300">₹{{ "%.2f"|format(row.current_val_inr) }}</td>
                             <td class="py-3.5 px-4 text-right text-indigo-300 font-bold">{{ "%.1f"|format(row.actual_pct) }}%</td>

@@ -5,6 +5,7 @@ from app.repositories.currency_repository import CurrencyRepository
 from app.repositories.transaction_repository import TransactionRepository
 from app.repositories.user_repository import UserRepository
 from app.services.portfolio_service import PortfolioService
+from app.services.banking_service import BankingPortfolioIntegration
 from app.services.fi_service import FiService
 from app.utils.date_utils import parse_iso_date
 
@@ -24,6 +25,8 @@ def index():
         for asset in cat_assets:
             txs = TransactionRepository.get_by_asset(asset['id'])
             total_networth_inr += PortfolioService.current_value_inr(asset, txs, rate)
+
+    total_networth_inr += BankingPortfolioIntegration.total_banking_assets_inr()['net_banking_inr']
 
     target_goal = float(request.form.get('target_goal') or request.args.get('target_goal') or (user.get('target_goal') if user else FiService.DEFAULT_TARGET_GOAL))
     monthly_sip = float(request.form.get('monthly_sip') or request.args.get('monthly_sip') or (user.get('monthly_sip') if user else FiService.DEFAULT_MONTHLY_SIP))

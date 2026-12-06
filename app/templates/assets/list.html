@@ -46,7 +46,7 @@
                 <option value="all" {% if filter_recency == 'all' %}selected{% endif %}>All Recency</option>
                 <option value="active" {% if filter_recency == 'active' %}selected{% endif %}>Active (&le; 30d)</option>
                 <option value="moderate" {% if filter_recency == 'moderate' %}selected{% endif %}>Moderate (30-90d)</option>
-                <option value="dormant" {% if filter_recency == 'dormant' %}selected{% endif %}>Dormant (&gt; 90d)</option>
+                <option value="dormant" {% if filter_recency == 'dormant' %}selected{% endif %}>Stale (&gt; 90d)</option>
                 <option value="never" {% if filter_recency == 'never' %}selected{% endif %}>Never Invested</option>
             </select>
 
@@ -93,6 +93,9 @@
 
         <!-- Right Buttons -->
         <div class="flex items-center space-x-2">
+            <button type="button" onclick="openAssetsLlmModal()" class="px-3.5 py-2.5 bg-slate-800 hover:bg-slate-700 text-sky-300 text-xs font-semibold rounded-xl border border-slate-700 transition">
+                <i class="fa-solid fa-robot mr-1"></i> Copy for LLM
+            </button>
             <a href="{{ url_for('assets.bulk_update') }}" class="px-3.5 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold rounded-xl border border-slate-700 transition">
                 <i class="fa-solid fa-pen-to-square mr-1"></i> Bulk CMP Update
             </a>
@@ -138,8 +141,8 @@
                             </span>
                         </td>
                         <td class="py-3.5 px-4">
-                            <span class="px-2 py-0.5 rounded text-[10px] font-medium {% if 'Active' in item.recency %}bg-emerald-950 text-emerald-400 border border-emerald-500/30{% elif 'Moderate' in item.recency %}bg-amber-950 text-amber-400 border border-amber-500/30{% else %}bg-slate-800 text-slate-400{% endif %}">
-                                {{ item.recency }}
+                            <span class="px-2 py-0.5 rounded text-[10px] font-medium {% if 'Active' in item.recency %}bg-emerald-950 text-emerald-400 border border-emerald-500/30{% elif 'Moderate' in item.recency %}bg-amber-950 text-amber-400 border border-amber-500/30{% elif 'Stale' in item.recency or 'Dormant' in item.recency %}bg-rose-950 text-rose-400 border border-rose-500/30{% else %}bg-slate-800 text-slate-400{% endif %}">
+                                {{ item.recency | replace('Dormant', 'Stale') }}
                             </span>
                         </td>
                         <td class="py-3.5 px-4 text-right font-mono text-slate-300">
@@ -226,6 +229,14 @@
                 <div>
                     <label class="block font-semibold text-slate-300 mb-1">Current CMP / Price</label>
                     <input type="number" step="any" name="current_price" value="0.0" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">External CMP API Symbol</label>
+                    <input type="text" name="external_cmp_symbol" placeholder="e.g. RELIANCE.NS or 122639" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono">
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">Target Weight (%)</label>
+                    <input type="number" step="0.1" name="target_allocation" value="0" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
                 </div>
             </div>
 
@@ -366,5 +377,44 @@
         const sel = document.getElementById('add_asset_holding_type');
         if (sel) onAssetHoldingTypeChange(sel);
     });
+
+    function openAssetsLlmModal() {
+        const lines = [
+            "Portfolio Holdings Summary ({{ display_currency }}):",
+            "Asset | Category | Units | Invested | Current Value | Gain/Loss",
+            {% for item in assets %}
+            "{{ item.asset.name | replace('"', '') }} | {{ item.category_name | replace('"', '') }} | {{ '%.4f'|format(item.units) }} | {{ '%.2f'|format(item.invested_display) }} | {{ '%.2f'|format(item.current_value_display) }} | {{ '%.2f'|format(item.gain_display) }}",
+            {% endfor %}
+            "",
+            "Please analyze my current holdings, concentration risk, and diversification across asset categories."
+        ];
+        document.getElementById('assetsLlmPromptText').value = lines.join('\n');
+        document.getElementById('assetsLlmModal').classList.remove('hidden');
+    }
+    function copyAssetsLlmText() {
+        const ta = document.getElementById('assetsLlmPromptText');
+        ta.select();
+        navigator.clipboard.writeText(ta.value);
+        document.getElementById('assetsLlmCopiedMsg').classList.remove('hidden');
+        setTimeout(() => document.getElementById('assetsLlmCopiedMsg').classList.add('hidden'), 1800);
+    }
 </script>
+
+<!-- COPY FOR LLM MODAL -->
+<div id="assetsLlmModal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-2xl p-6 space-y-4">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+            <h3 class="font-bold text-base text-white"><i class="fa-solid fa-robot text-sky-400 mr-2"></i>Copy Holdings Prompt for LLM</h3>
+            <button onclick="document.getElementById('assetsLlmModal').classList.add('hidden')" class="text-slate-400 hover:text-white">&times;</button>
+        </div>
+        <textarea id="assetsLlmPromptText" rows="12" class="w-full bg-slate-950 border border-slate-800 rounded-2xl p-3 text-xs text-slate-200 font-mono"></textarea>
+        <div class="flex items-center justify-between">
+            <span id="assetsLlmCopiedMsg" class="hidden text-xs font-bold text-emerald-400">Copied to clipboard!</span>
+            <div class="flex gap-2 ml-auto">
+                <button type="button" onclick="document.getElementById('assetsLlmModal').classList.add('hidden')" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-semibold">Close</button>
+                <button type="button" onclick="copyAssetsLlmText()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold">Copy Prompt</button>
+            </div>
+        </div>
+    </div>
+</div>
 {% endblock %}

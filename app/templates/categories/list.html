@@ -47,6 +47,11 @@
                                 Equity
                             </span>
                             {% endif %}
+                            {% if card.category.is_bank %}
+                            <span class="px-2 py-0.5 bg-emerald-950 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold rounded-md uppercase">
+                                Bank
+                            </span>
+                            {% endif %}
                             <span class="text-xs text-slate-400">
                                 {{ card.assets_count }} Asset{% if card.assets_count != 1 %}s{% endif %} &middot; LTCG: {{ card.category.ltcg_threshold_months }}m
                             </span>
@@ -60,7 +65,7 @@
                     </div>
 
                     <!-- Quick Edit Button -->
-                    <button type="button" onclick="openEditCatModal({id: {{ card.category.id }}, name: '{{ card.category.name.replace('\'', '\\\'') }}', currency_code: '{{ card.category.currency_code }}', target_allocation: {{ card.category.target_allocation }}, ltcg_threshold_months: {{ card.category.ltcg_threshold_months }}, last_inr_exchange_rate: {{ card.category.last_inr_exchange_rate }}, is_individual_equity: {{ 'true' if card.category.is_individual_equity else 'false' }}})" class="w-8 h-8 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white transition flex items-center justify-center shrink-0" title="Edit Category">
+                    <button type="button" onclick="openEditCatModal({id: {{ card.category.id }}, name: '{{ card.category.name.replace('\'', '\\\'') }}', currency_code: '{{ card.category.currency_code }}', target_allocation: {{ card.category.target_allocation }}, ltcg_threshold_months: {{ card.category.ltcg_threshold_months }}, last_inr_exchange_rate: {{ card.category.last_inr_exchange_rate }}, is_individual_equity: {{ 'true' if card.category.is_individual_equity else 'false' }}, is_bank: {{ 'true' if card.category.is_bank else 'false' }}})" class="w-8 h-8 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white transition flex items-center justify-center shrink-0" title="Edit Category">
                         <i class="fa-solid fa-pen-to-square text-xs"></i>
                     </button>
                 </div>
@@ -85,9 +90,12 @@
                     P&amp;L: {% if card.gain_loss >= 0 %}+{% endif %}{{ (card.gain_loss * card.rate) | currency('INR') }}
                 </span>
                 <div class="flex items-center space-x-3">
-                    <button type="button" onclick="openEditCatModal({id: {{ card.category.id }}, name: '{{ card.category.name.replace('\'', '\\\'') }}', currency_code: '{{ card.category.currency_code }}', target_allocation: {{ card.category.target_allocation }}, ltcg_threshold_months: {{ card.category.ltcg_threshold_months }}, last_inr_exchange_rate: {{ card.category.last_inr_exchange_rate }}, is_individual_equity: {{ 'true' if card.category.is_individual_equity else 'false' }}})" class="font-semibold text-slate-400 hover:text-white transition">
+                    <button type="button" onclick="openEditCatModal({id: {{ card.category.id }}, name: '{{ card.category.name.replace('\'', '\\\'') }}', currency_code: '{{ card.category.currency_code }}', target_allocation: {{ card.category.target_allocation }}, ltcg_threshold_months: {{ card.category.ltcg_threshold_months }}, last_inr_exchange_rate: {{ card.category.last_inr_exchange_rate }}, is_individual_equity: {{ 'true' if card.category.is_individual_equity else 'false' }}, is_bank: {{ 'true' if card.category.is_bank else 'false' }}})" class="font-semibold text-slate-400 hover:text-white transition">
                         Edit
                     </button>
+                    <a href="{{ url_for('categories.category_detail', cat_id=card.category.id, open_drift=1) }}" class="font-semibold text-sky-400 hover:text-sky-300 transition">
+                        Drift
+                    </a>
                     <a href="{{ url_for('categories.category_detail', cat_id=card.category.id) }}" class="font-semibold text-indigo-400 hover:text-indigo-300 transition">
                         Manage &rarr;
                     </a>
@@ -145,9 +153,15 @@
                 </div>
             </div>
 
-            <div class="flex items-center space-x-2 pt-1">
-                <input type="checkbox" id="add_is_individual_equity" name="is_individual_equity" class="rounded bg-slate-950 border-slate-800 text-indigo-600 focus:ring-0">
-                <label for="add_is_individual_equity" class="font-semibold text-slate-300">Is Individual Equity Category</label>
+            <div class="grid grid-cols-2 gap-3 pt-1">
+                <label class="flex items-center space-x-2 text-xs font-semibold text-slate-300">
+                    <input type="checkbox" id="add_is_individual_equity" name="is_individual_equity" onchange="if(this.checked) document.getElementById('add_is_bank').checked=false;" class="rounded bg-slate-950 border-slate-800 text-indigo-600 focus:ring-0">
+                    <span>Individual Equity</span>
+                </label>
+                <label class="flex items-center space-x-2 text-xs font-semibold text-emerald-300">
+                    <input type="checkbox" id="add_is_bank" name="is_bank" onchange="if(this.checked) document.getElementById('add_is_individual_equity').checked=false;" class="rounded bg-slate-950 border-slate-800 text-emerald-600 focus:ring-0">
+                    <span>Bank Category</span>
+                </label>
             </div>
 
             <!-- Passive Income Rules Section -->
@@ -256,9 +270,15 @@
                 Assets in this category held longer than the LTCG duration qualify for Long Term Capital Gains (LTCG). Shorter durations qualify as STCG.
             </p>
 
-            <div class="flex items-center space-x-2 pt-1">
-                <input type="checkbox" id="edit_cat_is_individual_equity" name="is_individual_equity" class="rounded bg-slate-950 border-slate-800 text-indigo-600 focus:ring-0">
-                <label for="edit_cat_is_individual_equity" class="font-semibold text-slate-300">Is Individual Equity Category</label>
+            <div class="grid grid-cols-2 gap-3 pt-1">
+                <label class="flex items-center space-x-2 text-xs font-semibold text-slate-300">
+                    <input type="checkbox" id="edit_cat_is_individual_equity" name="is_individual_equity" onchange="if(this.checked) document.getElementById('edit_cat_is_bank').checked=false;" class="rounded bg-slate-950 border-slate-800 text-indigo-600 focus:ring-0">
+                    <span>Individual Equity</span>
+                </label>
+                <label class="flex items-center space-x-2 text-xs font-semibold text-emerald-300">
+                    <input type="checkbox" id="edit_cat_is_bank" name="is_bank" onchange="if(this.checked) document.getElementById('edit_cat_is_individual_equity').checked=false;" class="rounded bg-slate-950 border-slate-800 text-emerald-600 focus:ring-0">
+                    <span>Bank Category</span>
+                </label>
             </div>
 
             <!-- Passive Income Rules Section -->
@@ -324,6 +344,7 @@
         document.getElementById('edit_cat_ltcg_threshold_months').value = (cat.ltcg_threshold_months || 12).toString();
         document.getElementById('edit_cat_last_inr_exchange_rate').value = cat.last_inr_exchange_rate || 1.0;
         document.getElementById('edit_cat_is_individual_equity').checked = !!cat.is_individual_equity;
+        document.getElementById('edit_cat_is_bank').checked = !!cat.is_bank;
 
         document.getElementById('editCatForm').action = '/categories/edit/' + cat.id;
 

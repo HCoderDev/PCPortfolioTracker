@@ -323,6 +323,19 @@ class TransactionTypeRegistry:
                     'closes_asset': True,
                     'is_unit_based': False,
                     'notes_prompt': 'Final payout amount'
+                },
+                {
+                    'id': 'po_sell',
+                    'raw_type': 'SELL',
+                    'display_name': 'Scheme Closure / Maturity',
+                    'icon_name': 'fa-solid fa-flag-checkered',
+                    'cash_direction': 'inflow',
+                    'affects_invested_amount': True,
+                    'affects_asset_value': True,
+                    'affects_profit': True,
+                    'closes_asset': True,
+                    'is_unit_based': False,
+                    'notes_prompt': 'Final closure amount'
                 }
             ]
         },

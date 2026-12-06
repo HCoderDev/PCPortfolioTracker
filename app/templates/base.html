@@ -472,6 +472,19 @@
                             <i class="fa-solid fa-layer-group w-4 text-center text-xs"></i>
                             <span>Categories</span>
                         </a>
+                        <a href="{{ url_for('banking.dashboard') }}" class="flex items-center justify-between px-3 py-2 rounded-xl text-sm font-medium transition-all {% if request.endpoint and request.endpoint.startswith('banking.') and request.endpoint not in ('banking.expenses_dashboard', 'banking.diagnostics') %}bg-indigo-600/90 text-white shadow-sm font-semibold{% else %}text-slate-400 hover:text-slate-200 hover:bg-slate-800/50{% endif %}">
+                            <span class="flex items-center space-x-3">
+                                <i class="fa-solid fa-vault w-4 text-center text-xs text-emerald-400"></i>
+                                <span>Banking &amp; FDs</span>
+                            </span>
+                            {% if banking_action_badge and banking_action_badge > 0 %}
+                            <span class="px-1.5 py-0.5 text-[10px] font-bold rounded-full bg-rose-500 text-white leading-none">{{ banking_action_badge }}</span>
+                            {% endif %}
+                        </a>
+                        <a href="{{ url_for('banking.expenses_dashboard') }}" class="flex items-center space-x-3 px-3 py-2 rounded-xl text-sm font-medium transition-all {% if request.endpoint == 'banking.expenses_dashboard' %}bg-indigo-600/90 text-white shadow-sm font-semibold{% else %}text-slate-400 hover:text-slate-200 hover:bg-slate-800/50{% endif %}">
+                            <i class="fa-solid fa-receipt w-4 text-center text-xs text-amber-400"></i>
+                            <span>Expenses</span>
+                        </a>
                     </div>
                 </div>
 
@@ -529,6 +542,18 @@
                         <a href="{{ url_for('notes.index') }}" class="flex items-center space-x-3 px-3 py-2 rounded-xl text-sm font-medium transition-all {% if request.endpoint == 'notes.index' %}bg-indigo-600/90 text-white shadow-sm font-semibold{% else %}text-slate-400 hover:text-slate-200 hover:bg-slate-800/50{% endif %}">
                             <i class="fa-solid fa-note-sticky w-4 text-center text-xs"></i>
                             <span>Research Notes</span>
+                        </a>
+                        <a href="{{ url_for('buy_decision.index') }}" class="flex items-center space-x-3 px-3 py-2 rounded-xl text-sm font-medium transition-all {% if request.endpoint and 'buy_decision' in request.endpoint %}bg-indigo-600/90 text-white shadow-sm font-semibold{% else %}text-slate-400 hover:text-slate-200 hover:bg-slate-800/50{% endif %}">
+                            <i class="fa-solid fa-bullseye w-4 text-center text-xs text-emerald-400"></i>
+                            <span>Buy Decision Helper</span>
+                        </a>
+                        <a href="{{ url_for('cmp_updater.diagnostics') }}" class="flex items-center space-x-3 px-3 py-2 rounded-xl text-sm font-medium transition-all {% if request.endpoint == 'cmp_updater.diagnostics' %}bg-indigo-600/90 text-white shadow-sm font-semibold{% else %}text-slate-400 hover:text-slate-200 hover:bg-slate-800/50{% endif %}">
+                            <i class="fa-solid fa-arrows-rotate w-4 text-center text-xs text-sky-400"></i>
+                            <span>CMP Diagnostics</span>
+                        </a>
+                        <a href="{{ url_for('banking.diagnostics') }}" class="flex items-center space-x-3 px-3 py-2 rounded-xl text-sm font-medium transition-all {% if request.endpoint == 'banking.diagnostics' %}bg-indigo-600/90 text-white shadow-sm font-semibold{% else %}text-slate-400 hover:text-slate-200 hover:bg-slate-800/50{% endif %}">
+                            <i class="fa-solid fa-stethoscope w-4 text-center text-xs text-violet-400"></i>
+                            <span>Banking Diagnostics</span>
                         </a>
                     </div>
                 </div>
@@ -687,10 +712,17 @@
                 const path = new URL(url, window.location.origin).pathname;
                 document.querySelectorAll('#sidebar nav a').forEach(a => {
                     const aPath = new URL(a.href, window.location.origin).pathname;
-                    if (aPath === path || (path.startsWith('/assets') && aPath.startsWith('/assets'))) {
-                        a.className = "flex items-center space-x-3 px-3 py-2 rounded-xl text-sm font-medium transition-all bg-indigo-600/90 text-white shadow-sm font-semibold";
+                    const isBankSub = aPath === '/banking' && path.startsWith('/banking') && path !== '/banking/diagnostics';
+                    const isMatch = aPath === path
+                        || (path.startsWith('/assets') && aPath.startsWith('/assets'))
+                        || (path.startsWith('/categories') && aPath.startsWith('/categories'))
+                        || (path.startsWith('/buy-decision-helper') && aPath === '/buy-decision-helper')
+                        || isBankSub;
+                    const baseCls = aPath === '/banking' ? 'flex items-center justify-between px-3 py-2 rounded-xl text-sm font-medium transition-all ' : 'flex items-center space-x-3 px-3 py-2 rounded-xl text-sm font-medium transition-all ';
+                    if (isMatch) {
+                        a.className = baseCls + "bg-indigo-600/90 text-white shadow-sm font-semibold";
                     } else {
-                        a.className = "flex items-center space-x-3 px-3 py-2 rounded-xl text-sm font-medium transition-all text-slate-400 hover:text-slate-200 hover:bg-slate-800/50";
+                        a.className = baseCls + "text-slate-400 hover:text-slate-200 hover:bg-slate-800/50";
                     }
                 });
 

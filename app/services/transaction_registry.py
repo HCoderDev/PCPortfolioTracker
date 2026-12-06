@@ -140,7 +140,8 @@ class TransactionTypeRegistry:
                 TransactionTypeConfig("po_deposit", "CONTRIBUTION", "Deposit / Contribution", "arrow-down-circle", CashDirection.OUTFLOW, True, True, False, False, False, "Deposit transaction ref"),
                 TransactionTypeConfig("po_interest", "INTEREST", "Annual Interest Credited", "percent", CashDirection.INTERNAL_ACCRUAL, False, True, True, False, False, "Fiscal year interest"),
                 TransactionTypeConfig("po_withdrawal", "WITHDRAWAL", "Partial Withdrawal", "arrow-up-circle", CashDirection.INFLOW, True, True, False, False, False, "Eligible withdrawal"),
-                TransactionTypeConfig("po_maturity", "MATURITY", "Scheme Maturity / Full Closure", "flag", CashDirection.INFLOW, True, True, True, True, False, "Final payout amount")
+                TransactionTypeConfig("po_maturity", "MATURITY", "Scheme Maturity / Full Closure", "flag", CashDirection.INFLOW, True, True, True, True, False, "Final payout amount"),
+                TransactionTypeConfig("po_sell", "SELL", "Scheme Closure / Maturity", "flag", CashDirection.INFLOW, True, True, True, True, False, "Final closure amount")
             ]
         )
 

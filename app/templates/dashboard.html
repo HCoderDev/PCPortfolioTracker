@@ -120,6 +120,54 @@
 
     </div>
 
+    {% if banking_summary %}
+    <!-- BANKING, FIXED DEPOSITS, CARDS & EXPENSES SUMMARY CARD -->
+    <div class="apple-card rounded-3xl p-5 border border-slate-800">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+            <div class="flex items-center space-x-3">
+                <div class="w-9 h-9 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
+                    <i class="fa-solid fa-vault text-sm"></i>
+                </div>
+                <div>
+                    <h3 class="font-semibold text-sm text-white flex items-center gap-2">
+                        <span>Banking, FDs, Cards &amp; Expenses</span>
+                        {% if banking_summary.action_count > 0 %}
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/20 text-rose-400 border border-rose-500/30">{{ banking_summary.action_count }} FD Action Required</span>
+                        {% endif %}
+                    </h3>
+                    <p class="text-xs text-slate-400">Net Banking Wealth: <span class="text-emerald-400 font-bold font-mono">{{ banking_summary.net_banking_inr | currency('INR') }}</span></p>
+                </div>
+            </div>
+            <div class="flex items-center gap-2 text-xs">
+                <a href="{{ url_for('banking.expenses_dashboard') }}" class="px-3 py-1.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 font-semibold transition">Expenses &rarr;</a>
+                <a href="{{ url_for('banking.dashboard') }}" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold transition">Open Banking &rarr;</a>
+            </div>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+            <div class="p-3 rounded-xl bg-slate-900/60 border border-slate-800/70">
+                <p class="text-[10px] text-slate-400 uppercase font-semibold">Bank &amp; Cash</p>
+                <p class="font-bold text-white font-mono mt-0.5">{{ banking_summary.total_bank_balance | currency('INR') }}</p>
+            </div>
+            <div class="p-3 rounded-xl bg-slate-900/60 border border-slate-800/70">
+                <p class="text-[10px] text-slate-400 uppercase font-semibold">Fixed Deposits</p>
+                <p class="font-bold text-sky-400 font-mono mt-0.5">{{ banking_summary.total_fd_value | currency('INR') }}</p>
+            </div>
+            <div class="p-3 rounded-xl bg-slate-900/60 border border-slate-800/70">
+                <p class="text-[10px] text-slate-400 uppercase font-semibold">CC Debt</p>
+                <p class="font-bold text-rose-400 font-mono mt-0.5">{{ banking_summary.total_cc_outstanding | currency('INR') }}</p>
+            </div>
+            <div class="p-3 rounded-xl bg-slate-900/60 border border-slate-800/70">
+                <p class="text-[10px] text-slate-400 uppercase font-semibold">FY Interest</p>
+                <p class="font-bold text-emerald-400 font-mono mt-0.5">{{ banking_summary.fy_interest | currency('INR') }}</p>
+            </div>
+            <div class="p-3 rounded-xl bg-slate-900/60 border border-slate-800/70">
+                <p class="text-[10px] text-slate-400 uppercase font-semibold">This Month Spend</p>
+                <p class="font-bold text-amber-400 font-mono mt-0.5">{{ banking_summary.this_month_spend | currency('INR') }}</p>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
     <!-- PORTFOLIO BREAKDOWN (PROGRESSIVE DISCLOSURE) -->
     <div class="apple-card rounded-3xl p-6">
         <div class="flex items-center justify-between mb-5">
@@ -181,6 +229,24 @@
                         <td colspan="6" class="p-4">
                             <div class="space-y-2 pl-4 border-l-2 border-indigo-500/40">
                                 <p class="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-2">Active Holdings in {{ card.category.name }}</p>
+                                {% if card.bank_rows %}
+                                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2 mb-2">
+                                    {% for brow in card.bank_rows %}
+                                    <a href="{{ url_for('banking.account_detail', acc_id=brow.account.id) }}" class="flex items-center justify-between p-2.5 rounded-xl bg-emerald-950/20 border border-emerald-500/20 hover:border-emerald-500/40 transition">
+                                        <div class="truncate mr-2">
+                                            <p class="font-medium text-white truncate"><i class="fa-solid fa-building-columns text-emerald-400 mr-1.5 text-[10px]"></i>{{ brow.account.display_title }}</p>
+                                            <p class="text-[10px] text-slate-400">Bal: {{ brow.metrics.balance | currency('INR') }} · FD: {{ brow.metrics.fd_value | currency('INR') }}</p>
+                                        </div>
+                                        <div class="text-right font-mono shrink-0">
+                                            <p class="font-semibold text-emerald-400">{{ brow.value_inr | currency('INR') }}</p>
+                                            {% if brow.metrics.cc_outstanding > 0 %}
+                                            <p class="text-[10px] text-rose-400">CC: -{{ brow.metrics.cc_outstanding | currency('INR') }}</p>
+                                            {% endif %}
+                                        </div>
+                                    </a>
+                                    {% endfor %}
+                                </div>
+                                {% endif %}
                                 {% if card.assets %}
                                 <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
                                     {% for row in card.assets %}

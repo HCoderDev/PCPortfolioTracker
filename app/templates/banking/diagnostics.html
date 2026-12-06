@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Banking & CMP Diagnostics — iPortfolioTracker{% endblock %}
+{% block header_title %}Banking &amp; CMP Automated Diagnostics{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+    {% include "banking/_subnav.html" %}
+
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+            <h2 class="text-xl font-bold text-white">Banking, FD, Credit Card, Expenses &amp; CMP Self-Tests</h2>
+            <p class="text-xs text-slate-400 mt-1">Verifies Indian bank quarterly compounding, TDS capping, net-worth neutral transfers, Cash in Hand rules, FD renewals, and CMP parsing.</p>
+        </div>
+        <span class="px-3.5 py-1.5 rounded-full text-xs font-bold {% if passed_count == total_count %}bg-emerald-500/15 text-emerald-400 border border-emerald-500/30{% else %}bg-rose-500/15 text-rose-400 border border-rose-500/30{% endif %}">
+            {{ passed_count }} / {{ total_count }} Passed
+        </span>
+    </div>
+
+    <div class="apple-card divide-y divide-slate-800/80">
+        {% for r in checks %}
+        <div class="p-4 flex items-center justify-between gap-4">
+            <div class="flex items-center gap-3">
+                <span class="w-7 h-7 rounded-full flex items-center justify-center shrink-0 {% if r.passed %}bg-emerald-500/15 text-emerald-400{% else %}bg-rose-500/15 text-rose-400{% endif %}">
+                    <i class="fa-solid {% if r.passed %}fa-check{% else %}fa-xmark{% endif %} text-xs"></i>
+                </span>
+                <div>
+                    <p class="text-sm font-semibold text-white">{{ r.name }}</p>
+                    <p class="text-xs text-slate-400">{{ r.detail }}</p>
+                </div>
+            </div>
+            <span class="text-xs font-bold {% if r.passed %}text-emerald-400{% else %}text-rose-400{% endif %}">
+                {{ 'PASS' if r.passed else 'FAIL' }}
+            </span>
+        </div>
+        {% endfor %}
+    </div>
+</div>
+{% endblock %}

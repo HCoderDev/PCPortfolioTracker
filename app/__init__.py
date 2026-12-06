@@ -2,7 +2,7 @@ from flask import Flask
 import os
 from config import Config
 from app.db import close_db
-from app.utils.formatters import format_currency, format_percent, format_number, format_inr_commas
+from app.utils.formatters import format_currency, format_percent, format_number, format_inr_commas, format_compact_currency
 from app.utils.date_utils import format_date, format_iso_date
 
 import sys
@@ -26,6 +26,7 @@ def create_app(config_class=Config):
     app.jinja_env.filters['percent'] = format_percent
     app.jinja_env.filters['number'] = format_number
     app.jinja_env.filters['inr_comma'] = format_inr_commas
+    app.jinja_env.filters['compact_currency'] = format_compact_currency
     app.jinja_env.filters['date_fmt'] = format_date
     app.jinja_env.filters['date_iso'] = format_iso_date
     app.jinja_env.filters['abs'] = abs
@@ -48,6 +49,9 @@ def create_app(config_class=Config):
     from app.routes.settings import settings_bp
     from app.routes.export import export_bp
     from app.routes.notes import notes_bp
+    from app.routes.buy_decision import buy_decision_bp
+    from app.routes.cmp_updater import cmp_updater_bp
+    from app.routes.banking import banking_bp
 
     app.register_blueprint(dashboard_bp)
     app.register_blueprint(assets_bp)
@@ -65,5 +69,8 @@ def create_app(config_class=Config):
     app.register_blueprint(settings_bp)
     app.register_blueprint(export_bp)
     app.register_blueprint(notes_bp)
+    app.register_blueprint(buy_decision_bp)
+    app.register_blueprint(cmp_updater_bp)
+    app.register_blueprint(banking_bp)
 
     return app

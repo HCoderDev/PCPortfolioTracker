@@ -1,0 +1,268 @@
+{% extends "base.html" %}
+{% block title %}Fixed & Recurring Deposits — iPortfolioTracker{% endblock %}
+{% block header_title %}Fixed &amp; Recurring Deposits{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+    {% include "banking/_subnav.html" %}
+
+    <!-- Toolbar -->
+    <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div class="flex flex-wrap items-center gap-1.5">
+            {% for st, label in [('active','Active'), ('awaiting','Awaiting Instructions'), ('closed','Closed / Renewed'), ('all','All')] %}
+            <a href="{{ url_for('banking.fds_list', status=st, bank=bank_filter, q=search_q) }}" class="px-3.5 py-2 rounded-xl text-xs font-semibold transition {% if status_filter == st %}bg-indigo-600 text-white{% else %}bg-slate-900 text-slate-400 hover:text-white{% endif %}">
+                {{ label }}
+            </a>
+            {% endfor %}
+        </div>
+
+        <form method="GET" action="{{ url_for('banking.fds_list') }}" class="flex flex-wrap items-center gap-2">
+            <input type="hidden" name="status" value="{{ status_filter }}">
+            <select name="bank" class="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white">
+                <option value="all">All Banks</option>
+                {% for b in banks %}<option value="{{ b }}" {% if bank_filter == b %}selected{% endif %}>{{ b }}</option>{% endfor %}
+            </select>
+            <input type="text" name="q" value="{{ search_q }}" placeholder="Search FD name, #, bank..." class="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white w-48">
+            <button type="submit" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200">Filter</button>
+        </form>
+
+        <button type="button" onclick="openFdModal()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 shadow-lg shadow-indigo-600/20">
+            <i class="fa-solid fa-plus text-[11px]"></i> Add FD / RD
+        </button>
+    </div>
+
+    <!-- FD / RD Cards -->
+    {% if fd_rows %}
+    <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+        {% for r in fd_rows %}
+        {% set fd = r.fd %}
+        {% set u = r.urgency %}
+        <div class="apple-card p-5 flex flex-col justify-between space-y-4 border border-slate-800 hover:border-indigo-500/40 transition">
+            <div>
+                <div class="flex items-start justify-between gap-2">
+                    <div class="min-w-0">
+                        <a href="{{ url_for('banking.fd_detail', fd_id=fd.id) }}" class="text-base font-bold text-white hover:text-indigo-400 transition block truncate">{{ fd.fd_name }}</a>
+                        <p class="text-[11px] text-slate-400 mt-0.5">{{ fd.bank_account_label }}{% if fd.fd_number %} · #{{ fd.fd_number }}{% endif %}</p>
+                    </div>
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0
+                        {% if u.color == 'rose' %}bg-rose-500/15 text-rose-400 border border-rose-500/30
+                        {% elif u.color == 'amber' %}bg-amber-500/15 text-amber-400 border border-amber-500/30
+                        {% elif u.color == 'blue' %}bg-sky-500/15 text-sky-400 border border-sky-500/30
+                        {% elif u.color == 'emerald' %}bg-emerald-500/15 text-emerald-400 border border-emerald-500/30
+                        {% else %}bg-slate-800 text-slate-400{% endif %}">
+                        {{ u.label if fd.status in ('Active', 'Awaiting Instructions') else fd.status }}
+                    </span>
+                </div>
+
+                <div class="mt-3 flex flex-wrap gap-1.5 text-[10px]">
+                    <span class="px-2 py-0.5 rounded-md bg-slate-800 text-slate-300 font-semibold">{{ fd.deposit_kind }}</span>
+                    <span class="px-2 py-0.5 rounded-md bg-indigo-500/15 text-indigo-300 font-semibold">{{ "{:.2f}".format(fd.interest_rate) }}% p.a.</span>
+                    <span class="px-2 py-0.5 rounded-md bg-slate-800 text-slate-300">{{ fd.interest_type }}</span>
+                </div>
+
+                <div class="mt-4 grid grid-cols-2 gap-3 p-3 rounded-xl bg-slate-950/70 border border-slate-800/80 text-xs">
+                    <div>
+                        <p class="text-[10px] text-slate-500">Current Value</p>
+                        <p class="text-base font-bold text-emerald-400">₹{{ "{:,.2f}".format(r.current_value) }}</p>
+                    </div>
+                    <div class="text-right">
+                        <p class="text-[10px] text-slate-500">Projected Maturity</p>
+                        <p class="text-base font-bold text-white">₹{{ "{:,.2f}".format(r.expected_maturity) }}</p>
+                    </div>
+                </div>
+
+                <!-- Tenure Progress Bar -->
+                <div class="mt-3 space-y-1">
+                    <div class="flex items-center justify-between text-[11px] text-slate-400">
+                        <span>{{ fd.booking_date.strftime('%d %b %Y') if fd.booking_date else '—' }}</span>
+                        <span class="font-semibold text-slate-300">{{ r.progress_pct }}% elapsed</span>
+                        <span>{{ fd.maturity_date.strftime('%d %b %Y') if fd.maturity_date else '—' }}</span>
+                    </div>
+                    <div class="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                        <div class="h-full rounded-full {% if u.color == 'rose' %}bg-rose-500{% elif u.color == 'amber' %}bg-amber-500{% else %}bg-indigo-500{% endif %}" style="width: {{ r.progress_pct }}%"></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs">
+                <span class="text-slate-400">Principal: ₹{{ "{:,.0f}".format(fd.principal_amount) }}</span>
+                <a href="{{ url_for('banking.fd_detail', fd_id=fd.id) }}" class="font-semibold text-indigo-400 hover:text-indigo-300">Open FD Details &rarr;</a>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+    {% else %}
+    <div class="apple-card p-10 text-center">
+        <i class="fa-solid fa-piggy-bank text-3xl text-slate-600 mb-3"></i>
+        <p class="text-base font-semibold text-white">No Deposits Matching Filter</p>
+        <p class="text-xs text-slate-400 mt-1">Create a Cumulative FD, Non-Cumulative FD, Tax-Saver 5Y FD, or Recurring Deposit.</p>
+    </div>
+    {% endif %}
+</div>
+
+<!-- Create FD / RD Modal -->
+<div id="createFdModal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div class="apple-card w-full max-w-2xl max-h-[92vh] overflow-y-auto p-6 space-y-4 border border-slate-700">
+        <div class="flex items-center justify-between">
+            <h3 class="text-lg font-bold text-white">Book Fixed / Recurring Deposit</h3>
+            <button type="button" onclick="document.getElementById('createFdModal').classList.add('hidden')" class="text-slate-400 hover:text-white text-lg">&times;</button>
+        </div>
+
+        <form method="POST" action="{{ url_for('banking.create_fd') }}" class="space-y-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Source Bank Account *</label>
+                    <select name="bank_account_id" required class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                        {% for a in accounts if not a.is_cash_in_hand %}
+                        <option value="{{ a.id }}">{{ a.display_title }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Deposit Kind</label>
+                    <select name="deposit_kind" id="fd_kind" onchange="updateFdPreview()" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                        <option value="Fixed Deposit (FD)">Fixed Deposit (FD)</option>
+                        <option value="Recurring Deposit (RD)">Recurring Deposit (RD)</option>
+                        <option value="Tax-Saver FD (5Y)">Tax-Saver FD (5Y)</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">FD / RD Name *</label>
+                    <input type="text" name="fd_name" required class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white" placeholder="e.g. HDFC Emergency FD">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Deposit Receipt / Account #</label>
+                    <input type="text" name="fd_number" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Principal Amount (₹) *</label>
+                    <input type="number" step="0.01" name="principal_amount" id="fd_principal" oninput="updateFdPreview()" required class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white" placeholder="100000">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Annual Interest Rate (%) *</label>
+                    <input type="number" step="0.01" name="interest_rate" id="fd_rate" oninput="updateFdPreview()" required class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white" placeholder="7.25">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Booking Date *</label>
+                    <input type="date" name="booking_date" id="fd_book" onchange="updateFdPreview()" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+                <div class="grid grid-cols-3 gap-2">
+                    <div>
+                        <label class="block text-[10px] font-semibold text-slate-400 mb-1">Years</label>
+                        <input type="number" min="0" name="tenure_years" id="fd_y" value="1" oninput="updateFdPreview()" class="w-full px-2 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                    </div>
+                    <div>
+                        <label class="block text-[10px] font-semibold text-slate-400 mb-1">Months</label>
+                        <input type="number" min="0" name="tenure_months" id="fd_m" value="0" oninput="updateFdPreview()" class="w-full px-2 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                    </div>
+                    <div>
+                        <label class="block text-[10px] font-semibold text-slate-400 mb-1">Days</label>
+                        <input type="number" min="0" name="tenure_days" id="fd_d" value="0" oninput="updateFdPreview()" class="w-full px-2 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                    </div>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Interest Type</label>
+                    <select name="interest_type" id="fd_itype" onchange="updateFdPreview()" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                        <option value="Cumulative">Cumulative</option>
+                        <option value="Non-Cumulative">Non-Cumulative</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Compounding / Payout Freq</label>
+                    <div class="grid grid-cols-2 gap-2">
+                        <select name="compounding_frequency" id="fd_comp" onchange="updateFdPreview()" class="w-full px-2 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white">
+                            <option value="Quarterly">Quarterly</option>
+                            <option value="Monthly">Monthly</option>
+                            <option value="Half-Yearly">Half-Yearly</option>
+                            <option value="Annually">Annually</option>
+                        </select>
+                        <select name="payout_frequency" class="w-full px-2 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white">
+                            <option value="At Maturity">At Maturity</option>
+                            <option value="Monthly">Monthly</option>
+                            <option value="Quarterly">Quarterly</option>
+                            <option value="Half-Yearly">Half-Yearly</option>
+                            <option value="Annually">Annually</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+
+            <!-- RD Fields -->
+            <div id="rdFields" class="hidden grid grid-cols-3 gap-3 p-3 rounded-xl bg-slate-900/70 border border-slate-800">
+                <div>
+                    <label class="block text-[11px] font-semibold text-slate-400 mb-1">Monthly Installment (₹)</label>
+                    <input type="number" step="0.01" name="monthly_installment" id="fd_rd_inst" oninput="updateFdPreview()" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white">
+                </div>
+                <div>
+                    <label class="block text-[11px] font-semibold text-slate-400 mb-1">Total Installments</label>
+                    <input type="number" name="total_installments_count" id="fd_rd_tot" value="12" oninput="updateFdPreview()" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white">
+                </div>
+                <div>
+                    <label class="block text-[11px] font-semibold text-slate-400 mb-1">Paid So Far</label>
+                    <input type="number" name="installments_paid_count" value="1" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white">
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Bank-Confirmed Maturity (Optional ₹)</label>
+                    <input type="number" step="0.01" name="bank_confirmed_maturity_amount" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white" placeholder="Overrides projection">
+                </div>
+                <label class="flex items-center gap-2 text-xs text-slate-300 pt-4">
+                    <input type="checkbox" name="deduct_from_bank_balance" value="1" checked class="rounded">
+                    <span>Debit principal from source bank account ledger</span>
+                </label>
+            </div>
+
+            <!-- Live Projected Maturity Preview -->
+            <div class="p-3.5 rounded-xl bg-indigo-950/30 border border-indigo-500/30 flex items-center justify-between text-xs">
+                <span class="text-indigo-300 font-semibold">Live Formula Preview (Indicative)</span>
+                <span id="fdPreviewAmount" class="text-base font-extrabold text-emerald-400">₹0.00</span>
+            </div>
+
+            <div class="flex justify-end gap-2 pt-2">
+                <button type="button" onclick="document.getElementById('createFdModal').classList.add('hidden')" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-sm font-semibold">Cancel</button>
+                <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold">Create Deposit</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function openFdModal() {
+    updateFdPreview();
+    document.getElementById('createFdModal').classList.remove('hidden');
+}
+function updateFdPreview() {
+    const kind = document.getElementById('fd_kind').value;
+    document.getElementById('rdFields').classList.toggle('hidden', kind !== 'Recurring Deposit (RD)');
+    const P = parseFloat(document.getElementById('fd_principal').value) || 0;
+    const R = (parseFloat(document.getElementById('fd_rate').value) || 0) / 100.0;
+    const Y = parseFloat(document.getElementById('fd_y').value) || 0;
+    const M = parseFloat(document.getElementById('fd_m').value) || 0;
+    const D = parseFloat(document.getElementById('fd_d').value) || 0;
+    const totalYears = Y + M / 12.0 + D / 365.0;
+    const itype = document.getElementById('fd_itype').value;
+    const comp = document.getElementById('fd_comp').value;
+    const nMap = {'Monthly': 12, 'Quarterly': 4, 'Half-Yearly': 2, 'Annually': 1};
+    const n = nMap[comp] || 4;
+    let mat = P;
+    if (kind === 'Recurring Deposit (RD)') {
+        const inst = parseFloat(document.getElementById('fd_rd_inst').value) || 0;
+        const totM = parseInt(document.getElementById('fd_rd_tot').value) || 0;
+        mat = 0;
+        for (let i = 0; i < totM; i++) {
+            const remM = totM - i;
+            mat += inst * Math.pow(1 + R / n, n * (remM / 12.0));
+        }
+    } else if (itype === 'Cumulative' && P > 0) {
+        mat = P * Math.pow(1 + R / n, n * totalYears);
+    } else if (P > 0) {
+        mat = P + P * R * totalYears;
+    }
+    document.getElementById('fdPreviewAmount').textContent = '₹' + mat.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+}
+</script>
+{% endblock %}

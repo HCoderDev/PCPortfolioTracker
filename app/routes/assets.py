@@ -7,6 +7,7 @@ from app.repositories.note_repository import NoteRepository
 from app.repositories.reminder_repository import ReminderRepository
 from app.repositories.broker_repository import BrokerRepository
 from app.repositories.analysis_repository import AnalysisRepository
+from app.repositories.buy_decision_repository import BuyDecisionRepository
 
 from app.services.portfolio_service import PortfolioService, InvestmentRecencyStatus
 from app.services.fifo_service import FifoService
@@ -214,24 +215,37 @@ def asset_detail(asset_id: int):
     brokers = BrokerRepository.get_all()
 
     tax_result = FifoService.calculate_tax(asset, txs, rate)
+    fifo_breakdown = FifoService.detailed_fifo_breakdown(asset, txs, rate)
 
-    # Attach active FIFO tax lot details to buy transactions
+    # Attach active FIFO tax lot details + sale-time tax badge to transactions (ecbaed3 / f2b63fa)
+    lots_dict = {}
     if tax_result and tax_result.active_lots:
-        lots_dict = {}
         for lot in tax_result.active_lots:
             k = (lot.purchase_date, round(lot.original_units, 4), round(lot.buy_price, 4))
             lots_dict.setdefault(k, []).append(lot)
 
-        for tx in txs:
-            if tx['type'] == 'BUY':
-                k = (tx['date'], round(tx['units'], 4), round(tx['price_per_unit'], 4))
-                matching_list = lots_dict.get(k)
-                tx['active_lot'] = matching_list.pop(0) if matching_list else None
-            else:
-                tx['active_lot'] = None
-    else:
-        for tx in txs:
+    asset_for_badge = dict(asset)
+    if cat and cat.get('ltcg_threshold_months'):
+        asset_for_badge['ltcg_threshold_months'] = cat['ltcg_threshold_months']
+
+    for tx in txs:
+        f_det = fifo_breakdown.get(tx['id'])
+        tx['fifo_detail'] = f_det
+        tx['tax_badge'] = PortfolioService.tax_badge_info(tx, asset_for_badge, fifo_detail=f_det, all_asset_txs=txs)
+        if tx['type'] == 'BUY' and lots_dict:
+            k = (tx['date'], round(tx['units'], 4), round(tx['price_per_unit'], 4))
+            matching_list = lots_dict.get(k)
+            tx['active_lot'] = matching_list.pop(0) if matching_list else None
+        else:
             tx['active_lot'] = None
+
+    age_dist = None
+    if holding_type == 'investment':
+        age_rate = rate if (cat and cat.get('currency_code', 'INR') != 'INR') else 1.0
+        age_curr = 'INR' if (cat and cat.get('currency_code', 'INR') != 'INR') else (cat.get('currency_code', 'INR') if cat else 'INR')
+        age_dist = FifoService.calculate_holding_age_distribution([(asset, txs)], rate_map={asset['id']: age_rate}, currency_code=age_curr)
+
+    decision_helper = BuyDecisionRepository.get_by_asset(asset_id)
 
     value_analysis = AnalysisRepository.get_stock_value_analysis(asset_id)
     dcf_analysis = AnalysisRepository.get_stock_dcf_analysis(asset_id)
@@ -295,7 +309,9 @@ def asset_detail(asset_id: int):
         dcf_analysis=dcf_analysis,
         dcf_results=dcf_results,
         exchange_rate=rate,
-        is_sold_off=PortfolioService.is_sold_off(asset, txs)
+        is_sold_off=PortfolioService.is_sold_off(asset, txs),
+        age_dist=age_dist,
+        decision_helper=decision_helper
     )
 
 @assets_bp.route('/assets/add', methods=['POST'])
@@ -316,7 +332,9 @@ def add_asset():
         'payout_frequency': request.form.get('payout_frequency', 'cumulative'),
         'premium_amount': float(request.form.get('premium_amount', 0.0) or 0.0),
         'policy_number': request.form.get('policy_number', '').strip(),
-        'institution_name': request.form.get('institution_name', '').strip()
+        'institution_name': request.form.get('institution_name', '').strip(),
+        'external_cmp_symbol': request.form.get('external_cmp_symbol', '').strip(),
+        'target_allocation': float(request.form.get('target_allocation', 0.0) or 0.0),
     }
     new_id = AssetRepository.create(data)
     flash(f"Asset '{data['name']}' created successfully.", "success")
@@ -361,6 +379,9 @@ def edit_asset(asset_id: int):
 
     policy_number = request.form.get('policy_number', '').strip() if 'policy_number' in request.form else existing.get('policy_number', '')
     institution_name = request.form.get('institution_name', '').strip() if 'institution_name' in request.form else existing.get('institution_name', '')
+    external_cmp_symbol = request.form.get('external_cmp_symbol', '').strip() if 'external_cmp_symbol' in request.form else existing.get('external_cmp_symbol', '')
+    target_alloc_raw = request.form.get('target_allocation')
+    target_allocation = float(target_alloc_raw) if target_alloc_raw not in (None, '') else existing.get('target_allocation', 0.0)
 
     data = {
         'name': name,
@@ -379,7 +400,9 @@ def edit_asset(asset_id: int):
         'payout_frequency': payout_frequency,
         'premium_amount': premium_amount,
         'policy_number': policy_number,
-        'institution_name': institution_name
+        'institution_name': institution_name,
+        'external_cmp_symbol': external_cmp_symbol,
+        'target_allocation': target_allocation,
     }
     AssetRepository.update(asset_id, data)
     flash("Asset updated successfully.", "success")

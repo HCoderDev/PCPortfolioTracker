@@ -1,0 +1,424 @@
+"""
+Idempotent Core Data / SwiftData SQLite schema migration helper.
+
+Ensures databases exported from older iOS versions (e.g., May/Nov 2026) receive
+all columns and tables introduced in later iOS releases (BuyDecisionHelper,
+Subcategory/Asset target allocations, Bulk CMP Auto Updater, Capital Reinvestment,
+and Banking/Fixed Deposits/Credit Cards/Expenses) without modifying existing data.
+"""
+
+EXTRA_COLUMNS = {
+    "ZCATEGORY": [
+        ("ZISBANK", "INTEGER DEFAULT 0"),
+        ("ZCMPAUTOUPDATEENABLEDRAW", "INTEGER DEFAULT 0"),
+        ("ZCMPPROVIDERNAMERAW", "VARCHAR"),
+        ("ZCMPBASEURLRAW", "VARCHAR"),
+        ("ZCMPHTTPMETHODRAW", "VARCHAR DEFAULT 'GET'"),
+        ("ZCMPHEADERSJSONRAW", "VARCHAR"),
+        ("ZCMPQUERYPARAMSJSONRAW", "VARCHAR"),
+        ("ZCMPSYMBOLPLACEHOLDERRAW", "VARCHAR DEFAULT '{symbol}'"),
+        ("ZCMPJSONPATHRAW", "VARCHAR"),
+        ("ZCMPDATEJSONPATHRAW", "VARCHAR"),
+        ("ZCMPCURRENCYJSONPATHRAW", "VARCHAR"),
+        ("ZCMPDATEFORMATRAW", "VARCHAR"),
+        ("ZCMPTIMEOUTSECONDSRAW", "INTEGER DEFAULT 15"),
+        ("ZCMPRETRYCOUNTRAW", "INTEGER DEFAULT 1"),
+    ],
+    "ZSUBCATEGORY": [
+        ("ZTARGETALLOCATIONRAW", "FLOAT DEFAULT 0.0"),
+    ],
+    "ZASSET": [
+        ("ZTARGETALLOCATIONRAW", "FLOAT DEFAULT 0.0"),
+        ("ZEXTERNALCMPSYMBOLRAW", "VARCHAR"),
+        ("ZCMPLASTRETRIEVEDATRAW", "TIMESTAMP"),
+        ("ZEXTERNALCMPDATERAW", "TIMESTAMP"),
+    ],
+    "ZASSETTRANSACTION": [
+        ("ZISREINVESTED", "INTEGER"),
+        ("ZREINVESTEDINTOASSETNAME", "VARCHAR"),
+    ],
+    "ZUSER": [
+        ("ZTAXSLABRATERAW", "FLOAT DEFAULT 0.30"),
+        ("ZBIRTHDATERAW", "VARCHAR"),
+    ],
+}
+
+NEW_TABLES_SQL = [
+    """
+    CREATE TABLE IF NOT EXISTS ZBUYDECISIONHELPER (
+        Z_PK INTEGER PRIMARY KEY,
+        Z_ENT INTEGER,
+        Z_OPT INTEGER,
+        ZASSET INTEGER,
+        ZACCUMULATEPRICE FLOAT DEFAULT 0.0,
+        ZAVOIDPRICE FLOAT DEFAULT 0.0,
+        ZBUYPRICE FLOAT DEFAULT 0.0,
+        ZCURRENTPRICE FLOAT DEFAULT 0.0,
+        ZHOLDPRICE FLOAT DEFAULT 0.0,
+        ZSTRONGBUYPRICE FLOAT DEFAULT 0.0,
+        ZUPDATEDAT TIMESTAMP,
+        ZCURRENCYCODE VARCHAR,
+        ZNAME VARCHAR,
+        ZNOTES VARCHAR,
+        ZTICKER VARCHAR,
+        ZID BLOB
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS ZBANKINSTITUTION (
+        Z_PK INTEGER PRIMARY KEY,
+        Z_ENT INTEGER,
+        Z_OPT INTEGER,
+        ZCREATEDAT TIMESTAMP,
+        ZDEFAULTCOMPOUNDINGFREQUENCYRAW VARCHAR,
+        ZDEFAULTDAYCOUNTCONVENTIONRAW VARCHAR,
+        ZNAME VARCHAR,
+        ZNOTES VARCHAR,
+        ZSHORTCODE VARCHAR,
+        ZID BLOB
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS ZBANKACCOUNT (
+        Z_PK INTEGER PRIMARY KEY,
+        Z_ENT INTEGER,
+        Z_OPT INTEGER,
+        ZCATEGORY INTEGER,
+        ZINSTITUTION INTEGER,
+        ZISCASHINHAND INTEGER DEFAULT 0,
+        ZCREATEDAT TIMESTAMP,
+        ZINTERESTRATE FLOAT DEFAULT 0.0,
+        ZOPENINGBALANCE FLOAT DEFAULT 0.0,
+        ZOPENINGBALANCEDATE TIMESTAMP,
+        ZUPDATEDAT TIMESTAMP,
+        ZACCOUNTHOLDER VARCHAR,
+        ZACCOUNTNUMBER VARCHAR,
+        ZACCOUNTTYPERAW VARCHAR,
+        ZBANKNAMESNAPSHOT VARCHAR,
+        ZBRANCH VARCHAR,
+        ZIFSC VARCHAR,
+        ZINTERESTCALCULATIONFREQUENCYRAW VARCHAR,
+        ZINTERESTCREDITFREQUENCYRAW VARCHAR,
+        ZNICKNAME VARCHAR,
+        ZNOTES VARCHAR,
+        ZSTATUSRAW VARCHAR,
+        ZID BLOB
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS ZBANKTRANSACTION (
+        Z_PK INTEGER PRIMARY KEY,
+        Z_ENT INTEGER,
+        Z_OPT INTEGER,
+        ZACCOUNT INTEGER,
+        ZAMOUNT FLOAT DEFAULT 0.0,
+        ZCREATEDAT TIMESTAMP,
+        ZTRANSACTIONDATE TIMESTAMP,
+        ZAUDITLOG VARCHAR,
+        ZENTRYSIDERAW VARCHAR,
+        ZIDEMPOTENCYKEY VARCHAR,
+        ZLINKEDFDNAMESNAPSHOT VARCHAR,
+        ZNOTES VARCHAR,
+        ZREFERENCENUMBER VARCHAR,
+        ZTRANSACTIONTYPERAW VARCHAR,
+        ZTXDESCRIPTION VARCHAR,
+        ZCOUNTERPARTYACCOUNTID BLOB,
+        ZID BLOB,
+        ZLINKEDCREDITCARDID BLOB,
+        ZLINKEDCREDITCARDTRANSACTIONID BLOB,
+        ZLINKEDEXPENSEID BLOB,
+        ZLINKEDFDID BLOB,
+        ZTRANSFERGROUPID BLOB
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS ZFIXEDDEPOSIT (
+        Z_PK INTEGER PRIMARY KEY,
+        Z_ENT INTEGER,
+        Z_OPT INTEGER,
+        ZBANKACCOUNT INTEGER,
+        ZDEDUCTFROMBANKBALANCE INTEGER DEFAULT 1,
+        ZINSTALLMENTSPAIDCOUNT INTEGER,
+        ZTENUREDAYS INTEGER DEFAULT 0,
+        ZTENUREMONTHS INTEGER DEFAULT 0,
+        ZTENUREYEARS INTEGER DEFAULT 0,
+        ZTOTALINSTALLMENTSCOUNT INTEGER,
+        ZACTUALINTERESTEARNED FLOAT,
+        ZACTUALMATURITYAMOUNT FLOAT,
+        ZBANKCONFIRMEDMATURITYAMOUNT FLOAT,
+        ZBOOKINGDATE TIMESTAMP,
+        ZCLOSEDAT TIMESTAMP,
+        ZCREATEDAT TIMESTAMP,
+        ZINTERESTRATE FLOAT DEFAULT 0.0,
+        ZMATURITYDATE TIMESTAMP,
+        ZMONTHLYINSTALLMENT FLOAT,
+        ZPREMATUREPENALTYRATE FLOAT,
+        ZPRINCIPALAMOUNT FLOAT DEFAULT 0.0,
+        ZPROJECTEDMATURITYAMOUNT FLOAT DEFAULT 0.0,
+        ZTDSDEDUCTEDTOTAL FLOAT DEFAULT 0.0,
+        ZUPDATEDAT TIMESTAMP,
+        ZCALCULATIONCONVENTIONRAW VARCHAR,
+        ZCOMPOUNDINGFREQUENCYRAW VARCHAR,
+        ZDEPOSITKINDRAW VARCHAR,
+        ZFDNAME VARCHAR,
+        ZFDNUMBER VARCHAR,
+        ZINTERESTTYPERAW VARCHAR,
+        ZNOMINEE VARCHAR,
+        ZNOTES VARCHAR,
+        ZPAYOUTFREQUENCYRAW VARCHAR,
+        ZSTATUSRAW VARCHAR,
+        ZID BLOB,
+        ZPARENTFDID BLOB,
+        ZRENEWEDTOFDID BLOB
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS ZFDINTERESTTRANSACTION (
+        Z_PK INTEGER PRIMARY KEY,
+        Z_ENT INTEGER,
+        Z_OPT INTEGER,
+        ZFIXEDDEPOSIT INTEGER,
+        ZCREDITEDTOBANKACCOUNT INTEGER DEFAULT 0,
+        ZISAUTOGENERATED INTEGER DEFAULT 0,
+        ZCREATEDAT TIMESTAMP,
+        ZCREDITDATE TIMESTAMP,
+        ZGROSSINTEREST FLOAT DEFAULT 0.0,
+        ZNETINTEREST FLOAT DEFAULT 0.0,
+        ZTDSAMOUNT FLOAT DEFAULT 0.0,
+        ZFINANCIALYEAR VARCHAR,
+        ZINTERESTKINDRAW VARCHAR,
+        ZNOTES VARCHAR,
+        ZSCHEDULEPERIODKEY VARCHAR,
+        ZID BLOB,
+        ZLINKEDBANKTRANSACTIONID BLOB
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS ZFDMATURITYINSTRUCTION (
+        Z_PK INTEGER PRIMARY KEY,
+        Z_ENT INTEGER,
+        Z_OPT INTEGER,
+        ZFIXEDDEPOSIT INTEGER,
+        ZISPREMATURE INTEGER DEFAULT 0,
+        ZAMOUNTCREDITEDTOBANK FLOAT DEFAULT 0.0,
+        ZAMOUNTREINVESTED FLOAT DEFAULT 0.0,
+        ZCREATEDAT TIMESTAMP,
+        ZEXECUTIONDATE TIMESTAMP,
+        ZINTERESTAMOUNT FLOAT DEFAULT 0.0,
+        ZPENALTYAPPLIED FLOAT DEFAULT 0.0,
+        ZPRINCIPALAMOUNT FLOAT DEFAULT 0.0,
+        ZTDSAMOUNT FLOAT DEFAULT 0.0,
+        ZTOTALMATURITYAMOUNT FLOAT DEFAULT 0.0,
+        ZEXECUTIONSTATUSRAW VARCHAR,
+        ZIDEMPOTENCYKEY VARCHAR,
+        ZINSTRUCTIONTYPERAW VARCHAR,
+        ZNOTES VARCHAR,
+        ZID BLOB,
+        ZTARGETNEWFDID BLOB
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS ZFDRENEWALHISTORY (
+        Z_PK INTEGER PRIMARY KEY,
+        Z_ENT INTEGER,
+        Z_OPT INTEGER,
+        ZSOURCEFD INTEGER,
+        ZCREATEDAT TIMESTAMP,
+        ZINTERESTEARNED FLOAT DEFAULT 0.0,
+        ZINTERESTPAIDOUT FLOAT DEFAULT 0.0,
+        ZNEWINTERESTRATE FLOAT DEFAULT 0.0,
+        ZNEWPRINCIPAL FLOAT DEFAULT 0.0,
+        ZPREVIOUSPRINCIPAL FLOAT DEFAULT 0.0,
+        ZRENEWALDATE TIMESTAMP,
+        ZTDSDEDUCTED FLOAT DEFAULT 0.0,
+        ZNEWTENURESUMMARY VARCHAR,
+        ZNOTES VARCHAR,
+        ZRENEWALTYPERAW VARCHAR,
+        ZID BLOB,
+        ZRENEWEDFDID BLOB,
+        ZROOTFDID BLOB,
+        ZSOURCEFDID BLOB
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS ZPASSIVEINCOMEENTRY (
+        Z_PK INTEGER PRIMARY KEY,
+        Z_ENT INTEGER,
+        Z_OPT INTEGER,
+        ZBANKACCOUNT INTEGER,
+        ZCREATEDAT TIMESTAMP,
+        ZCREDITDATE TIMESTAMP,
+        ZGROSSAMOUNT FLOAT DEFAULT 0.0,
+        ZNETAMOUNT FLOAT DEFAULT 0.0,
+        ZTDSAMOUNT FLOAT DEFAULT 0.0,
+        ZBANKNAME VARCHAR,
+        ZFINANCIALYEAR VARCHAR,
+        ZIDEMPOTENCYKEY VARCHAR,
+        ZINCOMESOURCERAW VARCHAR,
+        ZINCOMETYPERAW VARCHAR,
+        ZLINKEDFDNAMESNAPSHOT VARCHAR,
+        ZNOTES VARCHAR,
+        ZID BLOB,
+        ZLINKEDBANKTRANSACTIONID BLOB,
+        ZLINKEDFDID BLOB,
+        ZLINKEDFDINTERESTID BLOB
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS ZCREDITCARD (
+        Z_PK INTEGER PRIMARY KEY,
+        Z_ENT INTEGER,
+        Z_OPT INTEGER,
+        ZBANKACCOUNT INTEGER,
+        ZBILLINGCYCLEDAY INTEGER DEFAULT 15,
+        ZPAYMENTDUEDAY INTEGER DEFAULT 5,
+        ZCREATEDAT TIMESTAMP,
+        ZCREDITLIMIT FLOAT DEFAULT 0.0,
+        ZOPENINGDATE TIMESTAMP,
+        ZOPENINGOUTSTANDING FLOAT DEFAULT 0.0,
+        ZUPDATEDAT TIMESTAMP,
+        ZCARDNAME VARCHAR,
+        ZLASTFOURDIGITS VARCHAR,
+        ZNOTES VARCHAR,
+        ZSTATUSRAW VARCHAR,
+        ZID BLOB
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS ZCREDITCARDTRANSACTION (
+        Z_PK INTEGER PRIMARY KEY,
+        Z_ENT INTEGER,
+        Z_OPT INTEGER,
+        ZCREDITCARD INTEGER,
+        ZISMARKEDASEXPENSE INTEGER DEFAULT 0,
+        ZAMOUNT FLOAT DEFAULT 0.0,
+        ZCREATEDAT TIMESTAMP,
+        ZTRANSACTIONDATE TIMESTAMP,
+        ZMERCHANT VARCHAR,
+        ZNOTES VARCHAR,
+        ZREFERENCENUMBER VARCHAR,
+        ZTRANSACTIONTYPERAW VARCHAR,
+        ZTXDESCRIPTION VARCHAR,
+        ZID BLOB,
+        ZLINKEDBANKACCOUNTID BLOB,
+        ZLINKEDBANKTRANSACTIONID BLOB,
+        ZLINKEDEXPENSEID BLOB
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS ZEXPENSECATEGORY (
+        Z_PK INTEGER PRIMARY KEY,
+        Z_ENT INTEGER,
+        Z_OPT INTEGER,
+        ZISARCHIVED INTEGER DEFAULT 0,
+        ZCOLORHEX VARCHAR,
+        ZCREATEDAT TIMESTAMP,
+        ZICONNAME VARCHAR,
+        ZMONTHLYBUDGET FLOAT,
+        ZNAME VARCHAR,
+        ZNOTES VARCHAR,
+        ZID BLOB
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS ZEXPENSEENTRY (
+        Z_PK INTEGER PRIMARY KEY,
+        Z_ENT INTEGER,
+        Z_OPT INTEGER,
+        ZEXPENSECATEGORY INTEGER,
+        ZAMOUNT FLOAT DEFAULT 0.0,
+        ZCREATEDAT TIMESTAMP,
+        ZEXPENSEDATE TIMESTAMP,
+        ZMERCHANT VARCHAR,
+        ZNOTES VARCHAR,
+        ZPAYMENTSOURCERAW VARCHAR,
+        ZSOURCELABELSNAPSHOT VARCHAR,
+        ZTITLE VARCHAR,
+        ZID BLOB,
+        ZLINKEDBANKACCOUNTID BLOB,
+        ZLINKEDBANKTRANSACTIONID BLOB,
+        ZLINKEDCREDITCARDID BLOB,
+        ZLINKEDCREDITCARDTRANSACTIONID BLOB
+    );
+    """,
+]
+
+ENTITY_NAMES = [
+    "BuyDecisionHelper",
+    "BankInstitution",
+    "BankAccount",
+    "BankTransaction",
+    "FixedDeposit",
+    "FDInterestTransaction",
+    "FDMaturityInstruction",
+    "FDRenewalHistory",
+    "PassiveIncomeEntry",
+    "CreditCard",
+    "CreditCardTransaction",
+    "ExpenseCategory",
+    "ExpenseEntry",
+]
+
+
+def ensure_schema(db):
+    """Idempotently ensure all required columns, tables, and Z_PRIMARYKEY rows exist."""
+    existing_tables = {
+        row[0]
+        for row in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table';"
+        ).fetchall()
+    }
+
+    if "Z_PRIMARYKEY" not in existing_tables:
+        return
+
+    changed = False
+
+    # Create new tables if missing
+    for ddl in NEW_TABLES_SQL:
+        db.execute(ddl)
+
+    # Refresh existing tables
+    existing_tables = {
+        row[0]
+        for row in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table';"
+        ).fetchall()
+    }
+
+    # Add missing columns to existing tables
+    for table_name, columns in EXTRA_COLUMNS.items():
+        if table_name not in existing_tables:
+            continue
+        existing_cols = {
+            row[1]
+            for row in db.execute(f"PRAGMA table_info({table_name});").fetchall()
+        }
+        for col_name, col_def in columns:
+            if col_name not in existing_cols:
+                db.execute(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_def};")
+                changed = True
+
+    # Ensure Z_PRIMARYKEY entries exist for newly added entities
+    pk_rows = db.execute("SELECT Z_ENT, Z_NAME FROM Z_PRIMARYKEY;").fetchall()
+    existing_names = {str(r[1]).lower(): r[0] for r in pk_rows if r[1]}
+    max_ent = max([int(r[0]) for r in pk_rows if r[0] and int(r[0]) < 1000] + [15])
+
+    for entity in ENTITY_NAMES:
+        if entity.lower() not in existing_names:
+            max_ent += 1
+            table_name = f"Z{entity.upper()}"
+            max_pk = 0
+            if table_name in existing_tables:
+                row = db.execute(f"SELECT MAX(Z_PK) FROM {table_name};").fetchone()
+                if row and row[0]:
+                    max_pk = int(row[0])
+            db.execute(
+                "INSERT INTO Z_PRIMARYKEY (Z_ENT, Z_NAME, Z_SUPER, Z_MAX) VALUES (?, ?, 0, ?);",
+                (max_ent, entity, max_pk),
+            )
+            existing_names[entity.lower()] = max_ent
+            changed = True
+
+    if changed:
+        db.commit()

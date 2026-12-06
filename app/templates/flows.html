@@ -18,17 +18,23 @@
             </div>
 
             <!-- Period Segmented Picker -->
-            <div>
-                <p class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Timeframe Period</p>
-                <div class="mt-1 bg-slate-950 p-1 rounded-xl border border-slate-800 flex space-x-1 shrink-0 self-start sm:self-auto">
-                    <button type="button" onclick="setFlowPeriod('monthly')" id="btn-flow-monthly" class="flow-period-btn px-3.5 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 text-white shadow-sm transition">Monthly</button>
-                    <button type="button" onclick="setFlowPeriod('yearly')" id="btn-flow-yearly" class="flow-period-btn px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white transition">Yearly</button>
-                    <button type="button" onclick="setFlowPeriod('lifetime')" id="btn-flow-lifetime" class="flow-period-btn px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white transition">Lifetime</button>
+            <div class="flex flex-wrap items-end gap-3">
+                <div>
+                    <p class="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Timeframe Period</p>
+                    <div class="mt-1 bg-slate-950 p-1 rounded-xl border border-slate-800 flex space-x-1 shrink-0 self-start sm:self-auto">
+                        <button type="button" onclick="setFlowPeriod('monthly')" id="btn-flow-monthly" class="flow-period-btn px-3.5 py-1.5 rounded-lg text-xs font-bold bg-indigo-600 text-white shadow-sm transition">Monthly</button>
+                        <button type="button" onclick="setFlowPeriod('yearly')" id="btn-flow-yearly" class="flow-period-btn px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white transition">Yearly</button>
+                        <button type="button" onclick="setFlowPeriod('custom')" id="btn-flow-custom" class="flow-period-btn px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white transition">Custom</button>
+                        <button type="button" onclick="setFlowPeriod('lifetime')" id="btn-flow-lifetime" class="flow-period-btn px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white transition">Lifetime</button>
+                    </div>
                 </div>
+                <button type="button" onclick="openFlowsLlmModal()" class="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-sky-300 text-xs font-semibold rounded-xl border border-slate-700 transition">
+                    <i class="fa-solid fa-robot mr-1"></i> Copy for LLM
+                </button>
             </div>
         </div>
 
-        <!-- Year & Month Pickers -->
+        <!-- Year & Month & Custom Pickers -->
         <div id="flow-time-controls" class="flex flex-wrap items-center gap-3 pt-3 border-t border-slate-800/60">
             <div id="flow-year-container" class="flex items-center space-x-2 text-xs">
                 <label class="text-slate-400 font-semibold">Year:</label>
@@ -56,7 +62,22 @@
                     <option value="12">December</option>
                 </select>
             </div>
+
+            <div id="flow-custom-container" class="hidden flex flex-wrap items-center gap-2 text-xs">
+                <label class="text-slate-400 font-semibold">From:</label>
+                <input type="date" id="flow-custom-start" onchange="renderFlowsView()" class="bg-slate-950 border border-slate-800 text-white rounded-xl px-3 py-1.5 font-semibold">
+                <label class="text-slate-400 font-semibold">To:</label>
+                <input type="date" id="flow-custom-end" onchange="renderFlowsView()" class="bg-slate-950 border border-slate-800 text-white rounded-xl px-3 py-1.5 font-semibold">
+            </div>
         </div>
+    </div>
+
+    <!-- Unclassified Sells Prompt Banner -->
+    <div id="unclassified-sells-banner" class="hidden apple-card rounded-2xl p-4 border border-amber-500/30 bg-amber-500/5 space-y-2.5">
+        <div class="flex items-center justify-between">
+            <p class="text-xs font-bold text-amber-300"><i class="fa-solid fa-circle-question mr-1.5"></i><span id="unclassified-sells-title">Unclassified Sell Trades Need Reinvestment Tagging</span></p>
+        </div>
+        <div id="unclassified-sells-list" class="space-y-1.5"></div>
     </div>
 
     <!-- COMPREHENSIVE COMBINED SUMMARY CARD -->
@@ -64,21 +85,26 @@
         <h3 id="flow-summary-title" class="font-bold text-base text-white">Summary &amp; Activity</h3>
 
         <!-- Amounts Row -->
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div class="bg-slate-900/60 p-4 rounded-2xl border border-slate-800/60">
-                <p class="text-xs font-medium text-slate-400">Total Invested</p>
+                <p class="text-xs font-medium text-slate-400">New Invested</p>
                 <p id="summary-total-invested" class="text-2xl font-extrabold text-white font-mono mt-1">₹0.00</p>
-                <p class="text-[11px] text-slate-500 mt-0.5">Capital Injected (Outflows)</p>
+                <p class="text-[11px] text-slate-500 mt-0.5">Buys &minus; Reinvested Sells</p>
+            </div>
+            <div class="bg-purple-950/20 p-4 rounded-2xl border border-purple-500/30">
+                <p class="text-xs font-medium text-purple-300">Rebalanced</p>
+                <p id="summary-total-rebalanced" class="text-2xl font-extrabold text-purple-400 font-mono mt-1">₹0.00</p>
+                <p class="text-[11px] text-slate-500 mt-0.5">Swapped / Reinvested Proceeds</p>
             </div>
             <div class="bg-slate-900/60 p-4 rounded-2xl border border-slate-800/60">
-                <p class="text-xs font-medium text-slate-400">Total Withdrawn</p>
+                <p class="text-xs font-medium text-slate-400">Cashed Out</p>
                 <p id="summary-total-withdrawn" class="text-2xl font-extrabold text-white font-mono mt-1">₹0.00</p>
-                <p class="text-[11px] text-slate-500 mt-0.5">Payouts &amp; Returns (Inflows)</p>
+                <p class="text-[11px] text-slate-500 mt-0.5">External Sells &amp; Withdrawals</p>
             </div>
             <div class="bg-slate-900/60 p-4 rounded-2xl border border-slate-800/60">
                 <p class="text-xs font-medium text-slate-400">Net Portfolio Flow</p>
                 <p id="summary-net-flow" class="text-2xl font-extrabold text-white font-mono mt-1">₹0.00</p>
-                <p class="text-[11px] text-slate-500 mt-0.5">Total Invested &minus; Withdrawn</p>
+                <p class="text-[11px] text-slate-500 mt-0.5">New Invested &minus; Cashed Out</p>
             </div>
         </div>
 
@@ -237,6 +263,21 @@
                 </div>
             </div>
 
+            <div id="edit_tx_reinvest_wrap" class="hidden grid grid-cols-2 gap-3 pt-2 border-t border-slate-800">
+                <div>
+                    <label class="block font-semibold text-purple-300 mb-1">Sell Capital Classification</label>
+                    <select id="edit_tx_is_reinvested" name="is_reinvested" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                        <option value="">Unclassified</option>
+                        <option value="true">Reinvested / Rebalanced</option>
+                        <option value="false">Cashed Out (External)</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">Reinvested Into (Opt)</label>
+                    <input type="text" id="edit_tx_reinvested_into" name="reinvested_into_asset_name" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                </div>
+            </div>
+
             <div class="pt-3 border-t border-slate-800 flex items-center justify-between">
                 <button type="button" onclick="deleteCurrentTx()" class="px-4 py-2 bg-rose-600/90 hover:bg-rose-500 text-white rounded-xl font-semibold transition shadow-md shadow-rose-600/20 flex items-center space-x-1.5">
                     <i class="fa-solid fa-trash text-xs"></i>
@@ -318,7 +359,9 @@
             amount_native: {{ (tx.price_per_unit * (tx.units if tx.type in ['BUY', 'SELL'] else 1.0)) }},
             broker_id: "{{ tx.broker_id or '' }}",
             broker_name: "{{ tx.broker_name or '' }}",
-            notes: "{{ tx.notes or '' }}"
+            is_reinvested: {{ 'true' if tx.is_reinvested is sameas true else ('false' if tx.is_reinvested is sameas false else 'null') }},
+            reinvested_into: "{{ (tx.reinvested_into_asset_name or '').replace('"', '\\"') }}",
+            notes: "{{ (tx.notes or '').replace('"', '\\"') }}"
         }{% if not loop.last %},{% endif %}
         {% endfor %}
     ];
@@ -344,16 +387,24 @@
 
         const mCont = document.getElementById('flow-month-container');
         const yCont = document.getElementById('flow-year-container');
+        const cCont = document.getElementById('flow-custom-container');
 
         if (period === 'monthly') {
             if (mCont) mCont.classList.remove('hidden');
             if (yCont) yCont.classList.remove('hidden');
+            if (cCont) cCont.classList.add('hidden');
         } else if (period === 'yearly') {
             if (mCont) mCont.classList.add('hidden');
             if (yCont) yCont.classList.remove('hidden');
+            if (cCont) cCont.classList.add('hidden');
+        } else if (period === 'custom') {
+            if (mCont) mCont.classList.add('hidden');
+            if (yCont) yCont.classList.add('hidden');
+            if (cCont) cCont.classList.remove('hidden');
         } else {
             if (mCont) mCont.classList.add('hidden');
             if (yCont) yCont.classList.add('hidden');
+            if (cCont) cCont.classList.add('hidden');
         }
 
         renderFlowsView();
@@ -385,11 +436,16 @@
         const selectedYear = parseInt(document.getElementById('flow-year-select')?.value || '2026');
         const selectedMonth = parseInt(document.getElementById('flow-month-select')?.value || '1');
 
+        const cStart = document.getElementById('flow-custom-start')?.value || '';
+        const cEnd = document.getElementById('flow-custom-end')?.value || '';
+
         let assetTxs = rawTxs.filter(tx => tx.asset_id === assetId);
         if (currentPeriod === 'monthly') {
             assetTxs = assetTxs.filter(tx => tx.year === selectedYear && tx.month === selectedMonth);
         } else if (currentPeriod === 'yearly') {
             assetTxs = assetTxs.filter(tx => tx.year === selectedYear);
+        } else if (currentPeriod === 'custom') {
+            assetTxs = assetTxs.filter(tx => (!cStart || tx.dateStr >= cStart) && (!cEnd || tx.dateStr <= cEnd));
         }
 
         document.getElementById('modal-asset-title').innerText = assetName;
@@ -426,19 +482,25 @@
     function renderFlowsView() {
         const selectedYear = parseInt(document.getElementById('flow-year-select')?.value || '2026');
         const selectedMonth = parseInt(document.getElementById('flow-month-select')?.value || '1');
+        const cStart = document.getElementById('flow-custom-start')?.value || '';
+        const cEnd = document.getElementById('flow-custom-end')?.value || '';
 
         let filtered = [];
         if (currentPeriod === 'lifetime') {
             filtered = rawTxs;
         } else if (currentPeriod === 'yearly') {
             filtered = rawTxs.filter(tx => tx.year === selectedYear);
+        } else if (currentPeriod === 'custom') {
+            filtered = rawTxs.filter(tx => (!cStart || tx.dateStr >= cStart) && (!cEnd || tx.dateStr <= cEnd));
         } else {
             filtered = rawTxs.filter(tx => tx.year === selectedYear && tx.month === selectedMonth);
         }
 
-        // Compute Summary Totals
-        let totalInvested = 0.0;
-        let totalWithdrawn = 0.0;
+        // Compute Summary Totals with Capital Reinvestment tracking (f2b63fa)
+        let totalBuys = 0.0;
+        let reinvestedSells = 0.0;
+        let cashedOutSells = 0.0;
+        let unclassifiedSells = [];
         let buyCount = 0;
         let sellCount = 0;
         let divCount = 0;
@@ -446,28 +508,64 @@
         filtered.forEach(tx => {
             const amt = displayInINR ? tx.amount_inr : tx.amount_native;
             if (tx.type === 'BUY') {
-                totalInvested += amt;
+                totalBuys += amt;
                 buyCount++;
             } else if (tx.type === 'SELL') {
-                totalWithdrawn += amt;
                 sellCount++;
+                if (tx.is_reinvested === true) {
+                    reinvestedSells += amt;
+                } else {
+                    cashedOutSells += amt;
+                    if (tx.is_reinvested === null) {
+                        unclassifiedSells.push(tx);
+                    }
+                }
             } else if (tx.type === 'DIVIDEND') {
                 divCount++;
             }
         });
 
+        const rebalanced = reinvestedSells > 0 ? (totalBuys > 0 ? Math.min(totalBuys, reinvestedSells) : reinvestedSells) : 0.0;
+        const totalInvested = Math.max(0.0, totalBuys - reinvestedSells);
+        const totalWithdrawn = cashedOutSells;
         const netFlow = totalInvested - totalWithdrawn;
+        window._lastFlowStats = { totalInvested, rebalanced, totalWithdrawn, netFlow, buyCount, sellCount, divCount };
+
+        // Unclassified Sell Banner
+        const banner = document.getElementById('unclassified-sells-banner');
+        const listEl = document.getElementById('unclassified-sells-list');
+        if (banner && listEl) {
+            if (unclassifiedSells.length > 0) {
+                document.getElementById('unclassified-sells-title').innerText = `${unclassifiedSells.length} Sell Transaction(s) Need Reinvestment Classification`;
+                listEl.innerHTML = unclassifiedSells.slice(0, 5).map(tx => {
+                    const amt = displayInINR ? tx.amount_inr : tx.amount_native;
+                    return `<div class="flex items-center justify-between gap-2 text-xs bg-slate-900/70 px-3 py-2 rounded-xl border border-slate-800">
+                        <span class="text-white font-semibold">${tx.asset_name} <span class="text-slate-400 font-mono">(${formatDateDDMMYYYY(tx.dateStr)} · ${formatVal(amt, tx.currency)})</span></span>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                            <button type="button" onclick="classifyFlowTx(${tx.id}, 'true')" class="px-2.5 py-1 rounded-lg bg-purple-600/80 hover:bg-purple-500 text-white font-bold">Reinvested</button>
+                            <button type="button" onclick="classifyFlowTx(${tx.id}, 'false')" class="px-2.5 py-1 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-200 font-bold">Cash Out</button>
+                        </div>
+                    </div>`;
+                }).join('');
+                banner.classList.remove('hidden');
+            } else {
+                banner.classList.add('hidden');
+            }
+        }
 
         // Title
         const titleEl = document.getElementById('flow-summary-title');
         if (titleEl) {
             if (currentPeriod === 'monthly') titleEl.innerText = `Summary & Activity for ${monthNames[selectedMonth - 1]} ${selectedYear}`;
             else if (currentPeriod === 'yearly') titleEl.innerText = `Summary & Activity for ${selectedYear}`;
+            else if (currentPeriod === 'custom') titleEl.innerText = `Summary & Activity (${cStart || 'Start'} to ${cEnd || 'Today'})`;
             else titleEl.innerText = `Lifetime Summary & Activity (${ {{ starting_year }} } - ${ {{ current_year }} })`;
         }
 
         // Summary Amounts
         document.getElementById('summary-total-invested').innerText = formatVal(totalInvested);
+        const rebEl = document.getElementById('summary-total-rebalanced');
+        if (rebEl) rebEl.innerText = formatVal(rebalanced);
         document.getElementById('summary-total-withdrawn').innerText = formatVal(totalWithdrawn);
         
         const netEl = document.getElementById('summary-net-flow');
@@ -492,7 +590,7 @@
         const container = document.getElementById('flow-breakdown-container');
         if (!container) return;
 
-        if (currentPeriod === 'monthly') {
+        if (currentPeriod === 'monthly' || currentPeriod === 'custom') {
             renderMonthlyBreakdown(container, filtered);
         } else if (currentPeriod === 'yearly') {
             renderYearlyMatrix(container, selectedYear);
@@ -672,9 +770,11 @@
             let catSells = 0;
 
             const monthlyVal = {};
+            const monthlyRebal = {};
             const monthlyCounts = {};
             for (let m = 1; m <= 12; m++) {
                 monthlyVal[m] = 0.0;
+                monthlyRebal[m] = 0.0;
                 monthlyCounts[m] = { buy: 0, sell: 0 };
             }
 
@@ -687,6 +787,7 @@
                     catBuys++;
                 } else if (tx.type === 'SELL') {
                     monthlyCounts[tx.month].sell++;
+                    if (tx.is_reinvested === true) monthlyRebal[tx.month] += amt;
                     catSells++;
                 }
             });
@@ -696,9 +797,11 @@
                 ${monthShorts.map((_, i) => {
                     const m = i + 1;
                     const v = monthlyVal[m];
+                    const r = monthlyRebal[m];
                     const c = monthlyCounts[m];
                     return `<td class="p-2 text-center text-[10px]">
                         <div>${v > 0 ? formatValCompact(v) : '-'}</div>
+                        ${r > 0 ? `<div class="text-[8px] text-purple-400 font-semibold">R:${formatValCompact(r)}</div>` : ''}
                         ${c.buy > 0 || c.sell > 0 ? `<div class="text-[8px] text-emerald-400 font-sans">${c.buy}B/${c.sell}S</div>` : ''}
                     </td>`;
                 }).join('')}
@@ -802,6 +905,10 @@
         if (priceLabel) {
             priceLabel.textContent = isIncome ? 'Payout Amount' : 'Price per Unit / Amount';
         }
+        const reWrap = document.getElementById('edit_tx_reinvest_wrap');
+        if (reWrap) {
+            reWrap.classList.toggle('hidden', !['SELL', 'REDEMPTION', 'WITHDRAWAL'].includes(val));
+        }
     }
 
     function getTxBadgeHtml(rawType, txType) {
@@ -886,7 +993,12 @@
         document.getElementById('edit_tx_price').value = tx.price_per_unit || tx.price || 0;
         document.getElementById('edit_tx_broker_id').value = tx.broker_id || '';
         document.getElementById('edit_tx_notes').value = tx.notes || '';
-        
+        const found = rawTxs.find(x => x.id === tx.id);
+        const reEl = document.getElementById('edit_tx_is_reinvested');
+        const reInto = document.getElementById('edit_tx_reinvested_into');
+        if (reEl && found) reEl.value = found.is_reinvested === true ? 'true' : (found.is_reinvested === false ? 'false' : '');
+        if (reInto && found) reInto.value = found.reinvested_into || '';
+
         handleTxTypeChange(document.getElementById('edit_tx_type'), 'edit_tx_units_wrap', 'edit_tx_price_label');
         
         document.getElementById('editTxForm').action = '/transactions/edit/' + tx.id;
@@ -922,5 +1034,62 @@
         if (monthSel) monthSel.value = currentMonth.toString();
         renderFlowsView();
     });
+
+    async function classifyFlowTx(txId, val) {
+        const fd = new FormData();
+        fd.append('is_reinvested', val);
+        const res = await fetch('/transactions/reinvest/' + txId, {
+            method: 'POST',
+            headers: {'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json'},
+            body: fd
+        });
+        if (res.ok) {
+            const target = rawTxs.find(x => x.id === txId);
+            if (target) target.is_reinvested = (val === 'true');
+            renderFlowsView();
+        }
+    }
+
+    function openFlowsLlmModal() {
+        const st = window._lastFlowStats || { totalInvested: 0, rebalanced: 0, totalWithdrawn: 0, netFlow: 0, buyCount: 0, sellCount: 0, divCount: 0 };
+        const title = document.getElementById('flow-summary-title')?.innerText || 'Flows Summary';
+        const lines = [
+            title,
+            `- New Capital Invested (Buys minus Rebalanced Sells): ${formatVal(st.totalInvested)}`,
+            `- Rebalanced / Internally Reinvested Volume: ${formatVal(st.rebalanced)}`,
+            `- Cashed Out (External Sells & Withdrawals): ${formatVal(st.totalWithdrawn)}`,
+            `- Net External Cash Flow: ${formatVal(st.netFlow)}`,
+            `- Trades: ${st.buyCount} BUY, ${st.sellCount} SELL, ${st.divCount} DIV`,
+            "",
+            "Please analyze my cash flow deployment pattern, rebalancing efficiency, and hold discipline."
+        ];
+        document.getElementById('flowsLlmPromptText').value = lines.join('\n');
+        document.getElementById('flowsLlmModal').classList.remove('hidden');
+    }
+    function copyFlowsLlmText() {
+        const ta = document.getElementById('flowsLlmPromptText');
+        ta.select();
+        navigator.clipboard.writeText(ta.value);
+        document.getElementById('flowsLlmCopied').classList.remove('hidden');
+        setTimeout(() => document.getElementById('flowsLlmCopied').classList.add('hidden'), 1800);
+    }
 </script>
+
+<!-- COPY FOR LLM MODAL -->
+<div id="flowsLlmModal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-xl p-6 space-y-4">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+            <h3 class="font-bold text-base text-white"><i class="fa-solid fa-robot text-sky-400 mr-2"></i>Copy Flows Summary for LLM</h3>
+            <button onclick="document.getElementById('flowsLlmModal').classList.add('hidden')" class="text-slate-400 hover:text-white">&times;</button>
+        </div>
+        <textarea id="flowsLlmPromptText" rows="10" class="w-full bg-slate-950 border border-slate-800 rounded-2xl p-3 text-xs text-slate-200 font-mono"></textarea>
+        <div class="flex items-center justify-between">
+            <span id="flowsLlmCopied" class="hidden text-xs font-bold text-emerald-400">Copied to clipboard!</span>
+            <div class="flex gap-2 ml-auto">
+                <button type="button" onclick="document.getElementById('flowsLlmModal').classList.add('hidden')" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-semibold">Close</button>
+                <button type="button" onclick="copyFlowsLlmText()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold">Copy Prompt</button>
+            </div>
+        </div>
+    </div>
+</div>
 {% endblock %}
