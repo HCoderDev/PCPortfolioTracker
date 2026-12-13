@@ -299,3 +299,61 @@ def test_banking_diagnostics_and_all_routes_e2e():
         CreditCardRepository.delete(card_id)
         FixedDepositRepository.delete(fd_id)
         BankAccountRepository.delete(acc_id)
+
+
+def test_dec13_asset_last_updated_and_holding_age_units():
+    app, client = _app_client()
+    with app.app_context():
+        db = get_db()
+        ensure_schema(db)
+        asset_cols = {r[1] for r in db.execute("PRAGMA table_info(ZASSET);").fetchall()}
+        assert 'ZLASTUPDATEDDATERAW' in asset_cols
+
+        cat_id = CategoryRepository.create({'name': 'FreshnessCat', 'currency_code': 'INR'})
+        aid = AssetRepository.create({
+            'name': 'FreshAsset',
+            'category_id': cat_id,
+            'current_price': 100.0,
+            'last_updated_date': None,
+        })
+        a0 = AssetRepository.get_by_id(aid)
+        assert a0['last_updated_date'] is None
+        assert a0['last_updated_badge']['text'] == 'Not set'
+
+        # Price update auto-stamps asset.last_updated_date
+        AssetRepository.update_price(aid, 120.0)
+        a1 = AssetRepository.get_by_id(aid)
+        assert a1['last_updated_date'] is not None
+        assert a1['last_updated_badge']['text'] == 'Today'
+
+    # Route: POST /assets/update-last-updated/<aid> (clear & today)
+    r_clr = client.post(
+        f'/assets/update-last-updated/{aid}',
+        data={'action': 'clear'},
+        headers={'X-Requested-With': 'XMLHttpRequest'},
+    )
+    assert r_clr.status_code == 200
+    assert r_clr.get_json()['last_updated_date'] is None
+
+    r_tod = client.post(
+        f'/assets/update-last-updated/{aid}',
+        data={'action': 'today'},
+        headers={'X-Requested-With': 'XMLHttpRequest'},
+    )
+    assert r_tod.status_code == 200
+    assert r_tod.get_json()['last_updated_date'] is not None
+
+    # Categories list shows per-asset freshness summary
+    r_cats = client.get('/categories')
+    assert r_cats.status_code == 200
+    assert b'Assets updated: 1/1' in r_cats.data
+
+    # Asset detail & bulk update render cleanly with Last Updated card
+    r_det = client.get(f'/assets/{aid}')
+    assert r_det.status_code == 200
+    assert b'LAST UPDATED' in r_det.data or b'Last Updated' in r_det.data
+    assert client.get('/assets/bulk-update').status_code == 200
+
+    with app.app_context():
+        AssetRepository.delete(aid)
+        CategoryRepository.delete(cat_id)

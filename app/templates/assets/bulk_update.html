@@ -98,10 +98,16 @@
                             data-asset-name="{{ asset.name|lower }}" 
                             data-ticker="{{ (asset.ticker or '')|lower }}">
                             <td class="py-3 px-4 font-sans font-bold text-white">
-                                <span>{{ asset.name }}</span>
-                                {% if asset.ticker %}
-                                <span class="ml-1.5 px-1.5 py-0.5 bg-slate-800 text-indigo-400 font-mono text-[10px] rounded font-bold">{{ asset.ticker }}</span>
-                                {% endif %}
+                                <div class="flex items-center flex-wrap gap-1.5">
+                                    <span>{{ asset.name }}</span>
+                                    {% if asset.ticker %}
+                                    <span class="px-1.5 py-0.5 bg-slate-800 text-indigo-400 font-mono text-[10px] rounded font-bold">{{ asset.ticker }}</span>
+                                    {% endif %}
+                                </div>
+                                {% set lu = asset.last_updated_badge %}
+                                <p class="text-[10px] font-medium mt-0.5 {% if lu.color == 'emerald' %}text-emerald-400{% elif lu.color == 'indigo' %}text-indigo-400{% elif lu.color == 'amber' %}text-amber-400{% else %}text-slate-500{% endif %}">
+                                    <i class="fa-solid fa-clock-rotate-left text-[8px] mr-0.5"></i>Updated: {{ lu.text }}
+                                </p>
                             </td>
                             <td class="py-3 px-4 font-sans font-medium text-slate-300">{{ asset.category_name }}</td>
                             <td class="py-3 px-4 font-sans">

@@ -56,10 +56,12 @@
                                 {{ card.assets_count }} Asset{% if card.assets_count != 1 %}s{% endif %} &middot; LTCG: {{ card.category.ltcg_threshold_months }}m
                             </span>
                         </div>
-                        {% if card.category.last_updated_date %}
-                        <div class="flex items-center space-x-1 mt-1 text-[11px] text-indigo-400 font-medium">
-                            <i class="fa-solid fa-clock-rotate-left text-[10px]"></i>
-                            <span>Data updated up to: {{ card.category.last_updated_date.strftime('%d-%m-%Y %I:%M %p') }}</span>
+                        {% if card.assets_scope_count > 0 %}
+                        <div class="flex items-center space-x-1 mt-1 text-[10px] font-medium {% if card.assets_updated_count > 0 %}text-indigo-400{% else %}text-slate-500{% endif %}">
+                            <i class="fa-solid fa-clock-rotate-left text-[9px]"></i>
+                            <span>
+                                Assets updated: {{ card.assets_updated_count }}/{{ card.assets_scope_count }}{% if card.assets_latest_text %} &middot; Latest: {{ card.assets_latest_text }}{% endif %}
+                            </span>
                         </div>
                         {% endif %}
                     </div>
@@ -192,21 +194,6 @@
                 </div>
             </div>
 
-            <!-- Data Freshness / Updated Up To Section -->
-            <div class="pt-2 border-t border-slate-800/80 space-y-2">
-                <div class="flex items-center justify-between">
-                    <label for="add_track_last_updated" class="font-semibold text-slate-300">Track Last Updated Date</label>
-                    <input type="checkbox" id="add_track_last_updated" name="track_last_updated" onchange="document.getElementById('add_updated_date_container').classList.toggle('hidden', !this.checked)" class="rounded bg-slate-950 border-slate-800 text-indigo-600 focus:ring-0">
-                </div>
-                <div id="add_updated_date_container" class="hidden space-y-1.5">
-                    <input type="datetime-local" id="add_last_updated_date" name="last_updated_date" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 focus:border-indigo-500">
-                    <button type="button" onclick="setAddDateToNow()" class="text-[11px] font-semibold text-indigo-400 hover:text-indigo-300 flex items-center space-x-1">
-                        <i class="fa-solid fa-clock-rotate-left"></i>
-                        <span>Set to Current Date &amp; Time Today</span>
-                    </button>
-                </div>
-            </div>
-
             <div class="pt-3 border-t border-slate-800 flex justify-end space-x-2">
                 <button type="button" onclick="document.getElementById('addCatModal').classList.add('hidden')" class="px-4 py-2 bg-slate-800 text-slate-300 rounded-xl font-semibold hover:bg-slate-700">Cancel</button>
                 <button type="submit" class="px-4 py-2 bg-indigo-600 text-white rounded-xl font-semibold hover:bg-indigo-500 shadow-md shadow-indigo-600/30">Save Category</button>
@@ -287,21 +274,6 @@
                 <p class="text-[11px] text-slate-400">Select transaction types that qualify as Passive Income for assets in this category:</p>
                 <div id="edit_passive_types_container" class="space-y-1.5 bg-slate-950 p-2.5 rounded-xl border border-slate-800/80">
                     <!-- Populated dynamically via AJAX -->
-                </div>
-            </div>
-
-            <!-- Data Freshness / Updated Up To Section -->
-            <div class="pt-2 border-t border-slate-800/80 space-y-2">
-                <div class="flex items-center justify-between">
-                    <label for="edit_track_last_updated" class="font-semibold text-slate-300">Track Last Updated Date</label>
-                    <input type="checkbox" id="edit_track_last_updated" name="track_last_updated" onchange="document.getElementById('edit_updated_date_container').classList.toggle('hidden', !this.checked)" class="rounded bg-slate-950 border-slate-800 text-indigo-600 focus:ring-0">
-                </div>
-                <div id="edit_updated_date_container" class="hidden space-y-1.5">
-                    <input type="datetime-local" id="edit_last_updated_date" name="last_updated_date" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 focus:border-indigo-500">
-                    <button type="button" onclick="setEditDateToNow()" class="text-[11px] font-semibold text-indigo-400 hover:text-indigo-300 flex items-center space-x-1">
-                        <i class="fa-solid fa-clock-rotate-left"></i>
-                        <span>Set to Current Date &amp; Time Today</span>
-                    </button>
                 </div>
             </div>
 

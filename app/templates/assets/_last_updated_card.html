@@ -1,0 +1,125 @@
+<!-- ASSET LAST UPDATED CARD (iOS AssetLastUpdatedCard Parity) -->
+<div class="bg-slate-900/80 border border-slate-800 rounded-2xl p-4 glass-panel flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+    <div class="flex items-center space-x-3">
+        <div class="w-9 h-9 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 font-bold shrink-0">
+            <i class="fa-solid fa-clock-rotate-left text-xs"></i>
+        </div>
+        <div>
+            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Last Updated</p>
+            <p id="asset-updated-date-text" class="text-sm font-bold text-white font-mono mt-0.5">
+                {% if asset.last_updated_date %}
+                {{ asset.last_updated_date.strftime('%d-%m-%Y %I:%M %p') }}
+                {% else %}
+                <span class="text-slate-500 font-normal italic">Not set yet</span>
+                {% endif %}
+            </p>
+        </div>
+    </div>
+
+    <div class="flex items-center space-x-2 self-end sm:self-auto relative">
+        <div class="relative inline-block text-left" id="assetUpdateDateDropdownContainer">
+            <button type="button" onclick="document.getElementById('assetUpdateDateDropdown')?.classList.toggle('hidden')" class="px-3.5 py-1.5 bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/40 text-indigo-300 font-bold text-xs rounded-xl transition flex items-center space-x-1.5">
+                <i class="fa-solid fa-calendar-days text-xs"></i>
+                <span>Update Date</span>
+                <i class="fa-solid fa-chevron-down text-[10px] ml-1"></i>
+            </button>
+
+            <div id="assetUpdateDateDropdown" class="hidden absolute right-0 mt-2 w-56 bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl z-50 py-1.5 text-xs">
+                <button type="button" onclick="markAssetUpdated('today')" class="w-full text-left px-4 py-2 hover:bg-slate-800 text-slate-200 flex items-center space-x-2">
+                    <i class="fa-solid fa-circle-check text-emerald-400"></i>
+                    <span>Mark Updated Today</span>
+                </button>
+                <button type="button" onclick="openAssetCustomDateModal()" class="w-full text-left px-4 py-2 hover:bg-slate-800 text-slate-200 flex items-center space-x-2">
+                    <i class="fa-solid fa-clock text-indigo-400"></i>
+                    <span>Choose Specific Date...</span>
+                </button>
+                <button type="button" id="assetDropdownClearDateBtn" onclick="markAssetUpdated('clear')" class="w-full text-left px-4 py-2 hover:bg-slate-800 text-rose-400 flex items-center space-x-2 border-t border-slate-800/80 mt-1 {% if not asset.last_updated_date %}hidden{% endif %}">
+                    <i class="fa-solid fa-circle-xmark"></i>
+                    <span>Clear Updated Date</span>
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- CUSTOM ASSET DATE MODAL -->
+<div id="assetUpdateDateModal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-md p-6 shadow-2xl space-y-4">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+            <h3 class="font-bold text-base text-white flex items-center space-x-2">
+                <i class="fa-solid fa-clock text-indigo-400"></i>
+                <span>Update Asset Date</span>
+            </h3>
+            <button type="button" onclick="document.getElementById('assetUpdateDateModal').classList.add('hidden')" class="text-slate-400 hover:text-white">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+        </div>
+        <form onsubmit="submitAssetCustomDate(event)" class="space-y-4 text-xs">
+            <div>
+                <label class="block font-semibold text-slate-300 mb-1">Updated Up To (Date &amp; Time)</label>
+                <input type="datetime-local" id="asset_custom_last_updated_date" required class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono focus:border-indigo-500">
+            </div>
+            <button type="button" onclick="setAssetCustomDateNow()" class="text-xs font-semibold text-indigo-400 hover:text-indigo-300 flex items-center space-x-1.5">
+                <i class="fa-solid fa-clock-rotate-left text-xs"></i>
+                <span>Set to Current Date &amp; Time Today</span>
+            </button>
+            <div class="pt-3 border-t border-slate-800 flex justify-end space-x-2">
+                <button type="button" onclick="document.getElementById('assetUpdateDateModal').classList.add('hidden')" class="px-4 py-2 bg-slate-800 text-slate-300 rounded-xl font-semibold hover:bg-slate-700">Cancel</button>
+                <button type="submit" class="px-4 py-2 bg-indigo-600 text-white rounded-xl font-semibold hover:bg-indigo-500 shadow-md shadow-indigo-600/30">Save Date</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+    function setAssetCustomDateNow() {
+        const now = new Date();
+        now.setMinutes(now.getMinutes() - now.getTimezoneOffset());
+        const el = document.getElementById('asset_custom_last_updated_date');
+        if (el) el.value = now.toISOString().slice(0, 16);
+    }
+    function openAssetCustomDateModal() {
+        document.getElementById('assetUpdateDateDropdown')?.classList.add('hidden');
+        setAssetCustomDateNow();
+        document.getElementById('assetUpdateDateModal')?.classList.remove('hidden');
+    }
+    async function markAssetUpdated(action, customDateStr = '') {
+        document.getElementById('assetUpdateDateDropdown')?.classList.add('hidden');
+        const fd = new FormData();
+        fd.append('action', action);
+        if (customDateStr) fd.append('last_updated_date', customDateStr);
+        try {
+            const res = await fetch('/assets/update-last-updated/{{ asset.id }}', {
+                method: 'POST',
+                headers: { 'X-Requested-With': 'XMLHttpRequest' },
+                body: fd
+            });
+            const data = await res.json();
+            if (data.status === 'success') {
+                const textEl = document.getElementById('asset-updated-date-text');
+                const clearBtn = document.getElementById('assetDropdownClearDateBtn');
+                if (data.last_updated_date) {
+                    if (textEl) textEl.innerText = data.last_updated_date;
+                    if (clearBtn) clearBtn.classList.remove('hidden');
+                } else {
+                    if (textEl) textEl.innerHTML = '<span class="text-slate-500 font-normal italic">Not set yet</span>';
+                    if (clearBtn) clearBtn.classList.add('hidden');
+                }
+            }
+        } catch (err) {
+            console.error('Asset last updated error:', err);
+        }
+    }
+    async function submitAssetCustomDate(event) {
+        event.preventDefault();
+        const val = document.getElementById('asset_custom_last_updated_date')?.value;
+        if (!val) return;
+        document.getElementById('assetUpdateDateModal')?.classList.add('hidden');
+        await markAssetUpdated('custom', val);
+    }
+    document.addEventListener('click', (e) => {
+        const cont = document.getElementById('assetUpdateDateDropdownContainer');
+        const dd = document.getElementById('assetUpdateDateDropdown');
+        if (cont && dd && !cont.contains(e.target)) dd.classList.add('hidden');
+    });
+</script>

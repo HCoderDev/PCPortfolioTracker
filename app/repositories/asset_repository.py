@@ -1,5 +1,7 @@
+from datetime import datetime, timezone
 from app.db import get_db, get_next_pk, get_entity_and_next_pk
 from app.utils.date_utils import core_data_timestamp_to_datetime, datetime_to_core_data_timestamp
+from app.utils.formatters import asset_freshness_badge
 
 class AssetRepository:
     @staticmethod
@@ -47,6 +49,10 @@ class AssetRepository:
         db = get_db()
         ent_id, new_pk = get_entity_and_next_pk("Asset")
         maturity_ts = datetime_to_core_data_timestamp(data.get('maturity_date')) if data.get('maturity_date') else None
+        if 'last_updated_date' in data:
+            last_upd_ts = datetime_to_core_data_timestamp(data['last_updated_date']) if data['last_updated_date'] else None
+        else:
+            last_upd_ts = datetime_to_core_data_timestamp(datetime.now(timezone.utc))
 
         db.execute("""
             INSERT INTO ZASSET (
@@ -54,8 +60,8 @@ class AssetRepository:
                 ZTAXCOUNTRYRAW, ZTAXASSETTYPERAW, ZHOLDINGTYPERAW, ZTICKERRAW, ZALIASESRAW,
                 ZISCOMPLETEDRAW, ZINTERESTRATERAW, ZPRINCIPALAMOUNTRAW, ZMATURITYDATERAW,
                 ZPAYOUTFREQUENCYRAW, ZPREMIUMAMOUNTRAW, ZPREMIUMTERMYEARSRAW, ZPOLICYNUMBERRAW, ZINSTITUTIONNAMERAW,
-                ZTARGETALLOCATIONRAW, ZEXTERNALCMPSYMBOLRAW
-            ) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                ZTARGETALLOCATIONRAW, ZEXTERNALCMPSYMBOLRAW, ZLASTUPDATEDDATERAW
+            ) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """, (
             new_pk,
             ent_id,
@@ -78,7 +84,8 @@ class AssetRepository:
             data.get('policy_number', ''),
             data.get('institution_name', ''),
             float(data.get('target_allocation', 0.0) or 0.0),
-            (data.get('external_cmp_symbol') or '').strip()
+            (data.get('external_cmp_symbol') or '').strip(),
+            last_upd_ts
         ))
         db.commit()
         return new_pk
@@ -87,61 +94,110 @@ class AssetRepository:
     def update(asset_id: int, data: dict):
         db = get_db()
         maturity_ts = datetime_to_core_data_timestamp(data.get('maturity_date')) if data.get('maturity_date') else None
+        has_upd = 'last_updated_date' in data
+        last_upd_ts = (datetime_to_core_data_timestamp(data['last_updated_date']) if data['last_updated_date'] else None) if has_upd else None
 
-        db.execute("""
-            UPDATE ZASSET SET
-                ZNAME = ?, ZCURRENTPRICE = ?, ZCATEGORY = ?, ZSUBCATEGORY = ?,
-                ZTAXCOUNTRYRAW = ?, ZTAXASSETTYPERAW = ?, ZHOLDINGTYPERAW = ?, ZTICKERRAW = ?,
-                ZALIASESRAW = ?, ZISCOMPLETEDRAW = ?, ZINTERESTRATERAW = ?, ZPRINCIPALAMOUNTRAW = ?,
-                ZMATURITYDATERAW = ?, ZPAYOUTFREQUENCYRAW = ?, ZPREMIUMAMOUNTRAW = ?,
-                ZPREMIUMTERMYEARSRAW = ?, ZPOLICYNUMBERRAW = ?, ZINSTITUTIONNAMERAW = ?,
-                ZTARGETALLOCATIONRAW = ?, ZEXTERNALCMPSYMBOLRAW = ?
-            WHERE Z_PK = ?;
-        """, (
-            data.get('name'),
-            data.get('current_price', 0.0),
-            data.get('category_id'),
-            data.get('subcategory_id'),
-            data.get('tax_country', 'India'),
-            data.get('tax_asset_type', 'equity'),
-            data.get('holding_type', 'investment'),
-            data.get('ticker', ''),
-            data.get('aliases_raw', ''),
-            1 if data.get('is_completed') else 0,
-            data.get('interest_rate', 0.0),
-            data.get('principal_amount', 0.0),
-            maturity_ts,
-            data.get('payout_frequency', 'cumulative'),
-            data.get('premium_amount', 0.0),
-            data.get('premium_term_years', 0),
-            data.get('policy_number', ''),
-            data.get('institution_name', ''),
-            float(data.get('target_allocation', 0.0) or 0.0),
-            (data.get('external_cmp_symbol') or '').strip(),
-            asset_id
-        ))
+        if has_upd:
+            db.execute("""
+                UPDATE ZASSET SET
+                    ZNAME = ?, ZCURRENTPRICE = ?, ZCATEGORY = ?, ZSUBCATEGORY = ?,
+                    ZTAXCOUNTRYRAW = ?, ZTAXASSETTYPERAW = ?, ZHOLDINGTYPERAW = ?, ZTICKERRAW = ?,
+                    ZALIASESRAW = ?, ZISCOMPLETEDRAW = ?, ZINTERESTRATERAW = ?, ZPRINCIPALAMOUNTRAW = ?,
+                    ZMATURITYDATERAW = ?, ZPAYOUTFREQUENCYRAW = ?, ZPREMIUMAMOUNTRAW = ?,
+                    ZPREMIUMTERMYEARSRAW = ?, ZPOLICYNUMBERRAW = ?, ZINSTITUTIONNAMERAW = ?,
+                    ZTARGETALLOCATIONRAW = ?, ZEXTERNALCMPSYMBOLRAW = ?, ZLASTUPDATEDDATERAW = ?
+                WHERE Z_PK = ?;
+            """, (
+                data.get('name'),
+                data.get('current_price', 0.0),
+                data.get('category_id'),
+                data.get('subcategory_id'),
+                data.get('tax_country', 'India'),
+                data.get('tax_asset_type', 'equity'),
+                data.get('holding_type', 'investment'),
+                data.get('ticker', ''),
+                data.get('aliases_raw', ''),
+                1 if data.get('is_completed') else 0,
+                data.get('interest_rate', 0.0),
+                data.get('principal_amount', 0.0),
+                maturity_ts,
+                data.get('payout_frequency', 'cumulative'),
+                data.get('premium_amount', 0.0),
+                data.get('premium_term_years', 0),
+                data.get('policy_number', ''),
+                data.get('institution_name', ''),
+                float(data.get('target_allocation', 0.0) or 0.0),
+                (data.get('external_cmp_symbol') or '').strip(),
+                last_upd_ts,
+                asset_id
+            ))
+        else:
+            db.execute("""
+                UPDATE ZASSET SET
+                    ZNAME = ?, ZCURRENTPRICE = ?, ZCATEGORY = ?, ZSUBCATEGORY = ?,
+                    ZTAXCOUNTRYRAW = ?, ZTAXASSETTYPERAW = ?, ZHOLDINGTYPERAW = ?, ZTICKERRAW = ?,
+                    ZALIASESRAW = ?, ZISCOMPLETEDRAW = ?, ZINTERESTRATERAW = ?, ZPRINCIPALAMOUNTRAW = ?,
+                    ZMATURITYDATERAW = ?, ZPAYOUTFREQUENCYRAW = ?, ZPREMIUMAMOUNTRAW = ?,
+                    ZPREMIUMTERMYEARSRAW = ?, ZPOLICYNUMBERRAW = ?, ZINSTITUTIONNAMERAW = ?,
+                    ZTARGETALLOCATIONRAW = ?, ZEXTERNALCMPSYMBOLRAW = ?
+                WHERE Z_PK = ?;
+            """, (
+                data.get('name'),
+                data.get('current_price', 0.0),
+                data.get('category_id'),
+                data.get('subcategory_id'),
+                data.get('tax_country', 'India'),
+                data.get('tax_asset_type', 'equity'),
+                data.get('holding_type', 'investment'),
+                data.get('ticker', ''),
+                data.get('aliases_raw', ''),
+                1 if data.get('is_completed') else 0,
+                data.get('interest_rate', 0.0),
+                data.get('principal_amount', 0.0),
+                maturity_ts,
+                data.get('payout_frequency', 'cumulative'),
+                data.get('premium_amount', 0.0),
+                data.get('premium_term_years', 0),
+                data.get('policy_number', ''),
+                data.get('institution_name', ''),
+                float(data.get('target_allocation', 0.0) or 0.0),
+                (data.get('external_cmp_symbol') or '').strip(),
+                asset_id
+            ))
         db.commit()
 
     @staticmethod
-    def update_price(asset_id: int, current_price: float):
+    def update_last_updated_date(asset_id: int, dt):
         db = get_db()
-        db.execute("UPDATE ZASSET SET ZCURRENTPRICE = ? WHERE Z_PK = ?;", (current_price, asset_id))
+        ts = datetime_to_core_data_timestamp(dt) if dt else None
+        db.execute("UPDATE ZASSET SET ZLASTUPDATEDDATERAW = ? WHERE Z_PK = ?;", (ts, asset_id))
+        db.commit()
+
+    @staticmethod
+    def update_price(asset_id: int, current_price: float, updated_at=None):
+        db = get_db()
+        ts = datetime_to_core_data_timestamp(updated_at or datetime.now(timezone.utc))
+        db.execute(
+            "UPDATE ZASSET SET ZCURRENTPRICE = ?, ZLASTUPDATEDDATERAW = ? WHERE Z_PK = ?;",
+            (current_price, ts, asset_id)
+        )
         db.commit()
 
     @staticmethod
     def update_cmp_metadata(asset_id: int, current_price: float, external_cmp_date=None, retrieved_at=None):
         db = get_db()
+        eff_now = retrieved_at or datetime.now(timezone.utc)
         ext_ts = datetime_to_core_data_timestamp(external_cmp_date) if external_cmp_date else None
-        ret_ts = datetime_to_core_data_timestamp(retrieved_at) if retrieved_at else None
+        ret_ts = datetime_to_core_data_timestamp(eff_now)
         if ext_ts is not None:
             db.execute(
-                "UPDATE ZASSET SET ZCURRENTPRICE = ?, ZEXTERNALCMPDATERAW = ?, ZCMPLASTRETRIEVEDATRAW = ? WHERE Z_PK = ?;",
-                (float(current_price), ext_ts, ret_ts, asset_id)
+                "UPDATE ZASSET SET ZCURRENTPRICE = ?, ZEXTERNALCMPDATERAW = ?, ZCMPLASTRETRIEVEDATRAW = ?, ZLASTUPDATEDDATERAW = ? WHERE Z_PK = ?;",
+                (float(current_price), ext_ts, ret_ts, ret_ts, asset_id)
             )
         else:
             db.execute(
-                "UPDATE ZASSET SET ZCURRENTPRICE = ?, ZCMPLASTRETRIEVEDATRAW = ? WHERE Z_PK = ?;",
-                (float(current_price), ret_ts, asset_id)
+                "UPDATE ZASSET SET ZCURRENTPRICE = ?, ZCMPLASTRETRIEVEDATRAW = ?, ZLASTUPDATEDDATERAW = ? WHERE Z_PK = ?;",
+                (float(current_price), ret_ts, ret_ts, asset_id)
             )
         db.commit()
 
@@ -216,6 +272,7 @@ class AssetRepository:
         ext_symbol = (d.get('ZEXTERNALCMPSYMBOLRAW') or '').strip()
         ext_cmp_date = core_data_timestamp_to_datetime(d.get('ZEXTERNALCMPDATERAW')) if d.get('ZEXTERNALCMPDATERAW') is not None else None
         cmp_retrieved_at = core_data_timestamp_to_datetime(d.get('ZCMPLASTRETRIEVEDATRAW')) if d.get('ZCMPLASTRETRIEVEDATRAW') is not None else None
+        last_updated_date = core_data_timestamp_to_datetime(d.get('ZLASTUPDATEDDATERAW')) if d.get('ZLASTUPDATEDDATERAW') is not None else None
 
         return {
             'id': d['Z_PK'],
@@ -246,6 +303,8 @@ class AssetRepository:
             'effective_cmp_symbol': ext_symbol if ext_symbol else ticker,
             'external_cmp_date': ext_cmp_date,
             'cmp_last_retrieved_at': cmp_retrieved_at,
+            'last_updated_date': last_updated_date,
+            'last_updated_badge': asset_freshness_badge(last_updated_date),
             'value_analysis_id': d.get('ZVALUEANALYSIS'),
             'dcf_analysis_id': d.get('ZDCFANALYSIS')
         }

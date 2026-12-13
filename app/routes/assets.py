@@ -1,4 +1,5 @@
-from flask import Blueprint, render_template, request, redirect, url_for, flash
+from datetime import datetime, timezone
+from flask import Blueprint, render_template, request, redirect, url_for, flash, jsonify
 from app.repositories.asset_repository import AssetRepository
 from app.repositories.category_repository import CategoryRepository
 from app.repositories.transaction_repository import TransactionRepository
@@ -316,6 +317,16 @@ def asset_detail(asset_id: int):
 
 @assets_bp.route('/assets/add', methods=['POST'])
 def add_asset():
+    has_date_present = 'has_updated_date_present' in request.form
+    if has_date_present:
+        if request.form.get('track_last_updated'):
+            raw_lu = request.form.get('last_updated_date', '').strip()
+            last_updated_dt = parse_iso_date(raw_lu) if raw_lu else datetime.now(timezone.utc)
+        else:
+            last_updated_dt = None
+    else:
+        last_updated_dt = datetime.now(timezone.utc)
+
     data = {
         'name': request.form.get('name', '').strip(),
         'current_price': float(request.form.get('current_price', 0.0) or 0.0),
@@ -335,6 +346,7 @@ def add_asset():
         'institution_name': request.form.get('institution_name', '').strip(),
         'external_cmp_symbol': request.form.get('external_cmp_symbol', '').strip(),
         'target_allocation': float(request.form.get('target_allocation', 0.0) or 0.0),
+        'last_updated_date': last_updated_dt,
     }
     new_id = AssetRepository.create(data)
     flash(f"Asset '{data['name']}' created successfully.", "success")
@@ -383,6 +395,16 @@ def edit_asset(asset_id: int):
     target_alloc_raw = request.form.get('target_allocation')
     target_allocation = float(target_alloc_raw) if target_alloc_raw not in (None, '') else existing.get('target_allocation', 0.0)
 
+    price_changed = abs(float(current_price) - float(existing.get('current_price') or 0.0)) > 1e-6
+    if 'has_updated_date_present' in request.form:
+        if request.form.get('track_last_updated'):
+            raw_lu = request.form.get('last_updated_date', '').strip()
+            last_updated_dt = datetime.now(timezone.utc) if price_changed else (parse_iso_date(raw_lu) if raw_lu else existing.get('last_updated_date') or datetime.now(timezone.utc))
+        else:
+            last_updated_dt = datetime.now(timezone.utc) if price_changed else None
+    else:
+        last_updated_dt = datetime.now(timezone.utc) if price_changed else existing.get('last_updated_date')
+
     data = {
         'name': name,
         'current_price': current_price,
@@ -403,6 +425,7 @@ def edit_asset(asset_id: int):
         'institution_name': institution_name,
         'external_cmp_symbol': external_cmp_symbol,
         'target_allocation': target_allocation,
+        'last_updated_date': last_updated_dt,
     }
     AssetRepository.update(asset_id, data)
     flash("Asset updated successfully.", "success")
@@ -434,21 +457,39 @@ def bulk_update():
                 except ValueError:
                     pass
 
-        # Update category last_updated_date for modified asset categories
-        from datetime import datetime
-        now = datetime.now()
-        for cat_id in updated_cat_ids:
-            cat = CategoryRepository.get_by_id(cat_id)
-            if cat:
-                cat['last_updated_date'] = now
-                CategoryRepository.update(cat_id, cat)
-
         flash(f"Updated current prices for {updated_count} assets.", "success")
         return redirect(url_for('assets.list_assets'))
 
     categories = CategoryRepository.get_all()
     all_assets = AssetRepository.get_all()
     return render_template('assets/bulk_update.html', assets=all_assets, categories=categories)
+
+
+@assets_bp.route('/assets/update-last-updated/<int:asset_id>', methods=['POST'])
+def update_asset_last_updated(asset_id: int):
+    asset = AssetRepository.get_by_id(asset_id)
+    if not asset:
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return jsonify({'status': 'error', 'message': 'Asset not found'}), 404
+        flash("Asset not found.", "danger")
+        return redirect(url_for('assets.list_assets'))
+
+    action = request.form.get('action', 'today')
+    if action == 'clear':
+        dt = None
+    elif action == 'custom':
+        date_str = request.form.get('last_updated_date', '').strip()
+        dt = parse_iso_date(date_str) if date_str else datetime.now(timezone.utc)
+    else:
+        dt = datetime.now(timezone.utc)
+
+    AssetRepository.update_last_updated_date(asset_id, dt)
+    if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+        updated_str = dt.strftime('%d-%m-%Y %I:%M %p') if dt else None
+        return jsonify({'status': 'success', 'asset_id': asset_id, 'last_updated_date': updated_str})
+
+    flash("Asset data freshness date updated.", "success")
+    return redirect(url_for('assets.asset_detail', asset_id=asset_id))
 
 @assets_bp.route('/assets/update-balance/<int:asset_id>', methods=['POST'])
 def update_balance(asset_id: int):

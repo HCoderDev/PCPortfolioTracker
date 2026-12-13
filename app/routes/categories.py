@@ -19,6 +19,7 @@ from app.services.stock_analysis_service import StockAnalysisService
 from app.services.banking_service import BankingCalculator, BankingService, BankingPortfolioIntegration
 from app.services.cmp_service import CMP_PRESETS
 from app.utils.date_utils import parse_iso_date
+from app.utils.formatters import asset_freshness_badge
 
 def calculate_category_growth_timeline(cat_assets, rate=1.0):
     all_txs = []
@@ -122,10 +123,12 @@ def list_categories():
         cat_invested = 0.0
         cat_value = 0.0
         cat_value_inr = 0.0
+        active_cat_assets = []
 
         for asset in cat_assets:
             txs = TransactionRepository.get_by_asset(asset['id'])
             if PortfolioService.is_sold_off(asset, txs): continue
+            active_cat_assets.append(asset)
 
             inv = PortfolioService.invested_value(asset, txs)
             val = PortfolioService.current_value(asset, txs)
@@ -134,6 +137,10 @@ def list_categories():
             cat_invested += inv
             cat_value += val
             cat_value_inr += val_inr
+
+        scope_assets = active_cat_assets if active_cat_assets else cat_assets
+        updated_dates = [a['last_updated_date'] for a in scope_assets if a.get('last_updated_date')]
+        latest_badge = asset_freshness_badge(max(updated_dates)) if updated_dates else {'text': '', 'color': 'slate', 'is_set': False}
 
         bank_cnt = 0
         if cat.get('is_bank'):
@@ -150,6 +157,9 @@ def list_categories():
         category_cards.append({
             'category': cat,
             'assets_count': len(cat_assets) + bank_cnt,
+            'assets_updated_count': len(updated_dates),
+            'assets_scope_count': len(scope_assets),
+            'assets_latest_text': latest_badge['text'] if updated_dates else '',
             'invested': cat_invested,
             'current_value': cat_value,
             'current_value_inr': cat_value_inr,

@@ -118,6 +118,7 @@
                         <th class="py-3.5 px-4">Recency Status</th>
                         <th class="py-3.5 px-4 text-right">Units</th>
                         <th class="py-3.5 px-4 text-right">Current Price ({{ display_currency }})</th>
+                        <th class="py-3.5 px-4 text-right">Updated</th>
                         <th class="py-3.5 px-4 text-right">Invested ({{ display_currency }})</th>
                         <th class="py-3.5 px-4 text-right">Current Value ({{ display_currency }})</th>
                         <th class="py-3.5 px-4 text-right">Gain / Loss</th>
@@ -158,6 +159,13 @@
                             <span class="text-[9px] text-slate-400 font-sans block">({{ item.asset.current_price | currency(item.currency_code) }})</span>
                             {% endif %}
                         </td>
+                        <td class="py-3.5 px-4 text-right whitespace-nowrap">
+                            {% set lu = item.asset.last_updated_badge %}
+                            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold {% if lu.color == 'emerald' %}bg-emerald-500/15 text-emerald-400{% elif lu.color == 'indigo' %}bg-indigo-500/15 text-indigo-400{% elif lu.color == 'amber' %}bg-amber-500/15 text-amber-400{% else %}bg-slate-800 text-slate-400{% endif %}">
+                                <i class="fa-solid fa-clock-rotate-left text-[8px]"></i>
+                                <span>{{ lu.text }}</span>
+                            </span>
+                        </td>
                         <td class="py-3.5 px-4 text-right font-mono text-slate-300">
                             {{ item.invested_display | currency(display_currency) }}
                         </td>
@@ -173,7 +181,7 @@
                     </tr>
                     {% else %}
                     <tr>
-                        <td colspan="9" class="py-8 text-center text-slate-500">No assets found matching the filter criteria.</td>
+                        <td colspan="10" class="py-8 text-center text-slate-500">No assets found matching the filter criteria.</td>
                     </tr>
                     {% endfor %}
                 </tbody>
@@ -296,6 +304,22 @@
                 <div>
                     <label class="block font-semibold text-slate-300 mb-1">Payment Term (Years)</label>
                     <input type="number" name="premium_term_years" placeholder="e.g. 15" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono">
+                </div>
+            </div>
+
+            <!-- Data Freshness / Updated Up To Section -->
+            <div class="pt-2 border-t border-slate-800/80 space-y-2">
+                <input type="hidden" name="has_updated_date_present" value="1">
+                <div class="flex items-center justify-between">
+                    <label for="add_asset_track_last_updated" class="font-semibold text-slate-300">Track Last Updated Date</label>
+                    <input type="checkbox" id="add_asset_track_last_updated" name="track_last_updated" value="1" checked onchange="document.getElementById('add_asset_updated_date_container').classList.toggle('hidden', !this.checked)" class="rounded bg-slate-950 border-slate-800 text-indigo-600 focus:ring-0">
+                </div>
+                <div id="add_asset_updated_date_container" class="space-y-1.5">
+                    <input type="datetime-local" id="add_asset_last_updated_date" name="last_updated_date" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 focus:border-indigo-500">
+                    <button type="button" onclick="(function(){const n=new Date();n.setMinutes(n.getMinutes()-n.getTimezoneOffset());document.getElementById('add_asset_last_updated_date').value=n.toISOString().slice(0,16);})()" class="text-[11px] font-semibold text-indigo-400 hover:text-indigo-300 flex items-center space-x-1">
+                        <i class="fa-solid fa-clock-rotate-left"></i>
+                        <span>Set to Current Date &amp; Time Today</span>
+                    </button>
                 </div>
             </div>
 

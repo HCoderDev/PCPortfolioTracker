@@ -119,8 +119,6 @@ def apply_asset_cmp(asset_id: int):
     ext_dt = parse_iso_date(pdate_iso) if pdate_iso else None
     now_dt = datetime.now(timezone.utc)
     AssetRepository.update_cmp_metadata(asset_id, new_price, external_cmp_date=ext_dt, retrieved_at=now_dt)
-    if asset.get('category_id'):
-        CategoryRepository.update_last_updated_date(asset['category_id'], now_dt)
 
     return jsonify({'success': True, 'asset_id': asset_id, 'new_price': new_price})
 
@@ -215,9 +213,6 @@ def bulk_apply_category(cat_id: int):
             applied += 1
         except Exception:
             continue
-
-    if applied > 0:
-        CategoryRepository.update_last_updated_date(cat_id, now_dt)
 
     return jsonify({'success': True, 'applied_count': applied})
 

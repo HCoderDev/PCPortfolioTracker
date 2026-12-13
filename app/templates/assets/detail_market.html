@@ -157,6 +157,8 @@
         </div>
     </div>
 
+    {% include "assets/_last_updated_card.html" %}
+
     <!-- SEGMENTED NAVIGATION TABS -->
     <div class="bg-slate-900/90 p-1.5 rounded-2xl border border-slate-800 flex items-center justify-between overflow-x-auto gap-1">
         <button onclick="switchTab('overview')" id="tab-overview" class="tab-btn px-4 py-2 text-xs font-bold rounded-xl transition-all bg-indigo-600 text-white shadow-sm shrink-0">
@@ -358,40 +360,8 @@
             </div>
         </div>
 
-        {% if age_dist and age_dist.has_data %}
-        <!-- Holding Age Distribution Card (FIFO Active Lots - Active Buckets Only) -->
-        <div class="apple-card rounded-3xl p-6 space-y-4">
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div>
-                    <h3 class="font-semibold text-sm tracking-tight text-white flex items-center gap-2">
-                        <i class="fa-solid fa-hourglass-half text-indigo-400 text-xs"></i>
-                        <span>Holding Age Distribution (FIFO Lots)</span>
-                    </h3>
-                    <p class="text-xs text-slate-400 mt-0.5">{{ age_dist.caption }}</p>
-                </div>
-                <span class="px-3 py-1 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs font-bold text-emerald-400 shrink-0">
-                    5+Y: {{ age_dist.long_term_value | currency(age_dist.currency_code) }} ({{ "%.1f"|format(age_dist.long_term_pct) }}%)
-                </span>
-            </div>
-            <div class="w-full h-3 rounded-full bg-slate-900 overflow-hidden flex border border-slate-800">
-                {% for b in age_dist.active_buckets %}
-                <div title="{{ b.label }}: {{ b.value | currency(age_dist.currency_code) }} ({{ '%.1f'|format(b.percentage) }}%)" style="width: {{ b.percentage }}%; background-color: {{ b.color }};" class="h-full"></div>
-                {% endfor %}
-            </div>
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {% for b in age_dist.active_buckets %}
-                <div class="p-2.5 rounded-xl bg-slate-900/70 border border-slate-800 text-xs">
-                    <div class="flex items-center gap-1.5">
-                        <span class="w-2 h-2 rounded-full shrink-0" style="background-color: {{ b.color }}"></span>
-                        <span class="font-bold text-white">{{ b.label }}</span>
-                    </div>
-                    <p class="font-mono font-semibold text-slate-200 mt-1">{{ b.value | compact_currency(age_dist.currency_code) }}</p>
-                    <p class="text-[10px] text-slate-400">{{ "%.1f"|format(b.percentage) }}% · {{ "%.2f"|format(b.units) }}u</p>
-                </div>
-                {% endfor %}
-            </div>
-        </div>
-        {% endif %}
+        {% set age_card_title = asset.name ~ ' Holding Age Distribution' %}
+        {% include "components/_holding_age_card.html" %}
 
     </div>
 
@@ -1036,6 +1006,22 @@
                             <option value="other" {% if asset.tax_asset_type == 'other' %}selected{% endif %}>Other / Alternate</option>
                         </select>
                     </div>
+                </div>
+            </div>
+
+            <!-- Data Freshness / Updated Up To -->
+            <div class="pt-2 border-t border-slate-800 space-y-2">
+                <input type="hidden" name="has_updated_date_present" value="1">
+                <div class="flex items-center justify-between">
+                    <label for="edit_asset_track_last_updated" class="font-semibold text-slate-300">Track Last Updated Date</label>
+                    <input type="checkbox" id="edit_asset_track_last_updated" name="track_last_updated" value="1" {% if asset.last_updated_date %}checked{% endif %} onchange="document.getElementById('edit_asset_updated_date_container').classList.toggle('hidden', !this.checked)" class="rounded bg-slate-950 border-slate-800 text-indigo-600 focus:ring-0">
+                </div>
+                <div id="edit_asset_updated_date_container" class="{% if not asset.last_updated_date %}hidden{% endif %} space-y-1.5">
+                    <input type="datetime-local" id="edit_asset_last_updated_date" name="last_updated_date" value="{{ asset.last_updated_date.strftime('%Y-%m-%dT%H:%M') if asset.last_updated_date else '' }}" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 focus:border-indigo-500">
+                    <button type="button" onclick="(function(){const n=new Date();n.setMinutes(n.getMinutes()-n.getTimezoneOffset());document.getElementById('edit_asset_last_updated_date').value=n.toISOString().slice(0,16);})()" class="text-[11px] font-semibold text-indigo-400 hover:text-indigo-300 flex items-center space-x-1">
+                        <i class="fa-solid fa-clock-rotate-left"></i>
+                        <span>Set to Current Date &amp; Time Today</span>
+                    </button>
                 </div>
             </div>
 

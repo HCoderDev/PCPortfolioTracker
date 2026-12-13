@@ -74,3 +74,36 @@ def format_compact_currency(val: float, currency_code: str = "INR") -> str:
         if abs_val >= 1e3:
             return f"{sign}{symbol}{abs_val / 1e3:.2f} K"
         return f"{sign}{symbol}{abs_val:.2f}"
+
+
+def asset_freshness_badge(dt) -> dict:
+    """
+    Matches iOS AssetLastUpdatedCard.swift (`minimalFreshnessText` + `lastUpdatedMinimalColor`).
+    Returns {'text': str, 'color': str, 'is_set': bool}.
+    """
+    if dt is None:
+        return {'text': 'Not set', 'color': 'slate', 'is_set': False}
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc)
+    d = dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+    today_date = now.astimezone().date() if dt.tzinfo is not None else now.date()
+    d_date = d.astimezone().date() if dt.tzinfo is not None else d.date()
+    diff_days = (today_date - d_date).days
+
+    if diff_days == 0:
+        text = "Today"
+    elif diff_days == 1:
+        text = "Yesterday"
+    elif d_date.year == today_date.year:
+        text = d_date.strftime("%d %b").lstrip("0")
+    else:
+        text = d_date.strftime("%d %b %y").lstrip("0")
+
+    age_days = max(0, (now - d).days)
+    if age_days <= 7:
+        color = 'emerald'
+    elif age_days <= 30:
+        color = 'indigo'
+    else:
+        color = 'amber'
+    return {'text': text, 'color': color, 'is_set': True}
