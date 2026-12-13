@@ -408,18 +408,18 @@
         </div>
 
         <!-- Right: Mac-style Traffic Light Control Buttons -->
-        <div class="flex items-center space-x-2.5" style="-webkit-app-region: no-drag;">
+        <div class="flex items-center space-x-2.5" style="-webkit-app-region: no-drag; cursor: default;" onmousedown="event.stopPropagation()">
             <!-- Minimize (Yellow) -->
-            <button onclick="minimizeAppWindow()" title="Minimize Window" class="w-3.5 h-3.5 rounded-full bg-amber-400 hover:bg-amber-500 flex items-center justify-center text-[9px] text-amber-950 font-bold opacity-90 hover:opacity-100 transition shadow-sm group">
-                <i class="fa-solid fa-minus opacity-0 group-hover:opacity-100"></i>
+            <button type="button" onclick="minimizeAppWindow()" title="Minimize Window" class="w-3.5 h-3.5 rounded-full bg-amber-400 hover:bg-amber-500 flex items-center justify-center text-[9px] text-amber-950 font-bold opacity-90 hover:opacity-100 transition shadow-sm group cursor-pointer">
+                <i class="fa-solid fa-minus opacity-0 group-hover:opacity-100 pointer-events-none"></i>
             </button>
             <!-- Maximize / Restore (Green) -->
-            <button onclick="toggleMaximizeAppWindow()" title="Maximize / Restore Window" class="w-3.5 h-3.5 rounded-full bg-emerald-500 hover:bg-emerald-600 flex items-center justify-center text-[9px] text-emerald-950 font-bold opacity-90 hover:opacity-100 transition shadow-sm group">
-                <i class="fa-solid fa-expand opacity-0 group-hover:opacity-100"></i>
+            <button type="button" onclick="toggleMaximizeAppWindow()" title="Maximize / Restore Window" class="w-3.5 h-3.5 rounded-full bg-emerald-500 hover:bg-emerald-600 flex items-center justify-center text-[9px] text-emerald-950 font-bold opacity-90 hover:opacity-100 transition shadow-sm group cursor-pointer">
+                <i class="fa-solid fa-expand opacity-0 group-hover:opacity-100 pointer-events-none"></i>
             </button>
             <!-- Close (Red) -->
-            <button onclick="closeAppWindow()" title="Close Application" class="w-3.5 h-3.5 rounded-full bg-rose-500 hover:bg-rose-600 flex items-center justify-center text-[9px] text-rose-950 font-bold opacity-90 hover:opacity-100 transition shadow-sm group">
-                <i class="fa-solid fa-xmark opacity-0 group-hover:opacity-100"></i>
+            <button type="button" onclick="closeAppWindow()" title="Close Application" class="w-3.5 h-3.5 rounded-full bg-rose-500 hover:bg-rose-600 flex items-center justify-center text-[9px] text-rose-950 font-bold opacity-90 hover:opacity-100 transition shadow-sm group cursor-pointer">
+                <i class="fa-solid fa-xmark opacity-0 group-hover:opacity-100 pointer-events-none"></i>
             </button>
         </div>
     </div>
@@ -638,7 +638,7 @@
         }
         function closeAppWindow() {
             if (window.pywebview && window.pywebview.api && window.pywebview.api.close) {
-                window.pywebview.api.close();
+                Promise.resolve(window.pywebview.api.close()).catch(() => {});
             } else {
                 window.close();
             }

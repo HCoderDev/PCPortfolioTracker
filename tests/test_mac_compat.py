@@ -73,3 +73,34 @@ def test_desktop_api_toggle_maximize_no_maximized_attr(monkeypatch):
     assert win.minimized_called is True
     assert api.close() is True
     assert win.destroyed_called is True
+
+
+def test_desktop_api_close_darwin_deferred_and_titlebar_no_drag(monkeypatch):
+    import threading
+
+    class DummyWindow:
+        def __init__(self):
+            self.destroy_calls = 0
+            self.destroyed_event = threading.Event()
+
+        def destroy(self):
+            self.destroy_calls += 1
+            self.destroyed_event.set()
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    api = desktop_app.DesktopAPI(exit_on_close=False)
+    win = DummyWindow()
+    api.set_window(win)
+
+    assert api.close() is True
+    assert api.close() is True  # second click while closing should be a no-op
+    assert win.destroyed_event.wait(timeout=1.0) is True
+    assert win.destroy_calls == 1
+
+    app = create_app()
+    app.config.update({"TESTING": True})
+    res = app.test_client().get("/")
+    assert res.status_code == 200
+    html = res.data.decode("utf-8")
+    assert 'onmousedown="event.stopPropagation()"' in html
+    assert 'onclick="closeAppWindow()"' in html

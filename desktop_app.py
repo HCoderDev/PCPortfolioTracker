@@ -82,6 +82,29 @@ def _mac_set_maximized(window, api, maximize=True):
             window.maximize()
 
 
+def _wake_mac_event_loop():
+    """Post a no-op AppKit event so NSApp.run() exits immediately after stop_()."""
+    if sys.platform != "darwin":
+        return
+    try:
+        import AppKit
+
+        event = AppKit.NSEvent.otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2_(
+            AppKit.NSApplicationDefined,
+            AppKit.NSMakePoint(0, 0),
+            0,
+            0.0,
+            0,
+            None,
+            0,
+            0,
+            0,
+        )
+        AppKit.NSApp.postEvent_atStart_(event, True)
+    except Exception:
+        pass
+
+
 def get_active_app_hwnd():
     """Finds the active top-level window HWND for the current process ID (PID)."""
     if sys.platform != "win32":
@@ -116,10 +139,13 @@ def get_active_app_hwnd():
 
 
 class DesktopAPI:
-    def __init__(self):
+    def __init__(self, on_close=None, exit_on_close=False):
         self._window = None
         self._is_max = True
         self._saved_frame = None
+        self._closing = False
+        self._on_close = on_close
+        self._exit_on_close = exit_on_close
 
     def set_window(self, window):
         self._window = window
@@ -165,8 +191,52 @@ class DesktopAPI:
         return True
 
     def close(self):
-        if self._window:
-            self._window.destroy()
+        if sys.platform != "darwin":
+            if self._window:
+                self._window.destroy()
+            return True
+
+        if self._closing:
+            return True
+        self._closing = True
+
+        def _force_exit():
+            if self._on_close:
+                try:
+                    self._on_close()
+                except Exception:
+                    pass
+            try:
+                sys.stdout.flush()
+                sys.stderr.flush()
+            except Exception:
+                pass
+            os._exit(0)
+
+        def _deferred_close():
+            try:
+                if self._window:
+                    self._window.destroy()
+            except Exception:
+                pass
+            try:
+                from PyObjCTools import AppHelper
+                AppHelper.callAfter(_wake_mac_event_loop)
+            except Exception:
+                pass
+
+            if self._exit_on_close:
+                # Safety fallback in case pywebview's non-daemon js_bridge_call thread
+                # or Cocoa run loop stays blocked after window destruction.
+                watchdog = threading.Timer(0.8, _force_exit)
+                watchdog.daemon = True
+                watchdog.start()
+
+        # Defer destroy briefly so pywebview finishes returning from close()
+        # before the window/webview shuts down on macOS Cocoa.
+        timer = threading.Timer(0.05, _deferred_close)
+        timer.daemon = True
+        timer.start()
         return True
 
     def export_db(self):
@@ -358,7 +428,13 @@ if __name__ == "__main__":
     time.sleep(0.5)
     url = f"http://127.0.0.1:{port}/"
     
-    desktop_api = DesktopAPI()
+    def _cleanup_lock_socket():
+        try:
+            lock_socket.close()
+        except Exception:
+            pass
+
+    desktop_api = DesktopAPI(on_close=_cleanup_lock_socket, exit_on_close=True)
     is_mac = sys.platform == "darwin"
 
     # Open frameless native desktop window
@@ -379,6 +455,8 @@ if __name__ == "__main__":
         js_api=desktop_api
     )
     desktop_api.set_window(window)
+    if is_mac:
+        window.events.closed += _wake_mac_event_loop
     
     start_kwargs = {"private_mode": False}
     if is_mac:
@@ -388,4 +466,11 @@ if __name__ == "__main__":
 
     # Pass on_app_startup callback to webview.start to enforce window maximization right after GUI window is created
     webview.start(on_app_startup, (window, desktop_api), **start_kwargs)
+    _cleanup_lock_socket()
+    try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+    except Exception:
+        pass
+    os._exit(0)
 
