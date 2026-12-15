@@ -79,13 +79,28 @@
                 </div>
             </div>
 
-            <div class="pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs">
-                {% if acc.category_name %}
-                <span class="text-[11px] px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">{{ acc.category_name }}</span>
-                {% else %}
-                <span class="text-[11px] text-slate-500">Standalone Bank</span>
-                {% endif %}
-                <a href="{{ url_for('banking.account_detail', acc_id=acc.id) }}" class="font-semibold text-indigo-400 hover:text-indigo-300">Open Ledger &rarr;</a>
+            <div class="pt-3 border-t border-slate-800/80 space-y-2.5 text-xs">
+                <div class="flex items-center justify-between">
+                    {% if acc.category_name %}
+                    <span class="text-[11px] px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">{{ acc.category_name }}</span>
+                    {% else %}
+                    <span class="text-[11px] text-slate-500">Standalone Bank</span>
+                    {% endif %}
+                    <a href="{{ url_for('banking.account_detail', acc_id=acc.id) }}" class="font-semibold text-indigo-400 hover:text-indigo-300">Open Ledger &rarr;</a>
+                </div>
+                <div class="flex flex-wrap gap-1.5">
+                    {% if acc.is_cash_in_hand %}
+                    <a href="{{ url_for('banking.account_detail', acc_id=acc.id) }}#record-tx" class="px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-[11px] font-semibold">Spend Cash</a>
+                    <a href="{{ url_for('banking.account_detail', acc_id=acc.id) }}#record-tx" class="px-2 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 text-[11px] font-semibold">Add Cash</a>
+                    <button type="button" onclick="openTransferFrom('{{ acc.id }}')" class="px-2 py-1 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 text-[11px] font-semibold">Transfer</button>
+                    {% else %}
+                    <a href="{{ url_for('banking.account_detail', acc_id=acc.id) }}#record-tx" class="px-2 py-1 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 text-[11px] font-semibold">+ Deposit</a>
+                    <a href="{{ url_for('banking.account_detail', acc_id=acc.id) }}#record-tx" class="px-2 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-[11px] font-semibold">Withdraw</a>
+                    <button type="button" onclick="openTransferFrom('{{ acc.id }}')" class="px-2 py-1 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 text-[11px] font-semibold">Transfer</button>
+                    <a href="{{ url_for('banking.account_detail', acc_id=acc.id) }}#savings-interest" class="px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 text-[11px] font-semibold">Interest</a>
+                    <a href="{{ url_for('banking.fds_list') }}?bank_account_id={{ acc.id }}&open=create" class="px-2 py-1 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 text-[11px] font-semibold">+ FD/RD</a>
+                    {% endif %}
+                </div>
             </div>
         </div>
         {% endfor %}
@@ -94,7 +109,7 @@
     <div class="apple-card p-10 text-center">
         <i class="fa-solid fa-building-columns text-3xl text-slate-600 mb-3"></i>
         <p class="text-base font-semibold text-white">No Bank Accounts Found</p>
-        <p class="text-xs text-slate-400 mt-1">Create a Savings, Current, Salary, NRO/NRE, or Cash in Hand account.</p>
+        <p class="text-xs text-slate-400 mt-1">Create a Savings, Current, Salary, Cash in Hand, or Other account.</p>
     </div>
     {% endif %}
 </div>
@@ -121,7 +136,7 @@
                 <div>
                     <label class="block text-xs font-semibold text-slate-400 mb-1">Account Type</label>
                     <select name="account_type" id="ca_type" onchange="onAccountTypeChange()" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
-                        {% for t in ['Savings', 'Salary', 'Current', 'NRO / NRE', 'Cash in Hand', 'Other'] %}
+                        {% for t in ['Savings', 'Current', 'Salary', 'Cash in Hand', 'Other'] %}
                         <option value="{{ t }}">{{ t }}</option>
                         {% endfor %}
                     </select>
@@ -159,13 +174,37 @@
                         {% endfor %}
                     </select>
                 </div>
-                <div>
+                <div id="ca_ifsc_wrap">
                     <label class="block text-xs font-semibold text-slate-400 mb-1">IFSC Code</label>
-                    <input type="text" name="ifsc" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white uppercase">
+                    <input type="text" name="ifsc" id="ca_ifsc" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white uppercase">
                 </div>
-                <div>
-                    <label class="block text-xs font-semibold text-slate-400 mb-1">Branch / Holder</label>
-                    <input type="text" name="branch" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                <div id="ca_branch_wrap">
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Branch Name</label>
+                    <input type="text" name="branch" id="ca_branch" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+                <div id="ca_holder_wrap">
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Account Holder Name</label>
+                    <input type="text" name="account_holder" id="ca_holder" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+                <div id="ca_calc_freq_wrap">
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Interest Calc Frequency</label>
+                    <select name="interest_calculation_frequency" id="ca_calc_freq" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                        {% for f in ['Monthly', 'Quarterly', 'Half-yearly', 'Yearly'] %}
+                        <option value="{{ f }}" {% if f == 'Quarterly' %}selected{% endif %}>{{ f }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div id="ca_credit_freq_wrap">
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Interest Credit Frequency</label>
+                    <select name="interest_credit_frequency" id="ca_credit_freq" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                        {% for f in ['Monthly', 'Quarterly', 'Half-yearly', 'Yearly'] %}
+                        <option value="{{ f }}" {% if f == 'Quarterly' %}selected{% endif %}>{{ f }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="sm:col-span-2">
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Notes (Optional)</label>
+                    <textarea name="notes" rows="2" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white" placeholder="Optional remarks..."></textarea>
                 </div>
             </div>
 
@@ -213,8 +252,16 @@
                 </div>
             </div>
             <div>
-                <label class="block text-xs font-semibold text-slate-400 mb-1">Description / Ref</label>
+                <label class="block text-xs font-semibold text-slate-400 mb-1">Description *</label>
                 <input type="text" name="description" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white" placeholder="UPI / NEFT transfer">
+            </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-400 mb-1">Reference / IMPS / NEFT / UPI # (Optional)</label>
+                <input type="text" name="reference_number" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white" placeholder="UTR / Ref #">
+            </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-400 mb-1">Notes (Optional)</label>
+                <textarea name="notes" rows="2" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white" placeholder="Optional remarks..."></textarea>
             </div>
             <div class="flex justify-end gap-2 pt-2">
                 <button type="button" onclick="closeModal('transferModal')" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-sm font-semibold">Cancel</button>
@@ -267,11 +314,24 @@
 <script>
 function openModal(id) { document.getElementById(id).classList.remove('hidden'); }
 function closeModal(id) { document.getElementById(id).classList.add('hidden'); }
+function openTransferFrom(accId) {
+    const sel = document.querySelector('#transferModal select[name="source_account_id"]');
+    if (sel) sel.value = String(accId);
+    openModal('transferModal');
+}
 function onAccountTypeChange() {
     const isCash = document.getElementById('ca_type').value === 'Cash in Hand';
     const bInput = document.getElementById('ca_bank_name');
     const nInput = document.getElementById('ca_nickname');
     if (isCash) { bInput.value = 'Cash'; nInput.value = 'Cash in Hand'; }
+    ['ca_ifsc_wrap','ca_branch_wrap','ca_holder_wrap','ca_calc_freq_wrap','ca_credit_freq_wrap'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.classList.toggle('hidden', isCash);
+    });
 }
+(function(){
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('open') === 'create') openModal('createAccModal');
+})();
 </script>
 {% endblock %}

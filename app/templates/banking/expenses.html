@@ -38,7 +38,7 @@
                 {% endif %}
                 <select name="source" class="px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white">
                     <option value="all">All Sources</option>
-                    {% for s in ['Bank Account', 'Cash in Hand', 'Credit Card', 'External / Unspecified'] %}
+                    {% for s in ['Bank Account', 'Cash in Hand', 'Credit Card'] %}
                     <option value="{{ s }}" {% if source_filter == s %}selected{% endif %}>{{ s }}</option>
                     {% endfor %}
                 </select>
@@ -181,16 +181,16 @@
                 <div>
                     <label class="block text-xs font-semibold text-slate-400 mb-1">Category</label>
                     <select name="expense_category_id" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                        <option value="">Uncategorized</option>
                         {% for c in exp_cats %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}
                     </select>
                 </div>
                 <div>
                     <label class="block text-xs font-semibold text-slate-400 mb-1">Payment Source</label>
                     <select name="payment_source" id="exp_src" onchange="toggleExpSourcePickers()" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
-                        <option value="Bank Account">Bank Account</option>
                         <option value="Cash in Hand">Cash in Hand</option>
+                        <option value="Bank Account">Bank Account</option>
                         <option value="Credit Card">Credit Card</option>
-                        <option value="External / Unspecified">External / Unspecified</option>
                     </select>
                 </div>
             </div>
@@ -210,6 +210,10 @@
                 <label class="block text-xs font-semibold text-slate-400 mb-1">Merchant</label>
                 <input type="text" name="merchant" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
             </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-400 mb-1">Notes (Optional)</label>
+                <textarea name="notes" rows="2" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white" placeholder="Optional expense notes..."></textarea>
+            </div>
             <div class="flex justify-end gap-2 pt-2">
                 <button type="button" onclick="document.getElementById('addExpenseModal').classList.add('hidden')" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-sm font-semibold">Cancel</button>
                 <button type="submit" class="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-sm font-semibold">Save Expense</button>
@@ -225,20 +229,49 @@
             <h3 class="text-lg font-bold text-white">Expense Categories &amp; Monthly Budgets</h3>
             <button type="button" onclick="document.getElementById('manageCatsModal').classList.add('hidden')" class="text-slate-400 hover:text-white text-lg">&times;</button>
         </div>
-        <form method="POST" action="{{ url_for('banking.save_expense_category') }}" class="grid grid-cols-3 gap-2 p-3 rounded-xl bg-slate-900/70 border border-slate-800">
-            <input type="text" name="name" required placeholder="New Category Name" class="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white">
-            <input type="number" step="100" name="monthly_budget" placeholder="Monthly Budget ₹" class="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white">
-            <button type="submit" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold">+ Add</button>
+        <form id="catForm" method="POST" action="{{ url_for('banking.save_expense_category') }}" class="space-y-2.5 p-3 rounded-xl bg-slate-900/70 border border-slate-800">
+            <input type="hidden" name="category_id" id="ec_id" value="">
+            <div class="grid grid-cols-2 gap-2">
+                <input type="text" name="name" id="ec_name" required placeholder="Category Name *" class="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white">
+                <input type="number" step="100" name="monthly_budget" id="ec_budget" placeholder="Monthly Budget ₹ (opt)" class="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white">
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+                <select name="icon_name" id="ec_icon" class="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white">
+                    {% for ic in ['cart.fill', 'fork.knife', 'car.fill', 'bolt.fill', 'bag.fill', 'cross.case.fill', 'airplane', 'film.fill', 'house.fill', 'book.fill', 'gift.fill', 'tag.fill'] %}
+                    <option value="{{ ic }}">{{ ic }}</option>
+                    {% endfor %}
+                </select>
+                <select name="color_hex" id="ec_color" class="px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white">
+                    {% for hex, lbl in [('#0A84FF', 'Blue'), ('#30D158', 'Green'), ('#FF9F0A', 'Orange'), ('#FF453A', 'Red'), ('#5E5CE6', 'Indigo'), ('#BF5AF2', 'Purple'), ('#64D2FF', 'Cyan'), ('#FF375F', 'Pink'), ('#AC8E68', 'Brown')] %}
+                    <option value="{{ hex }}">{{ lbl }} ({{ hex }})</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <input type="text" name="notes" id="ec_notes" placeholder="Notes (optional)" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white">
+            <div class="flex items-center justify-between pt-1">
+                <label class="flex items-center gap-1.5 text-xs text-slate-300">
+                    <input type="checkbox" name="is_archived" id="ec_archived" value="1" class="rounded">
+                    <span>Archived</span>
+                </label>
+                <div class="flex items-center gap-2">
+                    <button type="button" id="ec_reset_btn" onclick="resetCatForm()" class="hidden px-2.5 py-1.5 rounded-lg bg-slate-800 text-slate-300 text-xs font-semibold">Reset</button>
+                    <button type="submit" id="ec_submit_btn" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold">+ Add Category</button>
+                </div>
+            </div>
         </form>
         <div class="space-y-2">
             {% for c in all_exp_cats %}
             <div class="p-2.5 rounded-xl bg-slate-900/50 border border-slate-800 flex items-center justify-between text-xs">
                 <span class="flex items-center gap-2 font-semibold text-white">
                     <i class="{{ c.fa_icon }}" style="color: {{ c.color_hex }}"></i>
-                    <span>{{ c.name }}</span>
+                    <span>{{ c.name }}{% if c.is_archived %} <span class="text-[10px] text-slate-500">(Archived)</span>{% endif %}</span>
                 </span>
                 <div class="flex items-center gap-2">
                     <span class="text-slate-400">{{ ('Budget ₹{:,.0f}'.format(c.monthly_budget)) if c.monthly_budget else 'No Budget' }}</span>
+                    <button type="button"
+                        data-cat='{{ {"id": c.id, "name": c.name, "budget": c.monthly_budget, "icon": c.icon_name, "color": c.color_hex, "notes": c.notes, "archived": c.is_archived} | tojson | e }}'
+                        onclick="editCatFromBtn(this)"
+                        class="text-indigo-400 hover:text-indigo-300 font-semibold">Edit</button>
                     <form method="POST" action="{{ url_for('banking.delete_expense_category', cat_id=c.id) }}" onsubmit="return confirm('Delete category {{ c.name|e }}?')">
                         <button type="submit" class="text-rose-400 hover:text-rose-300 font-semibold">Del</button>
                     </form>
@@ -257,6 +290,36 @@ function toggleExpSourcePickers() {
     document.getElementById('exp_bank_box').classList.toggle('hidden', s !== 'Bank Account');
     document.getElementById('exp_cc_box').classList.toggle('hidden', s !== 'Credit Card');
 }
+function editCatFromBtn(btn) {
+    const d = JSON.parse(btn.getAttribute('data-cat'));
+    document.getElementById('ec_id').value = d.id;
+    document.getElementById('ec_name').value = d.name || '';
+    document.getElementById('ec_budget').value = d.budget || '';
+    document.getElementById('ec_icon').value = d.icon || 'tag.fill';
+    const clrSel = document.getElementById('ec_color');
+    if (d.color) {
+        const up = d.color.toUpperCase();
+        for (const opt of clrSel.options) {
+            if (opt.value.toUpperCase() === up) { clrSel.value = opt.value; break; }
+        }
+    }
+    document.getElementById('ec_notes').value = d.notes || '';
+    document.getElementById('ec_archived').checked = !!d.archived;
+    document.getElementById('ec_submit_btn').textContent = 'Save Category';
+    document.getElementById('ec_reset_btn').classList.remove('hidden');
+}
+function resetCatForm() {
+    document.getElementById('ec_id').value = '';
+    document.getElementById('ec_name').value = '';
+    document.getElementById('ec_budget').value = '';
+    document.getElementById('ec_icon').value = 'cart.fill';
+    document.getElementById('ec_color').value = '#0A84FF';
+    document.getElementById('ec_notes').value = '';
+    document.getElementById('ec_archived').checked = false;
+    document.getElementById('ec_submit_btn').textContent = '+ Add Category';
+    document.getElementById('ec_reset_btn').classList.add('hidden');
+}
+document.addEventListener('DOMContentLoaded', toggleExpSourcePickers);
 (function() {
     const el = document.getElementById('expenseChart');
     if (!el) return;

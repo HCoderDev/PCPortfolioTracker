@@ -132,10 +132,15 @@ def list_assets():
     else:  # 'name' or 'name_asc'
         asset_items.sort(key=lambda x: x['asset']['name'].lower())
 
+    subcategories_by_cat = {}
+    for c in categories:
+        subcategories_by_cat[str(c['id'])] = CategoryRepository.get_subcategories(c['id'])
+
     return render_template(
         'assets/list.html',
         assets=asset_items,
         categories=categories,
+        subcategories_by_cat=subcategories_by_cat,
         filter_cat=filter_cat,
         filter_type=filter_type,
         filter_recency=filter_recency,
@@ -331,6 +336,7 @@ def add_asset():
         'name': request.form.get('name', '').strip(),
         'current_price': float(request.form.get('current_price', 0.0) or 0.0),
         'category_id': int(request.form.get('category_id')),
+        'subcategory_id': int(request.form.get('subcategory_id')) if request.form.get('subcategory_id') else None,
         'subcategory_id': int(request.form.get('subcategory_id')) if request.form.get('subcategory_id') else None,
         'tax_country': request.form.get('tax_country', 'India'),
         'tax_asset_type': request.form.get('tax_asset_type', 'equity'),

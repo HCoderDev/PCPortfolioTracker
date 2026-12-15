@@ -36,12 +36,15 @@
                             <span class="text-slate-500">-</span>
                             {% endif %}
                         </td>
-                        <td class="py-3 px-4 text-right font-sans">
-                            <!-- Update Exchange Rate Inline Form -->
-                            <form method="POST" action="{{ url_for('settings.update_currency', curr_id=c.id) }}" class="inline flex items-center justify-end space-x-2">
+                        <td class="py-3 px-4 text-right font-sans whitespace-nowrap space-x-1.5">
+                            <form method="POST" action="{{ url_for('settings.update_currency', curr_id=c.id) }}" class="inline-flex items-center space-x-1.5">
                                 <input type="number" step="any" name="exchange_rate" value="{{ c.exchange_rate }}" class="w-24 bg-slate-950 border border-slate-800 text-white text-xs rounded-xl p-1 text-right font-mono">
+                                {% if c.is_default %}<input type="hidden" name="is_default" value="1">{% endif %}
                                 <button type="submit" class="px-2 py-1 bg-slate-800 text-indigo-400 hover:text-white rounded-lg text-xs font-semibold">Update</button>
                             </form>
+                            <button type="button"
+                                onclick='openEditCurrModal({{ {"id": c.id, "code": c.code, "exchange_rate": c.exchange_rate, "is_default": c.is_default} | tojson | e }})'
+                                class="px-2 py-1 bg-indigo-500/15 text-indigo-300 hover:bg-indigo-500/25 rounded-lg text-xs font-semibold">Edit</button>
                         </td>
                     </tr>
                     {% endfor %}
@@ -70,6 +73,10 @@
                 <label class="block font-semibold text-slate-300 mb-1">Exchange Rate</label>
                 <input type="number" step="any" name="exchange_rate" value="1.0" required class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono">
             </div>
+            <label class="flex items-center space-x-2 pt-1 text-slate-300 font-semibold">
+                <input type="checkbox" name="is_default" value="1" class="rounded bg-slate-950 border-slate-800 text-indigo-600">
+                <span>Set as Default Base Currency</span>
+            </label>
             <div class="pt-3 border-t border-slate-800 flex justify-end space-x-2">
                 <button type="button" onclick="document.getElementById('addCurrModal').classList.add('hidden')" class="px-4 py-2 bg-slate-800 text-slate-300 rounded-xl font-semibold hover:bg-slate-700">Cancel</button>
                 <button type="submit" class="px-4 py-2 bg-indigo-600 text-white rounded-xl font-semibold hover:bg-indigo-500 shadow-md shadow-indigo-600/30">Save Currency</button>
@@ -77,4 +84,51 @@
         </form>
     </div>
 </div>
+
+<!-- Edit Currency Modal -->
+<div id="editCurrModal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+            <h3 class="font-bold text-base text-white">Edit Currency</h3>
+            <button onclick="document.getElementById('editCurrModal').classList.add('hidden')" class="text-slate-400 hover:text-white">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+        </div>
+        <form id="editCurrForm" method="POST" action="" class="space-y-3 text-xs">
+            <div>
+                <label class="block font-semibold text-slate-300 mb-1">Currency Code (3-letter ISO)</label>
+                <input type="text" name="code" id="ecurr_code" required class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono uppercase">
+            </div>
+            <div>
+                <label class="block font-semibold text-slate-300 mb-1">Exchange Rate</label>
+                <input type="number" step="any" name="exchange_rate" id="ecurr_rate" required class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono">
+            </div>
+            <label class="flex items-center space-x-2 pt-1 text-slate-300 font-semibold">
+                <input type="checkbox" name="is_default" id="ecurr_default" value="1" class="rounded bg-slate-950 border-slate-800 text-indigo-600">
+                <span>Set as Default Base Currency</span>
+            </label>
+            <div class="pt-3 border-t border-slate-800 flex items-center justify-between">
+                <button type="button" onclick="submitDeleteCurrency()" class="px-3.5 py-2 bg-rose-600/90 hover:bg-rose-500 text-white rounded-xl font-semibold">Delete</button>
+                <div class="flex space-x-2">
+                    <button type="button" onclick="document.getElementById('editCurrModal').classList.add('hidden')" class="px-4 py-2 bg-slate-800 text-slate-300 rounded-xl font-semibold hover:bg-slate-700">Cancel</button>
+                    <button type="submit" class="px-4 py-2 bg-indigo-600 text-white rounded-xl font-semibold hover:bg-indigo-500">Save Changes</button>
+                </div>
+            </div>
+        </form>
+        <form id="deleteCurrForm" method="POST" action="" class="hidden"></form>
+    </div>
+</div>
+<script>
+function openEditCurrModal(c) {
+    document.getElementById('editCurrForm').action = '/currencies/update/' + c.id;
+    document.getElementById('deleteCurrForm').action = '/currencies/delete/' + c.id;
+    document.getElementById('ecurr_code').value = c.code || '';
+    document.getElementById('ecurr_rate').value = c.exchange_rate || 1.0;
+    document.getElementById('ecurr_default').checked = !!c.is_default;
+    document.getElementById('editCurrModal').classList.remove('hidden');
+}
+function submitDeleteCurrency() {
+    if (confirm('Delete this currency?')) document.getElementById('deleteCurrForm').submit();
+}
+</script>
 {% endblock %}

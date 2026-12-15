@@ -27,8 +27,16 @@ EXPENSE_ICON_MAP = {
     "airplane": "fa-solid fa-plane",
     "film.fill": "fa-solid fa-film",
     "house.fill": "fa-solid fa-house",
+    "book.fill": "fa-solid fa-book",
     "tag.fill": "fa-solid fa-tag",
 }
+
+
+def _norm_hex(val: str, default: str = "#8E8E93") -> str:
+    s = (val or "").strip()
+    if not s:
+        return default
+    return s if s.startswith("#") else f"#{s}"
 
 
 def _ts(dt):
@@ -168,7 +176,7 @@ class BankAccountRepository:
             bank_name,
             data.get('branch') or '',
             data.get('ifsc') or '',
-            data.get('interest_calculation_frequency') or 'Daily',
+            data.get('interest_calculation_frequency') or 'Quarterly',
             data.get('interest_credit_frequency') or 'Quarterly',
             data.get('nickname') or 'Primary',
             data.get('notes') or '',
@@ -208,7 +216,7 @@ class BankAccountRepository:
             bank_name,
             data.get('branch') or '',
             data.get('ifsc') or '',
-            data.get('interest_calculation_frequency') or 'Daily',
+            data.get('interest_calculation_frequency') or 'Quarterly',
             data.get('interest_credit_frequency') or 'Quarterly',
             data.get('nickname') or 'Primary',
             data.get('notes') or '',
@@ -277,7 +285,7 @@ class BankAccountRepository:
             'opening_balance': float(d.get('ZOPENINGBALANCE') or 0.0),
             'opening_balance_date': _dt(d.get('ZOPENINGBALANCEDATE')),
             'interest_rate': float(d.get('ZINTERESTRATE') or 0.0),
-            'interest_calculation_frequency': d.get('ZINTERESTCALCULATIONFREQUENCYRAW') or 'Daily',
+            'interest_calculation_frequency': d.get('ZINTERESTCALCULATIONFREQUENCYRAW') or 'Quarterly',
             'interest_credit_frequency': d.get('ZINTERESTCREDITFREQUENCYRAW') or 'Quarterly',
             'status': d.get('ZSTATUSRAW') or 'Active',
             'is_cash_in_hand': bool(d.get('ZISCASHINHAND')),
@@ -1105,6 +1113,12 @@ class CreditCardTransactionRepository:
         return [CreditCardTransactionRepository._map(r) for r in rows]
 
     @staticmethod
+    def get_by_id(tx_id: int):
+        db = get_db()
+        row = db.execute("SELECT * FROM ZCREDITCARDTRANSACTION WHERE Z_PK = ?;", (tx_id,)).fetchone()
+        return CreditCardTransactionRepository._map(row) if row else None
+
+    @staticmethod
     def get_by_card(card_id: int):
         db = get_db()
         rows = db.execute("SELECT * FROM ZCREDITCARDTRANSACTION WHERE ZCREDITCARD = ? ORDER BY ZTRANSACTIONDATE DESC, ZCREATEDAT DESC;", (card_id,)).fetchall()
@@ -1157,7 +1171,8 @@ class CreditCardTransactionRepository:
         db.execute("""
             UPDATE ZCREDITCARDTRANSACTION SET
                 ZAMOUNT = ?, ZTRANSACTIONDATE = ?, ZTXDESCRIPTION = ?,
-                ZMERCHANT = ?, ZNOTES = ?, ZREFERENCENUMBER = ?
+                ZMERCHANT = ?, ZNOTES = ?, ZREFERENCENUMBER = ?,
+                ZISMARKEDASEXPENSE = ?
             WHERE Z_PK = ?;
         """, (
             round(float(data.get('amount') or 0.0), 2),
@@ -1166,6 +1181,7 @@ class CreditCardTransactionRepository:
             data.get('merchant') or '',
             data.get('notes') or '',
             data.get('reference_number') or '',
+            1 if data.get('is_marked_as_expense') else 0,
             tx_id,
         ))
         db.commit()
@@ -1291,7 +1307,8 @@ class ExpenseCategoryRepository:
             'name': d.get('ZNAME') or '',
             'icon_name': icon_name,
             'fa_icon': EXPENSE_ICON_MAP.get(icon_name, 'fa-solid fa-tag'),
-            'color_hex': d.get('ZCOLORHEX') or '#8E8E93',
+            'color_hex': _norm_hex(d.get('ZCOLORHEX')),
+            'color_raw': (d.get('ZCOLORHEX') or '#8E8E93').lstrip('#'),
             'monthly_budget': d.get('ZMONTHLYBUDGET'),
             'is_archived': bool(d.get('ZISARCHIVED')),
             'notes': d.get('ZNOTES') or '',
@@ -1309,6 +1326,30 @@ class ExpenseEntryRepository:
             ORDER BY e.ZEXPENSEDATE DESC, e.ZCREATEDAT DESC;
         """).fetchall()
         return [ExpenseEntryRepository._map(r) for r in rows]
+
+    @staticmethod
+    def get_by_id(exp_id: int):
+        db = get_db()
+        row = db.execute("""
+            SELECT e.*, c.ZNAME as cat_name, c.ZCOLORHEX as cat_color, c.ZICONNAME as cat_icon
+            FROM ZEXPENSEENTRY e
+            LEFT JOIN ZEXPENSECATEGORY c ON e.ZEXPENSECATEGORY = c.Z_PK
+            WHERE e.Z_PK = ?;
+        """, (exp_id,)).fetchone()
+        return ExpenseEntryRepository._map(row) if row else None
+
+    @staticmethod
+    def find_by_credit_card_tx(cc_tx_uuid: str):
+        if not cc_tx_uuid:
+            return None
+        db = get_db()
+        row = db.execute("""
+            SELECT e.*, c.ZNAME as cat_name, c.ZCOLORHEX as cat_color, c.ZICONNAME as cat_icon
+            FROM ZEXPENSEENTRY e
+            LEFT JOIN ZEXPENSECATEGORY c ON e.ZEXPENSECATEGORY = c.Z_PK
+            WHERE e.ZLINKEDCREDITCARDTRANSACTIONID = ? LIMIT 1;
+        """, (uuid_to_bytes(cc_tx_uuid),)).fetchone()
+        return ExpenseEntryRepository._map(row) if row else None
 
     @staticmethod
     def get_by_uuid(uid_str: str):
@@ -1395,7 +1436,7 @@ class ExpenseEntryRepository:
             'uuid': bytes_to_uuid(d.get('ZID')),
             'expense_category_id': d.get('ZEXPENSECATEGORY'),
             'category_name': d.get('cat_name') or 'Uncategorized',
-            'category_color': d.get('cat_color') or '#8E8E93',
+            'category_color': _norm_hex(d.get('cat_color')),
             'category_fa_icon': EXPENSE_ICON_MAP.get(icon_name, 'fa-solid fa-tag'),
             'title': d.get('ZTITLE') or '',
             'amount': float(d.get('ZAMOUNT') or 0.0),

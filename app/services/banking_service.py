@@ -971,8 +971,16 @@ class BankingService:
                 'ZTDSDEDUCTEDTOTAL': round(float(fd.get('tds_deducted_total') or 0.0) + safe_tds, 2),
             })
 
-        income_type = 'Maturity Interest' if interest_kind == 'Maturity Interest' else f"{fd.get('payout_frequency', 'FD')} FD Interest"
-        if income_type not in ('Monthly FD Interest', 'Quarterly FD Interest', 'Half-Yearly FD Interest', 'Maturity Interest'):
+        freq = (fd.get('payout_frequency') or '').strip()
+        if interest_kind in ('Maturity Interest', 'Premature Closure Interest'):
+            income_type = 'Maturity Interest'
+        elif freq == 'Monthly':
+            income_type = 'Monthly FD Interest'
+        elif freq == 'Quarterly':
+            income_type = 'Quarterly FD Interest'
+        elif freq in ('Half-yearly', 'Half-Yearly'):
+            income_type = 'Half-Yearly FD Interest'
+        else:
             income_type = 'FD Interest'
 
         PassiveIncomeEntryRepository.create({
@@ -1397,6 +1405,199 @@ class BankingService:
             )
         else:
             raise BankingValidationError(f"Unsupported payment source: {payment_source}")
+
+    @staticmethod
+    def record_manual_interest_income(
+        bank_account_id: int,
+        income_type: str,
+        gross_interest: float,
+        tds_amount: float = 0.0,
+        credit_date: datetime = None,
+        fd_id: int = None,
+        notes: str = '',
+    ) -> int:
+        if gross_interest <= 0:
+            raise ValueError("Gross interest must be greater than zero.")
+        acc = BankAccountRepository.get_by_id(bank_account_id)
+        if not acc:
+            raise ValueError("Selected bank account not found.")
+        valid_types = {
+            'Savings Interest',
+            'FD Interest',
+            'Monthly FD Interest',
+            'Quarterly FD Interest',
+            'Half-Yearly FD Interest',
+            'Maturity Interest',
+            'Other Bank Interest',
+        }
+        chosen_type = income_type if income_type in valid_types else 'Savings Interest'
+        dt = credit_date or datetime.now(timezone.utc)
+        net = round(max(0.0, gross_interest - max(0.0, tds_amount)), 2)
+        fy = BankingCalculator.indian_financial_year(dt)
+        fd_uuid = None
+        fd_name_snap = None
+        if fd_id and chosen_type != 'Savings Interest' and chosen_type != 'Other Bank Interest':
+            fd = FixedDepositRepository.get_by_id(fd_id)
+            if fd:
+                fd_uuid = fd['uuid']
+                fd_name_snap = fd.get('fd_name') or fd.get('display_name') or fd.get('fd_number')
+        return PassiveIncomeEntryRepository.create({
+            'income_type': chosen_type,
+            'income_source': 'FD Interest Income' if fd_uuid else 'Bank Interest Income',
+            'bank_name': acc.get('bank_name') or '',
+            'gross_amount': round(gross_interest, 2),
+            'tds_amount': round(max(0.0, tds_amount), 2),
+            'net_amount': net,
+            'credit_date': dt,
+            'financial_year': fy,
+            'bank_account_id': bank_account_id,
+            'linked_fd_uuid': fd_uuid,
+            'linked_fd_name_snapshot': fd_name_snap,
+            'notes': (notes or '').strip(),
+        })
+
+    @staticmethod
+    def update_credit_card(card_id: int, data: dict):
+        card = CreditCardRepository.get_by_id(card_id)
+        if not card:
+            raise ValueError("Credit card not found.")
+        valid_statuses = {'Active', 'Blocked', 'Closed'}
+        status = data.get('status') or card.get('status') or 'Active'
+        if status not in valid_statuses:
+            status = 'Active'
+        payload = {
+            'card_name': (data.get('card_name') or card.get('card_name') or '').strip(),
+            'last_four_digits': (data.get('last_four_digits') if 'last_four_digits' in data else card.get('last_four_digits') or '').strip()[:4],
+            'credit_limit': float(data.get('credit_limit', card.get('credit_limit', 0.0)) or 0.0),
+            'opening_outstanding': float(data.get('opening_outstanding', card.get('opening_outstanding', 0.0)) or 0.0),
+            'billing_cycle_day': int(data.get('billing_cycle_day', card.get('billing_cycle_day', 15)) or 15),
+            'payment_due_day': int(data.get('payment_due_day', card.get('payment_due_day', 5)) or 5),
+            'bank_account_id': data.get('bank_account_id', card.get('bank_account_id')),
+            'status': status,
+            'notes': (data.get('notes') if 'notes' in data else card.get('notes', '')).strip(),
+        }
+        CreditCardRepository.update(card_id, payload)
+
+    @staticmethod
+    def update_credit_card_transaction(
+        tx_id: int,
+        amount: float,
+        tx_date: datetime,
+        description: str,
+        merchant: str = '',
+        mark_as_expense: bool = False,
+        expense_category_id: int = None,
+        reference_number: str = '',
+        notes: str = '',
+    ):
+        cc_tx = CreditCardTransactionRepository.get_by_id(tx_id)
+        if not cc_tx:
+            raise ValueError("Credit card transaction not found.")
+        if amount <= 0:
+            raise ValueError("Transaction amount must be greater than zero.")
+        tx_type = cc_tx.get('transaction_type', 'Purchase')
+        can_expense = tx_type in ('Purchase', 'Fee / Interest')
+        if mark_as_expense and not can_expense:
+            raise ValueError(f"{tx_type} cannot be marked as an expense.")
+
+        card = CreditCardRepository.get_by_id(cc_tx['credit_card_id'])
+        if card and can_expense:
+            all_txs = CreditCardTransactionRepository.get_by_card(card['id'])
+            current_out = BankingCalculator.credit_card_outstanding(card, all_txs)
+            projected = (current_out - cc_tx['amount']) + amount
+            if card.get('credit_limit', 0) > 0 and projected > card['credit_limit']:
+                raise ValueError(f"Edited amount exceeds credit limit (₹{card['credit_limit']:,.2f}).")
+
+        clean_desc = (description or '').strip()
+        clean_merch = (merchant or '').strip()
+        clean_ref = (reference_number or '').strip()
+        clean_notes = (notes or '').strip()
+        rounded_amt = round(amount, 2)
+
+        CreditCardTransactionRepository.update(tx_id, {
+            'amount': rounded_amt,
+            'transaction_date': tx_date,
+            'description': clean_desc,
+            'merchant': clean_merch,
+            'is_marked_as_expense': bool(mark_as_expense),
+            'reference_number': clean_ref,
+            'notes': clean_notes,
+        })
+
+        # Sync paired BankTransaction if Bill Payment
+        linked_btx_uuid = cc_tx.get('linked_bank_tx_uuid')
+        if linked_btx_uuid:
+            btx = BankTransactionRepository.get_by_uuid(linked_btx_uuid)
+            if btx:
+                BankTransactionRepository.update(btx['id'], {
+                    'amount': rounded_amt,
+                    'transaction_date': tx_date,
+                    'description': btx.get('description') or clean_desc,
+                    'reference_number': clean_ref,
+                    'notes': clean_notes,
+                    'is_marked_as_expense': btx.get('is_marked_as_expense', False),
+                })
+
+        # Sync linked ExpenseEntry
+        existing_exp = (
+            ExpenseEntryRepository.get_by_uuid(cc_tx.get('linked_expense_uuid'))
+            or ExpenseEntryRepository.find_by_credit_card_tx(cc_tx.get('uuid'))
+        )
+        if mark_as_expense:
+            if existing_exp:
+                ExpenseEntryRepository.update(existing_exp['id'], {
+                    'title': clean_desc,
+                    'amount': rounded_amt,
+                    'expense_date': tx_date,
+                    'expense_category_id': expense_category_id,
+                    'payment_source': 'Credit Card',
+                    'source_label': (card.get('display_name') or card.get('card_name') or 'Credit Card') if card else existing_exp.get('source_label', 'Credit Card'),
+                    'merchant': clean_merch,
+                    'notes': clean_notes,
+                })
+            else:
+                _, exp_uuid = ExpenseEntryRepository.create({
+                    'title': clean_desc,
+                    'amount': rounded_amt,
+                    'expense_date': tx_date,
+                    'expense_category_id': expense_category_id,
+                    'payment_source': 'Credit Card',
+                    'source_label': (card.get('display_name') or card.get('card_name') or 'Credit Card') if card else 'Credit Card',
+                    'linked_credit_card_uuid': card['uuid'] if card else None,
+                    'linked_credit_card_tx_uuid': cc_tx['uuid'],
+                    'merchant': clean_merch,
+                    'notes': clean_notes,
+                })
+                from app.db import get_db
+                from app.repositories.banking_repository import uuid_to_bytes
+                db = get_db()
+                db.execute("UPDATE ZCREDITCARDTRANSACTION SET ZLINKEDEXPENSEID = ? WHERE Z_PK = ?;",
+                           (uuid_to_bytes(exp_uuid), tx_id))
+                db.commit()
+        elif existing_exp:
+            ExpenseEntryRepository.delete(existing_exp['id'])
+            from app.db import get_db
+            db = get_db()
+            db.execute("UPDATE ZCREDITCARDTRANSACTION SET ZLINKEDEXPENSEID = NULL WHERE Z_PK = ?;", (tx_id,))
+            db.commit()
+
+    @staticmethod
+    def delete_credit_card_transaction(tx_id: int):
+        cc_tx = CreditCardTransactionRepository.get_by_id(tx_id)
+        if not cc_tx:
+            return
+        existing_exp = (
+            ExpenseEntryRepository.get_by_uuid(cc_tx.get('linked_expense_uuid'))
+            or ExpenseEntryRepository.find_by_credit_card_tx(cc_tx.get('uuid'))
+        )
+        if existing_exp:
+            ExpenseEntryRepository.delete(existing_exp['id'])
+        linked_btx_uuid = cc_tx.get('linked_bank_tx_uuid')
+        if linked_btx_uuid:
+            btx = BankTransactionRepository.get_by_uuid(linked_btx_uuid)
+            if btx:
+                BankTransactionRepository.delete(btx['id'])
+        CreditCardTransactionRepository.delete(tx_id)
 
 
 class BankingPortfolioIntegration:

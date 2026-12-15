@@ -58,7 +58,19 @@
                 <span>Auto-Fetch CMP</span>
             </button>
             {% endif %}
-            <button type="button" onclick="openEditCatModal({id: {{ category.id }}, name: '{{ category.name.replace('\'', '\\\'') }}', currency_code: '{{ category.currency_code }}', target_allocation: {{ category.target_allocation }}, ltcg_threshold_months: {{ category.ltcg_threshold_months }}, last_inr_exchange_rate: {{ category.last_inr_exchange_rate }}, is_individual_equity: {{ 'true' if category.is_individual_equity else 'false' }}, is_bank: {{ 'true' if category.is_bank else 'false' }}})" class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs rounded-xl shadow-lg shadow-indigo-600/30 transition flex items-center space-x-1.5">
+            <button type="button" onclick='openEditCatModal({{ {
+                "id": category.id,
+                "name": category.name,
+                "currency_code": category.currency_code,
+                "target_allocation": category.target_allocation,
+                "ltcg_threshold_months": category.ltcg_threshold_months,
+                "last_inr_exchange_rate": category.last_inr_exchange_rate,
+                "convert_to_inr": category.convert_to_inr,
+                "is_individual_equity": category.is_individual_equity,
+                "is_bank": category.is_bank,
+                "passive_transaction_types": category.passive_transaction_types | list,
+                "last_updated_date": category.last_updated_date.strftime("%Y-%m-%d") if category.last_updated_date else ""
+            } | tojson | e }})' class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs rounded-xl shadow-lg shadow-indigo-600/30 transition flex items-center space-x-1.5">
                 <i class="fa-solid fa-pen-to-square text-xs"></i>
                 <span>Edit Category</span>
             </button>
@@ -232,7 +244,7 @@
         {% endif %}
     </div>
 
-    <!-- BANK CATEGORY LINKED ACCOUNTS SECTION -->
+    <!-- BANK CATEGORY LINKED ACCOUNTS SECTION (TRANSFER ENABLED) -->
     {% if category.is_bank and bank_section %}
     <div class="apple-card rounded-3xl p-6 space-y-4 border border-emerald-500/20">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -245,7 +257,10 @@
                     Bank Cash: ₹{{ "{:,.2f}".format(bank_section.total_balance) }} · FDs: ₹{{ "{:,.2f}".format(bank_section.total_fd_value) }} · CC Due: -₹{{ "{:,.2f}".format(bank_section.total_cc_due) }} · Net: <span class="text-emerald-400 font-bold">₹{{ "{:,.2f}".format(bank_section.net_banking_total) }}</span>
                 </p>
             </div>
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
+                <a href="{{ url_for('banking.accounts_list') }}?open=create" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold">+ Add Bank</a>
+                <button type="button" onclick="openCatBankTransfer()" class="px-3 py-1.5 rounded-xl bg-sky-600/90 hover:bg-sky-500 text-white text-xs font-semibold">Transfer</button>
+                <button type="button" onclick="document.getElementById('catWithdrawCashModal').classList.remove('hidden')" class="px-3 py-1.5 rounded-xl bg-amber-600/90 hover:bg-amber-500 text-white text-xs font-semibold">Withdraw from Bank</button>
                 {% if bank_section.unlinked_accounts %}
                 <form method="POST" action="{{ url_for('banking.link_accounts_to_category') }}">
                     <input type="hidden" name="category_id" value="{{ category.id }}">
@@ -269,6 +284,21 @@
                     </div>
                     <span class="text-sm font-bold text-emerald-400 font-mono">₹{{ "{:,.2f}".format(b.metrics.balance) }}</span>
                 </div>
+                <div class="flex flex-wrap gap-1.5">
+                    {% if b.account.is_cash_in_hand %}
+                    <a href="{{ url_for('banking.account_detail', acc_id=b.account.id) }}" class="px-2 py-1 rounded-lg bg-rose-500/15 text-rose-300 text-[11px] font-semibold">Spend Cash</a>
+                    <a href="{{ url_for('banking.account_detail', acc_id=b.account.id) }}" class="px-2 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 text-[11px] font-semibold">Add Cash</a>
+                    <button type="button" onclick="openCatBankTransfer('{{ b.account.id }}')" class="px-2 py-1 rounded-lg bg-indigo-500/15 text-indigo-300 text-[11px] font-semibold">Transfer</button>
+                    <button type="button" onclick="document.getElementById('catWithdrawCashModal').classList.remove('hidden')" class="px-2 py-1 rounded-lg bg-amber-500/15 text-amber-300 text-[11px] font-semibold">Withdraw from Bank</button>
+                    {% else %}
+                    <a href="{{ url_for('banking.account_detail', acc_id=b.account.id) }}" class="px-2 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 text-[11px] font-semibold">Add Money</a>
+                    <a href="{{ url_for('banking.account_detail', acc_id=b.account.id) }}" class="px-2 py-1 rounded-lg bg-rose-500/15 text-rose-300 text-[11px] font-semibold">Withdraw / Spend</a>
+                    <button type="button" onclick="openCatBankTransfer('{{ b.account.id }}')" class="px-2 py-1 rounded-lg bg-indigo-500/15 text-indigo-300 text-[11px] font-semibold">Transfer</button>
+                    <a href="{{ url_for('banking.account_detail', acc_id=b.account.id) }}" class="px-2 py-1 rounded-lg bg-amber-500/15 text-amber-300 text-[11px] font-semibold">Interest</a>
+                    <a href="{{ url_for('banking.fds_list') }}?bank_account_id={{ b.account.id }}&open=create" class="px-2 py-1 rounded-lg bg-sky-500/15 text-sky-300 text-[11px] font-semibold">+ FD/RD</a>
+                    <a href="{{ url_for('banking.cards_list') }}?bank_account_id={{ b.account.id }}&open=create" class="px-2 py-1 rounded-lg bg-purple-500/15 text-purple-300 text-[11px] font-semibold">+ Card</a>
+                    {% endif %}
+                </div>
                 {% if b.fds %}
                 <div class="space-y-1 pt-2 border-t border-slate-800/70">
                     <p class="text-[10px] font-bold uppercase text-slate-500">Linked FDs ({{ b.fds|length }})</p>
@@ -284,10 +314,13 @@
                 <div class="space-y-1 pt-2 border-t border-slate-800/70">
                     <p class="text-[10px] font-bold uppercase text-slate-500">Credit Cards ({{ b.cards|length }})</p>
                     {% for c in b.cards %}
-                    <a href="{{ url_for('banking.card_detail', card_id=c.card.id) }}" class="flex justify-between text-xs text-slate-300 hover:text-indigo-400">
-                        <span class="truncate">{{ c.card.display_name }}</span>
-                        <span class="font-mono font-semibold text-rose-400">-₹{{ "{:,.0f}".format(c.metrics.outstanding) }}</span>
-                    </a>
+                    <div class="flex items-center justify-between text-xs text-slate-300 gap-2">
+                        <a href="{{ url_for('banking.card_detail', card_id=c.card.id) }}" class="truncate hover:text-indigo-400">{{ c.card.display_name }}</a>
+                        <div class="flex items-center gap-2 shrink-0">
+                            <span class="font-mono font-semibold text-rose-400">-₹{{ "{:,.0f}".format(c.metrics.outstanding) }}</span>
+                            <a href="{{ url_for('banking.card_detail', card_id=c.card.id) }}" class="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px] font-semibold">Pay</a>
+                        </div>
+                    </div>
                     {% endfor %}
                 </div>
                 {% endif %}
@@ -297,6 +330,100 @@
         {% else %}
         <p class="text-xs text-slate-500">No bank accounts linked to this category yet. Click "Link All" above or link accounts from Banking &rarr; Accounts.</p>
         {% endif %}
+    </div>
+
+    <!-- Bank Category Transfer Modal -->
+    <div id="catBankTransferModal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+        <div class="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-md p-6 shadow-2xl space-y-4">
+            <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+                <h3 class="font-bold text-base text-white">Transfer Between Accounts</h3>
+                <button type="button" onclick="document.getElementById('catBankTransferModal').classList.add('hidden')" class="text-slate-400 hover:text-white">&times;</button>
+            </div>
+            <form method="POST" action="{{ url_for('banking.transfer') }}" class="space-y-3 text-xs">
+                <input type="hidden" name="next" value="{{ url_for('categories.category_detail', cat_id=category.id) }}">
+                <div>
+                    <label class="block font-semibold text-slate-400 mb-1">From Account *</label>
+                    <select name="source_account_id" id="cat_tr_src" required class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white">
+                        {% for a in bank_section.all_active_accounts %}
+                        <option value="{{ a.id }}">{{ a.display_title }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-400 mb-1">To Account *</label>
+                    <select name="destination_account_id" required class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white">
+                        {% for a in bank_section.all_active_accounts %}
+                        <option value="{{ a.id }}">{{ a.display_title }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block font-semibold text-slate-400 mb-1">Amount (₹) *</label>
+                        <input type="number" step="0.01" min="0.01" name="amount" required class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white">
+                    </div>
+                    <div>
+                        <label class="block font-semibold text-slate-400 mb-1">Date</label>
+                        <input type="date" name="transaction_date" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white">
+                    </div>
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-400 mb-1">Description</label>
+                    <input type="text" name="description" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white" placeholder="UPI / NEFT transfer">
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-400 mb-1">Reference # (Optional)</label>
+                    <input type="text" name="reference_number" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white">
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-400 mb-1">Notes (Optional)</label>
+                    <textarea name="notes" rows="2" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white"></textarea>
+                </div>
+                <div class="flex justify-end gap-2 pt-2">
+                    <button type="button" onclick="document.getElementById('catBankTransferModal').classList.add('hidden')" class="px-4 py-2 bg-slate-800 text-slate-300 rounded-xl font-semibold">Cancel</button>
+                    <button type="submit" class="px-4 py-2 bg-indigo-600 text-white rounded-xl font-semibold">Execute Transfer</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Withdraw from Bank to Cash in Hand Modal -->
+    <div id="catWithdrawCashModal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+        <div class="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-md p-6 shadow-2xl space-y-4">
+            <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+                <h3 class="font-bold text-base text-white">Withdraw Cash to Cash in Hand</h3>
+                <button type="button" onclick="document.getElementById('catWithdrawCashModal').classList.add('hidden')" class="text-slate-400 hover:text-white">&times;</button>
+            </div>
+            <form method="POST" action="{{ url_for('banking.withdraw_cash') }}" class="space-y-3 text-xs">
+                <input type="hidden" name="next" value="{{ url_for('categories.category_detail', cat_id=category.id) }}">
+                <div>
+                    <label class="block font-semibold text-slate-400 mb-1">Source Bank Account *</label>
+                    <select name="source_account_id" required class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white">
+                        {% for a in bank_section.all_active_accounts if not a.is_cash_in_hand %}
+                        <option value="{{ a.id }}">{{ a.display_title }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block font-semibold text-slate-400 mb-1">Amount (₹) *</label>
+                        <input type="number" step="0.01" min="0.01" name="amount" required class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white">
+                    </div>
+                    <div>
+                        <label class="block font-semibold text-slate-400 mb-1">Date</label>
+                        <input type="date" name="transaction_date" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white">
+                    </div>
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-400 mb-1">Notes (Optional)</label>
+                    <input type="text" name="notes" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-white" placeholder="ATM withdrawal">
+                </div>
+                <div class="flex justify-end gap-2 pt-2">
+                    <button type="button" onclick="document.getElementById('catWithdrawCashModal').classList.add('hidden')" class="px-4 py-2 bg-slate-800 text-slate-300 rounded-xl font-semibold">Cancel</button>
+                    <button type="submit" class="px-4 py-2 bg-amber-600 text-white rounded-xl font-semibold">Withdraw Cash</button>
+                </div>
+            </form>
+        </div>
     </div>
     {% endif %}
 
@@ -523,6 +650,9 @@
         </div>
         <form id="editCatForm" method="POST" action="" class="space-y-3 text-xs">
             <input type="hidden" id="edit_cat_id" name="cat_id" value="">
+            <input type="hidden" name="has_convert_to_inr_field" value="1">
+            <input type="hidden" name="has_passive_types_field" value="1">
+            <input type="hidden" name="has_track_last_updated_field" value="1">
             
             <div>
                 <label class="block font-semibold text-slate-300 mb-1">Category Name</label>
@@ -566,6 +696,14 @@
 
             <div class="grid grid-cols-2 gap-3 pt-1">
                 <label class="flex items-center space-x-2 font-semibold text-slate-300">
+                    <input type="checkbox" id="edit_cat_convert_to_inr" name="convert_to_inr" class="rounded bg-slate-950 border-slate-800 text-indigo-600 focus:ring-0">
+                    <span>Convert to INR</span>
+                </label>
+                <label class="flex items-center space-x-2 font-semibold text-slate-300">
+                    <input type="checkbox" id="edit_cat_track_last_updated" name="track_last_updated" onchange="document.getElementById('edit_cat_last_updated_wrap').classList.toggle('hidden', !this.checked)" class="rounded bg-slate-950 border-slate-800 text-indigo-600 focus:ring-0">
+                    <span>Track Last Updated Date</span>
+                </label>
+                <label class="flex items-center space-x-2 font-semibold text-slate-300">
                     <input type="checkbox" id="edit_cat_is_individual_equity" name="is_individual_equity" onchange="if(this.checked) document.getElementById('edit_cat_is_bank').checked=false;" class="rounded bg-slate-950 border-slate-800 text-indigo-600 focus:ring-0">
                     <span>Individual Equity</span>
                 </label>
@@ -574,6 +712,23 @@
                     <span>Bank Category</span>
                 </label>
             </div>
+            <div id="edit_cat_last_updated_wrap" class="hidden">
+                <label class="block font-semibold text-slate-300 mb-1">Last Updated Date</label>
+                <input type="date" id="edit_cat_last_updated_date" name="last_updated_date" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2">
+            </div>
+            {% if allowed_passive_types %}
+            <div class="pt-1">
+                <label class="block font-semibold text-slate-300 mb-1.5">Passive Income Transaction Types</label>
+                <div class="grid grid-cols-2 gap-1.5 max-h-28 overflow-y-auto p-2 rounded-xl bg-slate-950 border border-slate-800">
+                    {% for pt in allowed_passive_types %}
+                    <label class="flex items-center space-x-1.5 text-[11px] text-slate-300">
+                        <input type="checkbox" name="passive_types" value="{{ pt }}" class="edit_cat_passive_chk rounded bg-slate-900 border-slate-700 text-indigo-600">
+                        <span>{{ pt }}</span>
+                    </label>
+                    {% endfor %}
+                </div>
+            </div>
+            {% endif %}
 
             <div class="pt-3 border-t border-slate-800 flex items-center justify-between">
                 <button type="button" onclick="deleteCurrentCategory()" class="px-4 py-2 bg-rose-600/90 hover:bg-rose-500 text-white rounded-xl font-semibold transition shadow-md shadow-rose-600/20 flex items-center space-x-1.5">
@@ -812,6 +967,12 @@
 
 {% block scripts %}
 <script>
+    function openCatBankTransfer(accId) {
+        const sel = document.getElementById('cat_tr_src');
+        if (sel && accId) sel.value = String(accId);
+        document.getElementById('catBankTransferModal').classList.remove('hidden');
+    }
+
     function openEditCatModal(cat) {
         if (!cat) return;
         document.getElementById('edit_cat_id').value = cat.id;
@@ -820,6 +981,20 @@
         document.getElementById('edit_cat_target_allocation').value = cat.target_allocation || 0.0;
         document.getElementById('edit_cat_ltcg_threshold_months').value = (cat.ltcg_threshold_months || 12).toString();
         document.getElementById('edit_cat_last_inr_exchange_rate').value = cat.last_inr_exchange_rate || 1.0;
+        const convChk = document.getElementById('edit_cat_convert_to_inr');
+        if (convChk) convChk.checked = !!cat.convert_to_inr;
+        const trkChk = document.getElementById('edit_cat_track_last_updated');
+        const trkDt = document.getElementById('edit_cat_last_updated_date');
+        const trkWrap = document.getElementById('edit_cat_last_updated_wrap');
+        if (trkChk && trkDt && trkWrap) {
+            trkChk.checked = !!cat.last_updated_date;
+            trkDt.value = cat.last_updated_date || '';
+            trkWrap.classList.toggle('hidden', !cat.last_updated_date);
+        }
+        const passiveSet = new Set((cat.passive_transaction_types || []).map(x => String(x).toUpperCase()));
+        document.querySelectorAll('.edit_cat_passive_chk').forEach(cb => {
+            cb.checked = passiveSet.has(cb.value.toUpperCase());
+        });
         document.getElementById('edit_cat_is_individual_equity').checked = !!cat.is_individual_equity;
         const bankChk = document.getElementById('edit_cat_is_bank');
         if (bankChk) bankChk.checked = !!cat.is_bank;

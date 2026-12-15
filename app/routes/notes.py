@@ -24,6 +24,18 @@ def add_note():
     next_url = request.form.get('next') or url_for('notes.index')
     return redirect(next_url)
 
+@notes_bp.route('/notes/edit/<int:note_id>', methods=['POST'])
+def edit_note(note_id: int):
+    data = {
+        'title': request.form.get('title', '').strip(),
+        'description': request.form.get('description', '').strip(),
+        'date': parse_iso_date(request.form.get('date'))
+    }
+    NoteRepository.update(note_id, data)
+    flash("Note updated.", "success")
+    next_url = request.form.get('next') or url_for('notes.index')
+    return redirect(next_url)
+
 @notes_bp.route('/notes/delete/<int:note_id>', methods=['POST'])
 def delete_note(note_id: int):
     NoteRepository.delete(note_id)

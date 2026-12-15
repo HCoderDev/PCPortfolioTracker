@@ -123,7 +123,6 @@
                     <select name="deposit_kind" id="fd_kind" onchange="updateFdPreview()" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
                         <option value="Fixed Deposit (FD)">Fixed Deposit (FD)</option>
                         <option value="Recurring Deposit (RD)">Recurring Deposit (RD)</option>
-                        <option value="Tax-Saver FD (5Y)">Tax-Saver FD (5Y)</option>
                     </select>
                 </div>
                 <div>
@@ -173,17 +172,33 @@
                         <select name="compounding_frequency" id="fd_comp" onchange="updateFdPreview()" class="w-full px-2 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white">
                             <option value="Quarterly">Quarterly</option>
                             <option value="Monthly">Monthly</option>
-                            <option value="Half-Yearly">Half-Yearly</option>
-                            <option value="Annually">Annually</option>
+                            <option value="Half-yearly">Half-yearly</option>
+                            <option value="Yearly">Yearly</option>
                         </select>
                         <select name="payout_frequency" class="w-full px-2 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white">
                             <option value="At Maturity">At Maturity</option>
                             <option value="Monthly">Monthly</option>
                             <option value="Quarterly">Quarterly</option>
-                            <option value="Half-Yearly">Half-Yearly</option>
-                            <option value="Annually">Annually</option>
+                            <option value="Half-yearly">Half-yearly</option>
+                            <option value="Yearly">Yearly</option>
                         </select>
                     </div>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Interest Convention</label>
+                    <select name="calculation_convention" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                        <option value="Indian Bank Quarterly Compounding">Indian Bank Quarterly Compounding</option>
+                        <option value="Compound Actual/365">Compound Actual/365</option>
+                        <option value="Compound Actual/Actual">Compound Actual/Actual</option>
+                        <option value="Simple Interest (Actual/365)">Simple Interest (Actual/365)</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="flex items-center gap-2 text-xs font-semibold text-slate-400 mb-1">
+                        <input type="checkbox" id="fd_manual_mat_chk" onchange="toggleManualMaturityDate()" class="rounded">
+                        <span>Override Maturity Date Manually</span>
+                    </label>
+                    <input type="date" name="maturity_date" id="fd_mat_date" disabled class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white disabled:opacity-40">
                 </div>
             </div>
 
@@ -212,6 +227,14 @@
                     <input type="checkbox" name="deduct_from_bank_balance" value="1" checked class="rounded">
                     <span>Debit principal from source bank account ledger</span>
                 </label>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Nominee (Optional)</label>
+                    <input type="text" name="nominee" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white" placeholder="Nominee name">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Notes (Optional)</label>
+                    <input type="text" name="notes" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white" placeholder="Optional remarks">
+                </div>
             </div>
 
             <!-- Live Projected Maturity Preview -->
@@ -235,6 +258,11 @@ function openFdModal() {
     updateFdPreview();
     document.getElementById('createFdModal').classList.remove('hidden');
 }
+function toggleManualMaturityDate() {
+    const chk = document.getElementById('fd_manual_mat_chk');
+    const inp = document.getElementById('fd_mat_date');
+    if (chk && inp) inp.disabled = !chk.checked;
+}
 function updateFdPreview() {
     const kind = document.getElementById('fd_kind').value;
     document.getElementById('rdFields').classList.toggle('hidden', kind !== 'Recurring Deposit (RD)');
@@ -246,7 +274,7 @@ function updateFdPreview() {
     const totalYears = Y + M / 12.0 + D / 365.0;
     const itype = document.getElementById('fd_itype').value;
     const comp = document.getElementById('fd_comp').value;
-    const nMap = {'Monthly': 12, 'Quarterly': 4, 'Half-Yearly': 2, 'Annually': 1};
+    const nMap = {'Monthly': 12, 'Quarterly': 4, 'Half-yearly': 2, 'Yearly': 1};
     const n = nMap[comp] || 4;
     let mat = P;
     if (kind === 'Recurring Deposit (RD)') {
@@ -264,5 +292,14 @@ function updateFdPreview() {
     }
     document.getElementById('fdPreviewAmount').textContent = '₹' + mat.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
 }
+(function(){
+    const params = new URLSearchParams(window.location.search);
+    const accId = params.get('bank_account_id');
+    if (accId) {
+        const sel = document.querySelector('#createFdModal select[name="bank_account_id"]');
+        if (sel) sel.value = accId;
+    }
+    if (params.get('open') === 'create') openFdModal();
+})();
 </script>
 {% endblock %}

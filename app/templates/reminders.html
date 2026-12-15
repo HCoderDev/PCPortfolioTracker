@@ -38,11 +38,18 @@
                 </div>
             </div>
 
-            <form method="POST" action="{{ url_for('reminders.delete_reminder', reminder_id=r.id) }}" onsubmit="return confirm('Delete reminder?')">
-                <button type="submit" class="text-slate-500 hover:text-rose-400 text-xs">
-                    <i class="fa-solid fa-trash"></i>
+            <div class="flex items-center space-x-3">
+                <button type="button"
+                    onclick='openEditReminderModal({{ {"id": r.id, "asset_id": r.asset_id, "title": r.title, "notes": r.notes, "event_date": r.event_date.strftime("%Y-%m-%dT%H:%M") if r.event_date else "", "is_completed": r.is_completed} | tojson | e }})'
+                    class="text-indigo-400 hover:text-indigo-300 text-xs font-semibold">
+                    <i class="fa-solid fa-pen"></i> Edit
                 </button>
-            </form>
+                <form method="POST" action="{{ url_for('reminders.delete_reminder', reminder_id=r.id) }}" onsubmit="return confirm('Delete reminder?')">
+                    <button type="submit" class="text-slate-500 hover:text-rose-400 text-xs">
+                        <i class="fa-solid fa-trash"></i>
+                    </button>
+                </form>
+            </div>
         </div>
         {% else %}
         <div class="bg-slate-900/80 border border-slate-800 rounded-2xl p-8 text-center text-slate-500 text-xs glass-panel">
@@ -77,8 +84,8 @@
                 </select>
             </div>
             <div>
-                <label class="block font-semibold text-slate-300 mb-1">Event / Due Date</label>
-                <input type="date" name="event_date" required class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                <label class="block font-semibold text-slate-300 mb-1">Event / Due Date &amp; Time</label>
+                <input type="datetime-local" name="event_date" required class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
             </div>
             <div>
                 <label class="block font-semibold text-slate-300 mb-1">Notes</label>
@@ -91,4 +98,58 @@
         </form>
     </div>
 </div>
+
+<!-- Edit Reminder Modal -->
+<div id="editReminderModal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+            <h3 class="font-bold text-base text-white">Edit Reminder</h3>
+            <button onclick="document.getElementById('editReminderModal').classList.add('hidden')" class="text-slate-400 hover:text-white">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+        </div>
+        <form id="editReminderForm" method="POST" action="" class="space-y-3 text-xs">
+            <div>
+                <label class="block font-semibold text-slate-300 mb-1">Title</label>
+                <input type="text" name="title" id="erem_title" required class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+            </div>
+            <div>
+                <label class="block font-semibold text-slate-300 mb-1">Asset Association</label>
+                <select name="asset_id" id="erem_asset_id" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                    <option value="">General Portfolio Reminder</option>
+                    {% for a in all_assets %}
+                    <option value="{{ a.id }}">{{ a.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <label class="block font-semibold text-slate-300 mb-1">Event / Due Date &amp; Time</label>
+                <input type="datetime-local" name="event_date" id="erem_date" required class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+            </div>
+            <div>
+                <label class="block font-semibold text-slate-300 mb-1">Notes</label>
+                <textarea name="notes" id="erem_notes" rows="2" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5"></textarea>
+            </div>
+            <label class="flex items-center space-x-2 pt-1 font-semibold text-slate-300">
+                <input type="checkbox" name="is_completed" id="erem_done" value="1" class="rounded bg-slate-950 border-slate-800 text-emerald-500">
+                <span>Mark as Completed</span>
+            </label>
+            <div class="pt-3 border-t border-slate-800 flex justify-end space-x-2">
+                <button type="button" onclick="document.getElementById('editReminderModal').classList.add('hidden')" class="px-4 py-2 bg-slate-800 text-slate-300 rounded-xl font-semibold hover:bg-slate-700">Cancel</button>
+                <button type="submit" class="px-4 py-2 bg-indigo-600 text-white rounded-xl font-semibold hover:bg-indigo-500">Save Changes</button>
+            </div>
+        </form>
+    </div>
+</div>
+<script>
+function openEditReminderModal(r) {
+    document.getElementById('editReminderForm').action = '/reminders/edit/' + r.id;
+    document.getElementById('erem_title').value = r.title || '';
+    document.getElementById('erem_asset_id').value = r.asset_id ? String(r.asset_id) : '';
+    document.getElementById('erem_date').value = r.event_date || '';
+    document.getElementById('erem_notes').value = r.notes || '';
+    document.getElementById('erem_done').checked = !!r.is_completed;
+    document.getElementById('editReminderModal').classList.remove('hidden');
+}
+</script>
 {% endblock %}

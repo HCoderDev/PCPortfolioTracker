@@ -19,6 +19,8 @@ def stock_value_analysis(asset_id: int):
             'industry_pe': float(request.form.get('industry_pe', 0.0) or 0.0),
             'book_value': float(request.form.get('book_value', 0.0) or 0.0),
             'debt_to_equity': float(request.form.get('debt_to_equity', 0.0) or 0.0),
+            'price_to_sales': float(request.form.get('price_to_sales', 0.0) or 0.0),
+            'investment_period': int(request.form.get('investment_period', 3) or 3),
             'free_cash_flow': float(request.form.get('free_cash_flow', 0.0) or 0.0),
             'fcf_ratio': float(request.form.get('fcf_ratio', 0.0) or 0.0),
             'consensus_growth_rate': float(request.form.get('consensus_growth_rate', 0.0) or 0.0),

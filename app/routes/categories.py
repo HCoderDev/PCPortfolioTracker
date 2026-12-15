@@ -360,6 +360,7 @@ def category_detail(cat_id: int):
         bank_section = {
             'linked_accounts': bank_cards_data,
             'unlinked_accounts': unlinked_accs,
+            'all_active_accounts': all_accs,
             'total_balance': sum(b['metrics']['balance'] for b in bank_cards_data),
             'total_fd_value': sum(b['metrics']['fd_value'] for b in bank_cards_data),
             'total_cc_due': sum(b['metrics']['cc_outstanding'] for b in bank_cards_data),
@@ -522,6 +523,7 @@ def category_detail(cat_id: int):
         is_subcat_target_valid=is_subcat_target_valid,
         age_dist=age_dist,
         bank_section=bank_section,
+        allowed_passive_types=CategoryRepository.allowed_passive_transaction_types(cat_id, category['name']),
         cmp_presets=CMP_PRESETS,
         growth_timeline=growth_timeline
     )
@@ -599,20 +601,32 @@ def add_category():
 
 @categories_bp.route('/categories/edit/<int:cat_id>', methods=['POST'])
 def edit_category(cat_id: int):
-    selected_passive = request.form.getlist('passive_types')
-    raw_passive = '|||'.join([p.strip().upper() for p in selected_passive if p.strip()])
+    existing = CategoryRepository.get_by_id(cat_id) or {}
+    if 'has_passive_types_field' in request.form or 'passive_types' in request.form:
+        selected_passive = request.form.getlist('passive_types')
+        raw_passive = '|||'.join([p.strip().upper() for p in selected_passive if p.strip()])
+    else:
+        raw_passive = existing.get('passive_transaction_types_raw', '')
 
-    track_updated = bool(request.form.get('track_last_updated'))
-    last_updated = None
-    if track_updated:
-        date_str = request.form.get('last_updated_date')
-        if date_str:
-            try:
-                last_updated = datetime.fromisoformat(date_str)
-            except ValueError:
+    if 'has_track_last_updated_field' in request.form or 'track_last_updated' in request.form:
+        track_updated = bool(request.form.get('track_last_updated'))
+        last_updated = None
+        if track_updated:
+            date_str = request.form.get('last_updated_date')
+            if date_str:
+                try:
+                    last_updated = datetime.fromisoformat(date_str)
+                except ValueError:
+                    last_updated = datetime.now()
+            else:
                 last_updated = datetime.now()
-        else:
-            last_updated = datetime.now()
+    else:
+        last_updated = existing.get('last_updated_date')
+
+    if 'has_convert_to_inr_field' in request.form or 'convert_to_inr' in request.form:
+        convert_to_inr = bool(request.form.get('convert_to_inr'))
+    else:
+        convert_to_inr = bool(existing.get('convert_to_inr'))
 
     is_bank = bool(request.form.get('is_bank'))
     is_equity = False if is_bank else bool(request.form.get('is_individual_equity'))
@@ -620,7 +634,7 @@ def edit_category(cat_id: int):
         'name': request.form.get('name', '').strip(),
         'currency_code': request.form.get('currency_code', 'INR').upper(),
         'last_inr_exchange_rate': float(request.form.get('last_inr_exchange_rate', 1.0) or 1.0),
-        'convert_to_inr': bool(request.form.get('convert_to_inr')),
+        'convert_to_inr': convert_to_inr,
         'is_individual_equity': is_equity,
         'is_bank': is_bank,
         'target_allocation': float(request.form.get('target_allocation', 0.0) or 0.0),

@@ -35,16 +35,28 @@ def add_currency():
     rate = float(request.form.get('exchange_rate', 1.0) or 1.0)
     is_default = bool(request.form.get('is_default'))
     if code:
-        CurrencyRepository.create(code, rate, is_default)
-        flash(f"Currency '{code}' added.", "success")
+        existing = CurrencyRepository.get_by_code(code)
+        if existing:
+            CurrencyRepository.update(existing['id'], rate, is_default, code=code)
+            flash(f"Currency '{code}' updated.", "success")
+        else:
+            CurrencyRepository.create(code, rate, is_default)
+            flash(f"Currency '{code}' added.", "success")
     return redirect(url_for('settings.list_currencies'))
 
 @settings_bp.route('/currencies/update/<int:curr_id>', methods=['POST'])
 def update_currency(curr_id: int):
+    code = request.form.get('code', '').strip().upper() or None
     rate = float(request.form.get('exchange_rate', 1.0) or 1.0)
     is_default = bool(request.form.get('is_default'))
-    CurrencyRepository.update(curr_id, rate, is_default)
-    flash("Currency exchange rate updated.", "success")
+    CurrencyRepository.update(curr_id, rate, is_default, code=code)
+    flash("Currency updated.", "success")
+    return redirect(url_for('settings.list_currencies'))
+
+@settings_bp.route('/currencies/delete/<int:curr_id>', methods=['POST'])
+def delete_currency(curr_id: int):
+    CurrencyRepository.delete(curr_id)
+    flash("Currency deleted.", "info")
     return redirect(url_for('settings.list_currencies'))
 
 @settings_bp.route('/currencies/bulk-exchange-rates', methods=['GET', 'POST'])

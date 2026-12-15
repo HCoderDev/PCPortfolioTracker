@@ -17,7 +17,7 @@
             </select>
             <select name="tx_type" class="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white">
                 <option value="all">All Types</option>
-                {% for tt in ['Opening Balance', 'Deposit', 'Withdrawal', 'Expense', 'Savings Interest', 'FD Creation', 'FD Interest Payout', 'FD Maturity Payout', 'Bank Transfer Out', 'Bank Transfer In', 'Cash Withdrawal', 'Credit Card Bill Payment'] %}
+                {% for tt in ['Opening Balance', 'Deposit', 'Withdrawal', 'Cash Spend', 'Interest Credit', 'Bank Transfer In', 'Bank Transfer Out', 'FD Creation', 'FD Closure', 'FD Interest Payout', 'FD Renewal', 'TDS Deduction', 'Bank Charges', 'Investment Outflow', 'Investment Redemption', 'Credit Card Bill Payment', 'Adjustment'] %}
                 <option value="{{ tt }}" {% if type_filter == tt %}selected{% endif %}>{{ tt }}</option>
                 {% endfor %}
             </select>
@@ -65,9 +65,13 @@
                                     "id": t.id,
                                     "amount": t.amount,
                                     "date": t.transaction_date.strftime("%Y-%m-%d") if t.transaction_date else "",
-                                    "description": t.description,
-                                    "notes": t.notes,
-                                    "audit_log": t.audit_log
+                                    "transaction_type": t.transaction_type or "",
+                                    "entry_side": t.entry_side or "",
+                                    "description": t.description or "",
+                                    "notes": t.notes or "",
+                                    "reference_number": t.reference_number or "",
+                                    "is_marked_as_expense": (t.is_marked_as_expense if t.is_marked_as_expense is defined else false),
+                                    "audit_log": t.audit_log or ""
                                 } | tojson | e }}'
                                 onclick="openLedgerEdit(this)"
                                 class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold">Edit</button>
@@ -103,13 +107,41 @@
                     <input type="date" name="transaction_date" id="ltx_date" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
                 </div>
             </div>
+            <div id="ltx_side_wrap" class="hidden">
+                <label class="block text-xs font-semibold text-slate-400 mb-1">Direction (Adjustment)</label>
+                <select name="entry_side" id="ltx_side" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                    <option value="Credit">Credit (+)</option>
+                    <option value="Debit">Debit (-)</option>
+                </select>
+            </div>
+            <div id="ltx_tds_wrap" class="hidden">
+                <label class="block text-xs font-semibold text-slate-400 mb-1">TDS Deducted (₹)</label>
+                <input type="number" step="0.01" min="0" name="tds_amount" id="ltx_tds" value="0" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+            </div>
             <div>
                 <label class="block text-xs font-semibold text-slate-400 mb-1">Description</label>
                 <input type="text" name="description" id="ltx_desc" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
             </div>
             <div>
+                <label class="block text-xs font-semibold text-slate-400 mb-1">Reference / UTR #</label>
+                <input type="text" name="reference_number" id="ltx_ref" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+            </div>
+            <div>
                 <label class="block text-xs font-semibold text-slate-400 mb-1">Notes</label>
                 <input type="text" name="notes" id="ltx_notes" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+            </div>
+            <div id="ltx_exp_wrap" class="space-y-2 pt-1">
+                <label class="flex items-center gap-2 text-xs text-slate-300">
+                    <input type="checkbox" name="link_as_expense" id="ltx_is_exp" value="1" class="rounded">
+                    <span>Link as Expense entry</span>
+                </label>
+                <div class="grid grid-cols-2 gap-3">
+                    <select name="expense_category_id" id="ltx_exp_cat" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white">
+                        <option value="">Uncategorized</option>
+                        {% for ec in exp_cats %}<option value="{{ ec.id }}">{{ ec.name }}</option>{% endfor %}
+                    </select>
+                    <input type="text" name="merchant" id="ltx_merchant" placeholder="Merchant (opt)" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white">
+                </div>
             </div>
             <div id="ltx_audit" class="hidden text-[11px] bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-400 max-h-24 overflow-y-auto whitespace-pre-wrap"></div>
             <div class="flex justify-end gap-2 pt-2">
@@ -130,6 +162,14 @@ function openLedgerEdit(btn) {
     document.getElementById('ltx_date').value = d.date;
     document.getElementById('ltx_desc').value = d.description || '';
     document.getElementById('ltx_notes').value = d.notes || '';
+    document.getElementById('ltx_ref').value = d.reference_number || '';
+    document.getElementById('ltx_side_wrap').classList.toggle('hidden', d.transaction_type !== 'Adjustment');
+    document.getElementById('ltx_side').value = d.entry_side || 'Debit';
+    const isInt = d.transaction_type === 'Interest Credit' || d.transaction_type === 'FD Interest Payout';
+    document.getElementById('ltx_tds_wrap').classList.toggle('hidden', !isInt);
+    const canExp = ['Withdrawal', 'Cash Spend', 'Bank Charges', 'Adjustment'].includes(d.transaction_type);
+    document.getElementById('ltx_exp_wrap').classList.toggle('hidden', !canExp);
+    document.getElementById('ltx_is_exp').checked = !!d.is_marked_as_expense;
     const audit = document.getElementById('ltx_audit');
     if (d.audit_log) { audit.textContent = d.audit_log; audit.classList.remove('hidden'); }
     else { audit.classList.add('hidden'); }

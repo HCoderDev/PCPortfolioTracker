@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta
+import calendar
 from flask import Blueprint, request, redirect, url_for, flash, jsonify
 from app.repositories.transaction_repository import TransactionRepository
 from app.repositories.asset_repository import AssetRepository
@@ -69,6 +71,9 @@ def add_transaction():
     }
     new_id = TransactionRepository.create(data)
 
+    if bool(req_data.get('set_as_current_price')) and price_per_unit > 0:
+        AssetRepository.update_price(asset_id, price_per_unit)
+
     # Mark non-unitized or closing asset as completed (3d1f3ff TransactionFormView.save)
     if asset and (cfg.closes_asset or (holding_type != 'investment' and is_sell_tx)):
         AssetRepository.mark_completed(asset_id, True)
@@ -79,6 +84,97 @@ def add_transaction():
     flash("Transaction recorded.", "success")
     next_url = request.form.get('next') or url_for('assets.asset_detail', asset_id=asset_id)
     return redirect(next_url)
+
+
+@transactions_bp.route('/transactions/add-bulk', methods=['POST'])
+def add_bulk_transactions():
+    req_data = request.get_json() if request.is_json else request.form
+    asset_id = int(req_data.get('asset_id'))
+    tx_type = req_data.get('type', 'BUY').upper()
+    raw_type = req_data.get('raw_type', tx_type).upper()
+    frequency = (req_data.get('frequency') or 'Monthly').strip()
+    day_of_month = int(req_data.get('day_of_month') or 1)
+    start_dt = parse_iso_date(req_data.get('start_date'))
+    end_dt = parse_iso_date(req_data.get('end_date'))
+    if not start_dt or not end_dt or end_dt < start_dt:
+        if is_ajax():
+            return jsonify({'status': 'error', 'message': 'Invalid start/end date range.'}), 400
+        flash("Invalid start or end date for bulk schedule.", "danger")
+        return redirect(url_for('assets.asset_detail', asset_id=asset_id))
+
+    entry_method = (req_data.get('entry_method') or 'units').strip().lower()
+    price_per_unit = float(req_data.get('price_per_unit') or 0.0)
+    raw_units = float(req_data.get('units') or 0.0)
+    installment_amt = float(req_data.get('installment_amount') or 0.0)
+
+    is_income = tx_type in ['DIVIDEND', 'INTEREST'] or raw_type in ['DIVIDEND', 'INTEREST', 'INTEREST_PAYOUT', 'BONUS', 'COUPON', 'SURVIVAL_BENEFIT']
+    if is_income:
+        units = 1.0
+    elif entry_method == 'amount':
+        if price_per_unit <= 0:
+            if is_ajax():
+                return jsonify({'status': 'error', 'message': 'Price per unit must be positive for amount-based SIP.'}), 400
+            flash("Price per unit must be positive for amount-based SIP.", "danger")
+            return redirect(url_for('assets.asset_detail', asset_id=asset_id))
+        units = round(installment_amt / price_per_unit, 6)
+    else:
+        units = raw_units
+
+    broker_id = int(req_data.get('broker_id')) if req_data.get('broker_id') else None
+    inr_rate = float(req_data.get('inr_exchange_rate')) if req_data.get('inr_exchange_rate') else None
+    notes = str(req_data.get('notes', '')).strip()
+
+    # Build schedule dates cleanly matching iOS TransactionFormView
+    dates = []
+    if frequency in ('Weekly', 'Bi-Weekly'):
+        step_days = 7 if frequency == 'Weekly' else 14
+        cur = start_dt
+        while cur <= end_dt:
+            dates.append(cur)
+            cur = cur + timedelta(days=step_days)
+    else:
+        step_months = 3 if frequency == 'Quarterly' else 1
+        y, m = start_dt.year, start_dt.month
+        clamped = min(max(1, day_of_month), calendar.monthrange(y, m)[1])
+        first_cand = start_dt.replace(year=y, month=m, day=clamped)
+        if first_cand < start_dt:
+            m += step_months
+            while m > 12:
+                m -= 12
+                y += 1
+        while True:
+            d_clamped = min(max(1, day_of_month), calendar.monthrange(y, m)[1])
+            cand = start_dt.replace(year=y, month=m, day=d_clamped)
+            if cand > end_dt:
+                break
+            dates.append(cand)
+            m += step_months
+            while m > 12:
+                m -= 12
+                y += 1
+
+    created_ids = []
+    for dt in dates:
+        created_ids.append(TransactionRepository.create({
+            'asset_id': asset_id,
+            'broker_id': broker_id,
+            'type': tx_type,
+            'raw_type': raw_type,
+            'units': units,
+            'price_per_unit': price_per_unit,
+            'date': dt,
+            'inr_exchange_rate': inr_rate,
+            'notes': notes or f"{frequency} Schedule",
+        }))
+
+    if bool(req_data.get('set_as_current_price')) and price_per_unit > 0 and created_ids:
+        AssetRepository.update_price(asset_id, price_per_unit)
+
+    if is_ajax():
+        return jsonify({'status': 'success', 'count': len(created_ids), 'asset_id': asset_id})
+
+    flash(f"Recorded {len(created_ids)} scheduled transactions ({frequency}).", "success")
+    return redirect(url_for('assets.asset_detail', asset_id=asset_id))
 
 @transactions_bp.route('/transactions/edit/<int:tx_id>', methods=['POST'])
 def edit_transaction(tx_id: int):

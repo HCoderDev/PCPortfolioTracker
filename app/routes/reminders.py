@@ -38,6 +38,19 @@ def add_reminder():
     flash("Reminder created.", "success")
     return redirect(url_for('reminders.index'))
 
+@reminders_bp.route('/reminders/edit/<int:reminder_id>', methods=['POST'])
+def edit_reminder(reminder_id: int):
+    data = {
+        'asset_id': int(request.form.get('asset_id')) if request.form.get('asset_id') else None,
+        'title': request.form.get('title', '').strip(),
+        'notes': request.form.get('notes', '').strip(),
+        'event_date': parse_iso_date(request.form.get('event_date')),
+        'is_completed': bool(request.form.get('is_completed')),
+    }
+    ReminderRepository.update(reminder_id, data)
+    flash("Reminder updated.", "success")
+    return redirect(url_for('reminders.index'))
+
 @reminders_bp.route('/reminders/toggle/<int:reminder_id>', methods=['POST'])
 def toggle_reminder(reminder_id: int):
     is_completed = bool(request.form.get('is_completed'))

@@ -33,12 +33,16 @@ class CurrencyRepository:
         return new_pk
 
     @staticmethod
-    def update(curr_id: int, exchange_rate: float, is_default: bool = False):
+    def update(curr_id: int, exchange_rate: float, is_default: bool = False, code: str = None):
         db = get_db()
         if is_default:
             db.execute("UPDATE ZCURRENCY SET ZISDEFAULT = 0;")
-        db.execute("UPDATE ZCURRENCY SET ZEXCHANGERATE = ?, ZISDEFAULT = ? WHERE Z_PK = ?;",
-                   (exchange_rate, 1 if is_default else 0, curr_id))
+        if code:
+            db.execute("UPDATE ZCURRENCY SET ZCODE = ?, ZEXCHANGERATE = ?, ZISDEFAULT = ? WHERE Z_PK = ?;",
+                       (code.strip().upper(), exchange_rate, 1 if is_default else 0, curr_id))
+        else:
+            db.execute("UPDATE ZCURRENCY SET ZEXCHANGERATE = ?, ZISDEFAULT = ? WHERE Z_PK = ?;",
+                       (exchange_rate, 1 if is_default else 0, curr_id))
         db.commit()
 
     @staticmethod

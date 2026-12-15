@@ -23,14 +23,14 @@ class AnalysisRepository:
             db.execute("""
                 UPDATE ZSTOCKVALUEANALYSIS SET
                     ZANALYSISDATE = ?, ZINVESTMENTPERIOD = ?, ZCMP = ?, ZINTRINSICPE = ?, ZINDUSTRYPE = ?,
-                    ZBOOKVALUE = ?, ZDEBTTOEQUITY = ?, ZFREECASHFLOW = ?, ZFREECASHFLOWRATIO = ?,
+                    ZBOOKVALUE = ?, ZDEBTTOEQUITY = ?, ZPRICETOSALES = ?, ZFREECASHFLOW = ?, ZFREECASHFLOWRATIO = ?,
                     ZCONSENSUSGROWTHRATE = ?, ZCONSENSUSDIVPAYOUTRATIO = ?, ZEPSVALUESSTRING = ?,
                     ZDPSVALUESSTRING = ?, ZINDUSTRY = ?, ZBESTCASEPE = ?
                 WHERE Z_PK = ?;
             """, (
-                now_ts, data.get('investment_period', 5), data.get('cmp', 0.0), data.get('intrinsic_pe', 0.0),
+                now_ts, data.get('investment_period', 3), data.get('cmp', 0.0), data.get('intrinsic_pe', 0.0),
                 data.get('industry_pe', 0.0), data.get('book_value', 0.0), data.get('debt_to_equity', 0.0),
-                data.get('free_cash_flow', 0.0), data.get('fcf_ratio', 0.0), data.get('consensus_growth_rate', 0.0),
+                data.get('price_to_sales', 0.0), data.get('free_cash_flow', 0.0), data.get('fcf_ratio', 0.0), data.get('consensus_growth_rate', 0.0),
                 data.get('consensus_div_payout_ratio', 0.0), eps_str, dps_str, data.get('industry', ''),
                 data.get('best_case_pe', 0.0), pk
             ))
@@ -41,13 +41,13 @@ class AnalysisRepository:
             db.execute("""
                 INSERT INTO ZSTOCKVALUEANALYSIS (
                     Z_PK, Z_ENT, Z_OPT, ZASSET, ZANALYSISDATE, ZINVESTMENTPERIOD, ZCMP, ZINTRINSICPE, ZINDUSTRYPE,
-                    ZBOOKVALUE, ZDEBTTOEQUITY, ZFREECASHFLOW, ZFREECASHFLOWRATIO, ZCONSENSUSGROWTHRATE,
+                    ZBOOKVALUE, ZDEBTTOEQUITY, ZPRICETOSALES, ZFREECASHFLOW, ZFREECASHFLOWRATIO, ZCONSENSUSGROWTHRATE,
                     ZCONSENSUSDIVPAYOUTRATIO, ZEPSVALUESSTRING, ZDPSVALUESSTRING, ZINDUSTRY, ZBESTCASEPE
-                ) VALUES (?, 9, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+                ) VALUES (?, 9, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
             """, (
-                new_pk, asset_id, now_ts, data.get('investment_period', 5), data.get('cmp', 0.0),
+                new_pk, asset_id, now_ts, data.get('investment_period', 3), data.get('cmp', 0.0),
                 data.get('intrinsic_pe', 0.0), data.get('industry_pe', 0.0), data.get('book_value', 0.0),
-                data.get('debt_to_equity', 0.0), data.get('free_cash_flow', 0.0), data.get('fcf_ratio', 0.0),
+                data.get('debt_to_equity', 0.0), data.get('price_to_sales', 0.0), data.get('free_cash_flow', 0.0), data.get('fcf_ratio', 0.0),
                 data.get('consensus_growth_rate', 0.0), data.get('consensus_div_payout_ratio', 0.0),
                 eps_str, dps_str, data.get('industry', ''), data.get('best_case_pe', 0.0)
             ))
@@ -104,12 +104,13 @@ class AnalysisRepository:
             'id': d['Z_PK'],
             'asset_id': d.get('ZASSET'),
             'analysis_date': core_data_timestamp_to_datetime(d.get('ZANALYSISDATE')),
-            'investment_period': d.get('ZINVESTMENTPERIOD', 5),
+            'investment_period': d.get('ZINVESTMENTPERIOD', 3) or 3,
             'cmp': d.get('ZCMP', 0.0) or 0.0,
             'intrinsic_pe': d.get('ZINTRINSICPE', 0.0) or 0.0,
             'industry_pe': d.get('ZINDUSTRYPE', 0.0) or 0.0,
             'book_value': d.get('ZBOOKVALUE', 0.0) or 0.0,
             'debt_to_equity': d.get('ZDEBTTOEQUITY', 0.0) or 0.0,
+            'price_to_sales': d.get('ZPRICETOSALES', 0.0) or 0.0,
             'free_cash_flow': d.get('ZFREECASHFLOW', 0.0) or 0.0,
             'fcf_ratio': d.get('ZFREECASHFLOWRATIO', 0.0) or 0.0,
             'consensus_growth_rate': d.get('ZCONSENSUSGROWTHRATE', 0.0) or 0.0,

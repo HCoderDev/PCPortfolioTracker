@@ -12,40 +12,77 @@
         <form method="POST" action="{{ url_for('analysis.stock_value_analysis', asset_id=asset.id) }}" class="space-y-4 text-xs">
             <div class="grid grid-cols-2 gap-4">
                 <div>
+                    <label class="block font-semibold text-slate-300 mb-1">Industry (e.g. Banking, IT, Pharma)</label>
+                    <input type="text" name="industry" value="{{ analysis.industry if analysis else '' }}" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                </div>
+                <div>
                     <label class="block font-semibold text-slate-300 mb-1">Current Market Price (CMP)</label>
                     <input type="number" step="any" name="cmp" value="{{ analysis.cmp if analysis else asset.current_price }}" required class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono">
                 </div>
+            </div>
+
+            <div class="grid grid-cols-3 gap-4">
                 <div>
-                    <label class="block font-semibold text-slate-300 mb-1">Intrinsic PE</label>
+                    <label class="block font-semibold text-slate-300 mb-1">Book Value / Share</label>
+                    <input type="number" step="any" name="book_value" value="{{ analysis.book_value if analysis else 0.0 }}" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono">
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">Industry P/E</label>
+                    <input type="number" step="any" name="industry_pe" value="{{ analysis.industry_pe if analysis else 20.0 }}" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono">
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">Intrinsic P/E (Avg PE)</label>
                     <input type="number" step="any" name="intrinsic_pe" value="{{ analysis.intrinsic_pe if analysis else 15.0 }}" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono">
                 </div>
             </div>
 
             <div class="grid grid-cols-2 gap-4">
                 <div>
-                    <label class="block font-semibold text-slate-300 mb-1">Industry PE</label>
-                    <input type="number" step="any" name="industry_pe" value="{{ analysis.industry_pe if analysis else 20.0 }}" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono">
+                    <label class="block font-semibold text-slate-300 mb-1">Historical EPS String (comma-separated, latest first)</label>
+                    <input type="text" name="eps_values_string" value="{{ analysis.eps_values_string if analysis else '' }}" placeholder="e.g. 71.4, 60.8, 52.1, 45.2" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono">
                 </div>
                 <div>
-                    <label class="block font-semibold text-slate-300 mb-1">Book Value per Share</label>
-                    <input type="number" step="any" name="book_value" value="{{ analysis.book_value if analysis else 0.0 }}" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono">
+                    <label class="block font-semibold text-slate-300 mb-1">Historical DPS String (comma-separated, latest first)</label>
+                    <input type="text" name="dps_values_string" value="{{ analysis.dps_values_string if analysis else '' }}" placeholder="e.g. 12.0, 10.0, 8.5, 7.0" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono">
                 </div>
             </div>
 
-            <div class="grid grid-cols-2 gap-4">
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
                 <div>
-                    <label class="block font-semibold text-slate-300 mb-1">Debt to Equity Ratio</label>
+                    <label class="block font-semibold text-slate-300 mb-1">Debt / Equity (D/E)</label>
                     <input type="number" step="any" name="debt_to_equity" value="{{ analysis.debt_to_equity if analysis else 0.0 }}" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono">
                 </div>
                 <div>
-                    <label class="block font-semibold text-slate-300 mb-1">Consensus Growth Rate (% p.a.)</label>
-                    <input type="number" step="any" name="consensus_growth_rate" value="{{ analysis.consensus_growth_rate if analysis else 10.0 }}" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono">
+                    <label class="block font-semibold text-slate-300 mb-1">Price / Sales (P/S)</label>
+                    <input type="number" step="any" name="price_to_sales" value="{{ analysis.price_to_sales if analysis else 0.0 }}" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono">
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">Free Cash Flow (FCF)</label>
+                    <input type="number" step="any" name="free_cash_flow" value="{{ analysis.free_cash_flow if analysis else 0.0 }}" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono">
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">FCF / Net Income (%)</label>
+                    <input type="number" step="any" name="fcf_ratio" value="{{ analysis.fcf_ratio if analysis else 0.0 }}" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono">
                 </div>
             </div>
 
-            <div>
-                <label class="block font-semibold text-slate-300 mb-1">Historical EPS String (comma-separated)</label>
-                <input type="text" name="eps_values_string" value="{{ analysis.eps_values_string if analysis else '' }}" placeholder="e.g. 45.2, 52.1, 60.8, 71.4" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono">
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">Best Case P/E</label>
+                    <input type="number" step="any" name="best_case_pe" value="{{ analysis.best_case_pe if analysis else 0.0 }}" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono">
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">Consensus Growth (% p.a.)</label>
+                    <input type="number" step="any" name="consensus_growth_rate" value="{{ analysis.consensus_growth_rate if analysis else 10.0 }}" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono">
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">Div Payout Ratio (%)</label>
+                    <input type="number" step="any" name="consensus_div_payout_ratio" value="{{ analysis.consensus_div_payout_ratio if analysis else 0.0 }}" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono">
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">Investment Period (Yrs)</label>
+                    <input type="number" min="1" max="10" name="investment_period" value="{{ analysis.investment_period if analysis else 3 }}" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono">
+                </div>
             </div>
 
             <div class="pt-3 border-t border-slate-800 flex justify-end space-x-2">

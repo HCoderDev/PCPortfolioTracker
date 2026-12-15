@@ -49,6 +49,21 @@ class NoteRepository:
         return new_pk
 
     @staticmethod
+    def update(note_id: int, data: dict):
+        db = get_db()
+        note_dt = data.get('date') or datetime.now(timezone.utc)
+        db.execute("""
+            UPDATE ZASSETNOTE SET ZTITLE = ?, ZNOTEDESCRIPTION = ?, ZDATE = ?
+            WHERE Z_PK = ?;
+        """, (
+            data.get('title', ''),
+            data.get('description', ''),
+            datetime_to_core_data_timestamp(note_dt),
+            note_id,
+        ))
+        db.commit()
+
+    @staticmethod
     def delete(note_id: int):
         db = get_db()
         db.execute("DELETE FROM ZASSETNOTE WHERE Z_PK = ?;", (note_id,))

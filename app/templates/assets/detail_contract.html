@@ -259,7 +259,7 @@
         {% if transactions %}
         <div class="space-y-2.5">
             {% for tx in transactions %}
-            <div onclick="openEditTxModal({id: {{ tx.id }}, type: '{{ tx.type }}', raw_type: '{{ tx.raw_type }}', date: '{{ tx.date.strftime('%Y-%m-%d') if tx.date else '' }}', units: {{ tx.units }}, price_per_unit: {{ tx.price_per_unit }}, broker_id: '{{ tx.broker_id or '' }}', notes: '{{ tx.notes or '' }}'})" class="apple-card rounded-2xl p-4 transition hover:border-indigo-500/50 flex items-center justify-between gap-4 cursor-pointer group">
+            <div onclick="openEditTxModal({id: {{ tx.id }}, type: '{{ tx.type }}', raw_type: '{{ tx.raw_type }}', date: '{{ tx.date.strftime('%Y-%m-%d') if tx.date else '' }}', units: {{ tx.units }}, price_per_unit: {{ tx.price_per_unit }}, broker_id: '{{ tx.broker_id or '' }}', inr_exchange_rate: {{ tx.inr_exchange_rate if tx.inr_exchange_rate is not none else 'null' }}, is_reinvested: {{ 'true' if tx.is_reinvested is sameas true else ('false' if tx.is_reinvested is sameas false else 'null') }}, reinvested_into: '{{ (tx.reinvested_into_asset_name or '').replace('\'', '\\\'') }}', notes: '{{ (tx.notes or '').replace('\'', '\\\'') }}'})" class="apple-card rounded-2xl p-4 transition hover:border-indigo-500/50 flex items-center justify-between gap-4 cursor-pointer group">
                 <div class="flex items-center space-x-3.5 min-w-0">
                     {% set raw_u = (tx.raw_type or tx.type or '').upper() %}
                     {% if raw_u in ['BUY', 'PURCHASE'] %}{% set icon_cls = 'fa-cart-shopping' %}{% set circle_cls = 'bg-indigo-500/15 text-indigo-400 border border-indigo-500/30' %}
@@ -462,14 +462,20 @@
 
 <!-- Add Transaction Modal -->
 <div id="addTxModal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
-    <div class="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-4">
         <div class="flex items-center justify-between border-b border-slate-800 pb-3">
             <h3 class="font-bold text-base text-white">Record Contract Entry</h3>
             <button onclick="document.getElementById('addTxModal').classList.add('hidden')" class="text-slate-400 hover:text-white">
                 <i class="fa-solid fa-xmark"></i>
             </button>
         </div>
-        <form method="POST" action="{{ url_for('transactions.add_transaction') }}" class="space-y-3 text-xs">
+
+        <div class="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-950 border border-slate-800 text-xs font-semibold">
+            <button type="button" id="cnt_mode_single_btn" onclick="switchContractAddMode('single')" class="py-1.5 rounded-lg bg-indigo-600 text-white transition">Single Entry</button>
+            <button type="button" id="cnt_mode_bulk_btn" onclick="switchContractAddMode('bulk')" class="py-1.5 rounded-lg text-slate-400 hover:text-white transition">SIP / Bulk Schedule</button>
+        </div>
+
+        <form id="contractSingleTxForm" method="POST" action="{{ url_for('transactions.add_transaction') }}" class="space-y-3 text-xs">
             <input type="hidden" name="asset_id" value="{{ asset.id }}">
             <div class="grid grid-cols-2 gap-3">
                 <div>
@@ -494,14 +500,111 @@
                 <input type="hidden" name="units" value="1.0">
             </div>
 
+            {% if category and category.currency_code != 'INR' %}
             <div>
-                <label class="block font-semibold text-slate-300 mb-1">Notes / Remarks</label>
-                <input type="text" id="contract_add_tx_notes" name="notes" placeholder="Ref ID or memo..." class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                <label class="block font-semibold text-slate-300 mb-1">{{ category.currency_code }} &rarr; INR Exchange Rate (Optional)</label>
+                <input type="number" step="any" name="inr_exchange_rate" value="{{ exchange_rate }}" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono">
+            </div>
+            {% endif %}
+
+            <div class="grid grid-cols-2 gap-3">
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">Broker / Institution</label>
+                    <select name="broker_id" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                        <option value="">None / Direct</option>
+                        {% for b in brokers %}
+                        <option value="{{ b.id }}">{{ b.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">Notes / Remarks</label>
+                    <input type="text" id="contract_add_tx_notes" name="notes" placeholder="Ref ID or memo..." class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                </div>
+            </div>
+
+            <div id="contract_add_reinvest_wrap" class="hidden grid grid-cols-2 gap-3 pt-2 border-t border-slate-800">
+                <div>
+                    <label class="block font-semibold text-purple-300 mb-1">Proceeds Classification</label>
+                    <select name="is_reinvested" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                        <option value="">Ask Later / Unclassified</option>
+                        <option value="true">Reinvested / Rebalanced</option>
+                        <option value="false">Cashed Out (External)</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">Reinvested Into (Opt)</label>
+                    <input type="text" name="reinvested_into_asset_name" placeholder="Target asset..." class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                </div>
             </div>
 
             <div class="pt-3 border-t border-slate-800 flex justify-end space-x-2">
                 <button type="button" onclick="document.getElementById('addTxModal').classList.add('hidden')" class="px-4 py-2 bg-slate-800 text-slate-300 rounded-xl font-semibold hover:bg-slate-700">Cancel</button>
                 <button type="submit" class="px-4 py-2 bg-indigo-600 text-white rounded-xl font-semibold hover:bg-indigo-500 shadow-md shadow-indigo-600/30">Save Entry</button>
+            </div>
+        </form>
+
+        <form id="contractBulkTxForm" method="POST" action="{{ url_for('transactions.add_bulk_transactions') }}" class="hidden space-y-3 text-xs">
+            <input type="hidden" name="asset_id" value="{{ asset.id }}">
+            <input type="hidden" name="entry_method" value="units">
+            <input type="hidden" name="units" value="1.0">
+            <div class="grid grid-cols-2 gap-3">
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">Transaction Type</label>
+                    <select name="type" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                        {% for tx_cfg in allowed_transactions %}
+                        <option value="{{ tx_cfg.raw_type }}">{{ tx_cfg.display_name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">Frequency</label>
+                    <select name="frequency" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                        <option value="Monthly">Monthly</option>
+                        <option value="Quarterly">Quarterly</option>
+                        <option value="Bi-Weekly">Bi-Weekly</option>
+                        <option value="Weekly">Weekly</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">Start Date</label>
+                    <input type="date" name="start_date" required class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">End Date</label>
+                    <input type="date" name="end_date" required class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">Day of Month (1-31)</label>
+                    <input type="number" min="1" max="31" name="day_of_month" value="5" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">Amount per Entry</label>
+                    <input type="number" step="any" name="price_per_unit" required class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono">
+                </div>
+            </div>
+            {% if category and category.currency_code != 'INR' %}
+            <div>
+                <label class="block font-semibold text-slate-300 mb-1">{{ category.currency_code }} &rarr; INR Exchange Rate</label>
+                <input type="number" step="any" name="inr_exchange_rate" value="{{ exchange_rate }}" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono">
+            </div>
+            {% endif %}
+            <div class="grid grid-cols-2 gap-3">
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">Broker</label>
+                    <select name="broker_id" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                        <option value="">None / Direct</option>
+                        {% for b in brokers %}<option value="{{ b.id }}">{{ b.name }}</option>{% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">Notes</label>
+                    <input type="text" name="notes" placeholder="Recurring memo..." class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                </div>
+            </div>
+            <div class="pt-3 border-t border-slate-800 flex justify-end space-x-2">
+                <button type="button" onclick="document.getElementById('addTxModal').classList.add('hidden')" class="px-4 py-2 bg-slate-800 text-slate-300 rounded-xl font-semibold hover:bg-slate-700">Cancel</button>
+                <button type="submit" class="px-4 py-2 bg-indigo-600 text-white rounded-xl font-semibold hover:bg-indigo-500 shadow-md shadow-indigo-600/30">Generate Schedule</button>
             </div>
         </form>
     </div>
@@ -597,7 +700,7 @@
                 </div>
                 <div>
                     <label class="block font-semibold text-slate-300 mb-1">Current CMP / Price</label>
-                    <input type="number" step="any" name="current_price" value="{{ asset.current_price or 0.0 }}" class="w-full bg-slate-950 border border-slate-800 text-white font-mono rounded-xl p-2.5">
+                    <input type="number" step="any" name="current_price" id="contract_edit_inv_price" value="{{ asset.current_price or 0.0 }}" class="w-full bg-slate-950 border border-slate-800 text-white font-mono rounded-xl p-2.5">
                 </div>
             </div>
 
@@ -611,7 +714,7 @@
             <div id="contract_edit_group_balance" class="{% if asset.holding_type == 'investment' %}hidden{% endif %} grid grid-cols-2 gap-3">
                 <div>
                     <label id="contract_edit_balance_label" class="block font-semibold text-slate-300 mb-1">Current Balance / Valuation</label>
-                    <input type="number" step="any" name="current_price" value="{{ asset.current_price or 0.0 }}" class="w-full bg-slate-950 border border-slate-800 text-white font-mono rounded-xl p-2.5">
+                    <input type="number" step="any" name="current_price" id="contract_edit_bal_price" value="{{ asset.current_price or 0.0 }}" class="w-full bg-slate-950 border border-slate-800 text-white font-mono rounded-xl p-2.5">
                 </div>
                 <div id="contract_edit_field_interest_rate" class="{% if asset.holding_type == 'investment' or asset.holding_type == 'bankBalance' %}hidden{% endif %}">
                     <label class="block font-semibold text-slate-300 mb-1">Interest Rate (% p.a.)</label>
@@ -680,8 +783,6 @@
                         <select name="tax_asset_type" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
                             <option value="equity" {% if asset.tax_asset_type == 'equity' %}selected{% endif %}>Equity (Stocks/MFs)</option>
                             <option value="debt" {% if asset.tax_asset_type == 'debt' %}selected{% endif %}>Debt / Fixed Income</option>
-                            <option value="real_estate" {% if asset.tax_asset_type == 'real_estate' %}selected{% endif %}>Real Estate</option>
-                            <option value="gold" {% if asset.tax_asset_type == 'gold' %}selected{% endif %}>Gold</option>
                             <option value="other" {% if asset.tax_asset_type == 'other' %}selected{% endif %}>Other / Alternate</option>
                         </select>
                     </div>
@@ -736,6 +837,10 @@
         if (groupInv) groupInv.classList.toggle('hidden', val !== 'investment');
         if (groupInst) groupInst.classList.toggle('hidden', val === 'investment');
         if (groupBal) groupBal.classList.toggle('hidden', val === 'investment');
+        const invPrice = document.getElementById('contract_edit_inv_price');
+        const balPrice = document.getElementById('contract_edit_bal_price');
+        if (invPrice) invPrice.disabled = (val !== 'investment');
+        if (balPrice) balPrice.disabled = (val === 'investment');
         if (fieldInt) fieldInt.classList.toggle('hidden', val === 'investment' || val === 'bankBalance');
         if (groupFd) groupFd.classList.toggle('hidden', val !== 'fixedDeposit' && val !== 'postOffice');
         if (groupIns) groupIns.classList.toggle('hidden', val !== 'insuranceAnnuity');
@@ -751,6 +856,37 @@
             }
         }
     }
+    function switchContractAddMode(mode) {
+        const sForm = document.getElementById('contractSingleTxForm');
+        const bForm = document.getElementById('contractBulkTxForm');
+        const sBtn = document.getElementById('cnt_mode_single_btn');
+        const bBtn = document.getElementById('cnt_mode_bulk_btn');
+        if (!sForm || !bForm) return;
+        const isBulk = mode === 'bulk';
+        sForm.classList.toggle('hidden', isBulk);
+        bForm.classList.toggle('hidden', !isBulk);
+        sBtn.className = 'py-1.5 rounded-lg transition ' + (isBulk ? 'text-slate-400 hover:text-white' : 'bg-indigo-600 text-white');
+        bBtn.className = 'py-1.5 rounded-lg transition ' + (isBulk ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white');
+    }
+    function onContractTxTypeChange(selectEl) {
+        if (!selectEl) return;
+        const val = (selectEl.value || '').toUpperCase();
+        const opt = selectEl.options[selectEl.selectedIndex];
+        const prompt = opt ? opt.getAttribute('data-prompt') : '';
+        const notesEl = document.getElementById('contract_add_tx_notes');
+        if (notesEl && prompt) notesEl.placeholder = prompt;
+        const isOut = ['SELL', 'WITHDRAWAL', 'MATURITY', 'SURRENDER', 'REDEMPTION'].includes(val);
+        const rw = document.getElementById('contract_add_reinvest_wrap');
+        if (rw) rw.classList.toggle('hidden', !isOut);
+    }
+    document.addEventListener('DOMContentLoaded', () => {
+        const isInv = '{{ asset.holding_type }}' === 'investment';
+        const invPrice = document.getElementById('contract_edit_inv_price');
+        const balPrice = document.getElementById('contract_edit_bal_price');
+        if (invPrice) invPrice.disabled = !isInv;
+        if (balPrice) balPrice.disabled = isInv;
+        onContractTxTypeChange(document.getElementById('contract_add_tx_type'));
+    });
 </script>
 <!-- Edit & Delete Transaction Modal -->
 <div id="editTxModal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
@@ -771,7 +907,7 @@
             <div class="grid grid-cols-2 gap-3">
                 <div>
                     <label class="block font-semibold text-slate-300 mb-1">Type</label>
-                    <select id="edit_tx_type" name="type" required class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                    <select id="edit_tx_type" name="type" required onchange="onContractEditTxTypeChange()" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
                         {% for tx_cfg in allowed_transactions %}
                         <option value="{{ tx_cfg.raw_type }}">{{ tx_cfg.display_name }}</option>
                         {% endfor %}
@@ -802,6 +938,28 @@
                 <div>
                     <label class="block font-semibold text-slate-300 mb-1">Notes</label>
                     <input type="text" id="edit_tx_notes" name="notes" placeholder="Ref ID or memo..." class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                </div>
+            </div>
+
+            {% if category and category.currency_code != 'INR' %}
+            <div>
+                <label class="block font-semibold text-slate-300 mb-1">{{ category.currency_code }} &rarr; INR Exchange Rate (Optional)</label>
+                <input type="number" step="any" id="edit_tx_inr_rate" name="inr_exchange_rate" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono">
+            </div>
+            {% endif %}
+
+            <div id="contract_edit_reinvest_wrap" class="hidden grid grid-cols-2 gap-3 pt-2 border-t border-slate-800">
+                <div>
+                    <label class="block font-semibold text-purple-300 mb-1">Proceeds Classification</label>
+                    <select id="edit_tx_is_reinvested" name="is_reinvested" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                        <option value="">Unclassified</option>
+                        <option value="true">Reinvested / Rebalanced</option>
+                        <option value="false">Cashed Out (External)</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">Reinvested Into (Opt)</label>
+                    <input type="text" id="edit_tx_reinvested_into" name="reinvested_into_asset_name" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
                 </div>
             </div>
 
@@ -859,6 +1017,11 @@
     window.formatDateDDMMYYYY = formatDateDDMMYYYY;
     window.switchTab = switchTab;
 
+    function onContractEditTxTypeChange() {
+        const val = (document.getElementById('edit_tx_type')?.value || '').toUpperCase();
+        const rw = document.getElementById('contract_edit_reinvest_wrap');
+        if (rw) rw.classList.toggle('hidden', !['SELL', 'WITHDRAWAL', 'MATURITY', 'SURRENDER', 'REDEMPTION'].includes(val));
+    }
     function openEditTxModal(tx) {
         if (!tx) return;
         document.getElementById('edit_tx_id').value = tx.id;
@@ -876,6 +1039,13 @@
         document.getElementById('edit_tx_price').value = tx.price_per_unit || 0;
         document.getElementById('edit_tx_broker_id').value = tx.broker_id || '';
         document.getElementById('edit_tx_notes').value = tx.notes || '';
+        const rateEl = document.getElementById('edit_tx_inr_rate');
+        if (rateEl) rateEl.value = tx.inr_exchange_rate != null ? tx.inr_exchange_rate : '';
+        const reEl = document.getElementById('edit_tx_is_reinvested');
+        if (reEl) reEl.value = tx.is_reinvested === true ? 'true' : (tx.is_reinvested === false ? 'false' : '');
+        const reInto = document.getElementById('edit_tx_reinvested_into');
+        if (reInto) reInto.value = tx.reinvested_into || '';
+        onContractEditTxTypeChange();
         
         document.getElementById('editTxForm').action = '/transactions/edit/' + tx.id;
         document.getElementById('editTxModal').classList.remove('hidden');

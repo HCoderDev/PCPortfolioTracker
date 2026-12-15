@@ -215,10 +215,16 @@
                 </div>
                 <div>
                     <label class="block font-semibold text-slate-300 mb-1">Category</label>
-                    <select name="category_id" required class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                    <select name="category_id" id="add_asset_category_id" onchange="onAssetCategoryChange()" required class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
                         {% for c in categories %}
                         <option value="{{ c.id }}">{{ c.name }} ({{ c.currency_code }})</option>
                         {% endfor %}
+                    </select>
+                </div>
+                <div class="col-span-2">
+                    <label class="block font-semibold text-slate-300 mb-1">Sub-category (Optional)</label>
+                    <select name="subcategory_id" id="add_asset_subcategory_id" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                        <option value="">None / Unassigned</option>
                     </select>
                 </div>
             </div>
@@ -236,7 +242,7 @@
                 </div>
                 <div>
                     <label class="block font-semibold text-slate-300 mb-1">Current CMP / Price</label>
-                    <input type="number" step="any" name="current_price" value="0.0" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                    <input type="number" step="any" name="current_price" id="add_asset_inv_price" value="0.0" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
                 </div>
                 <div>
                     <label class="block font-semibold text-slate-300 mb-1">External CMP API Symbol</label>
@@ -258,7 +264,7 @@
             <div id="field_group_balance" class="hidden grid grid-cols-2 gap-3">
                 <div>
                     <label id="add_balance_label" class="block font-semibold text-slate-300 mb-1">Current Account Balance</label>
-                    <input type="number" step="any" name="current_price" value="0.0" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono">
+                    <input type="number" step="any" name="current_price" id="add_asset_bal_price" value="0.0" disabled class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono">
                 </div>
                 <div id="field_interest_rate" class="hidden">
                     <label class="block font-semibold text-slate-300 mb-1">Interest Rate (% p.a.)</label>
@@ -349,6 +355,10 @@
         if (groupInv) groupInv.classList.toggle('hidden', val !== 'investment');
         if (groupInst) groupInst.classList.toggle('hidden', val === 'investment');
         if (groupBal) groupBal.classList.toggle('hidden', val === 'investment');
+        const invPrice = document.getElementById('add_asset_inv_price');
+        const balPrice = document.getElementById('add_asset_bal_price');
+        if (invPrice) invPrice.disabled = (val !== 'investment');
+        if (balPrice) balPrice.disabled = (val === 'investment');
         if (fieldInt) fieldInt.classList.toggle('hidden', val === 'investment' || val === 'bankBalance');
         if (groupFd) groupFd.classList.toggle('hidden', val !== 'fixedDeposit' && val !== 'postOffice');
         if (groupIns) groupIns.classList.toggle('hidden', val !== 'insuranceAnnuity');
@@ -358,6 +368,27 @@
                 case 'investment': nameInput.placeholder = 'e.g. Reliance, Apple Inc'; break;
                 case 'bankBalance': nameInput.placeholder = 'e.g. HDFC Savings Account'; break;
                 case 'fixedDeposit': nameInput.placeholder = 'e.g. SBI 1-Yr FD, HDFC Tax Saver'; break;
+            }
+        }
+    }
+    const ADD_ASSET_SUBCATS = {{ (subcategories_by_cat or {}) | tojson }};
+    function onAssetCategoryChange() {
+        const catSel = document.getElementById('add_asset_category_id');
+        const subSel = document.getElementById('add_asset_subcategory_id');
+        if (!catSel || !subSel) return;
+        const list = ADD_ASSET_SUBCATS[catSel.value] || [];
+        subSel.innerHTML = '<option value="">None / Unassigned</option>';
+        list.forEach(s => {
+            const opt = document.createElement('option');
+            opt.value = s.id;
+            opt.textContent = s.name;
+            subSel.appendChild(opt);
+        });
+    }
+    document.addEventListener('DOMContentLoaded', () => {
+        onAssetCategoryChange();
+        onAssetHoldingTypeChange(document.getElementById('add_asset_holding_type'));
+    });
                 case 'postOffice': nameInput.placeholder = 'e.g. PPF Account, NSC V'; break;
                 case 'epf': nameInput.placeholder = 'e.g. EPFO Account / UAN'; break;
                 case 'insuranceAnnuity': nameInput.placeholder = 'e.g. LIC Jeevan Umang'; break;

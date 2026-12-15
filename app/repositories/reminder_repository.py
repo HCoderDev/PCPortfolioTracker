@@ -50,6 +50,23 @@ class ReminderRepository:
         return new_pk
 
     @staticmethod
+    def update(reminder_id: int, data: dict):
+        db = get_db()
+        event_dt = data.get('event_date') or datetime.now(timezone.utc)
+        db.execute("""
+            UPDATE ZASSETREMINDER SET ZASSET = ?, ZTITLE = ?, ZNOTES = ?, ZEVENTDATE = ?, ZISCOMPLETED = ?
+            WHERE Z_PK = ?;
+        """, (
+            data.get('asset_id'),
+            data.get('title', ''),
+            data.get('notes', ''),
+            datetime_to_core_data_timestamp(event_dt),
+            1 if data.get('is_completed') else 0,
+            reminder_id,
+        ))
+        db.commit()
+
+    @staticmethod
     def toggle_complete(reminder_id: int, is_completed: bool):
         db = get_db()
         db.execute("UPDATE ZASSETREMINDER SET ZISCOMPLETED = ? WHERE Z_PK = ?;", (1 if is_completed else 0, reminder_id))

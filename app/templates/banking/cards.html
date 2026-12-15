@@ -115,6 +115,10 @@
                     {% for a in accounts %}<option value="{{ a.id }}">{{ a.display_title }}</option>{% endfor %}
                 </select>
             </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-400 mb-1">Notes (Optional)</label>
+                <textarea name="notes" rows="2" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white" placeholder="Optional card notes..."></textarea>
+            </div>
             <div class="flex justify-end gap-2 pt-2">
                 <button type="button" onclick="document.getElementById('createCardModal').classList.add('hidden')" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-sm font-semibold">Cancel</button>
                 <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold">Save Card</button>
@@ -122,4 +126,17 @@
         </form>
     </div>
 </div>
+<script>
+(function(){
+    const params = new URLSearchParams(window.location.search);
+    const accId = params.get('bank_account_id');
+    if (accId) {
+        const sel = document.querySelector('#createCardModal select[name="bank_account_id"]');
+        if (sel) sel.value = accId;
+    }
+    if (params.get('open') === 'create') {
+        document.getElementById('createCardModal').classList.remove('hidden');
+    }
+})();
+</script>
 {% endblock %}

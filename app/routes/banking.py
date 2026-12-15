@@ -241,7 +241,7 @@ def create_account():
             'opening_balance': float(request.form.get('opening_balance') or 0.0),
             'opening_balance_date': _parse_date(request.form.get('opening_balance_date', '')),
             'interest_rate': float(request.form.get('interest_rate') or 0.0),
-            'interest_calculation_frequency': request.form.get('interest_calculation_frequency', 'Daily'),
+            'interest_calculation_frequency': request.form.get('interest_calculation_frequency', 'Quarterly'),
             'interest_credit_frequency': request.form.get('interest_credit_frequency', 'Quarterly'),
             'category_id': int(cat_raw) if cat_raw else None,
             'notes': request.form.get('notes', '').strip(),
@@ -370,23 +370,50 @@ def add_account_transaction(acc_id: int):
         tx_type = request.form.get('transaction_type', 'Deposit')
         amt = float(request.form.get('amount') or 0.0)
         tx_dt = _parse_date(request.form.get('transaction_date', ''))
+        desc = request.form.get('description', '').strip()
+        notes = request.form.get('notes', '').strip()
+        ref = request.form.get('reference_number', '').strip()
         exp_cat_raw = request.form.get('expense_category_id', '').strip()
-        BankingService.record_bank_transaction(
-            account_id=acc_id,
-            tx_type=tx_type,
-            amount=amt,
-            tx_date=tx_dt,
-            description=request.form.get('description', '').strip(),
-            entry_side=request.form.get('entry_side') or None,
-            notes=request.form.get('notes', '').strip(),
-            reference_number=request.form.get('reference_number', '').strip(),
-            link_as_expense=bool(request.form.get('link_as_expense')),
-            expense_category_id=int(exp_cat_raw) if exp_cat_raw else None,
-            merchant=request.form.get('merchant', '').strip(),
-        )
-        flash("Bank transaction recorded.", "success")
+
+        if tx_type == 'Withdrawal' and bool(request.form.get('move_to_cash')):
+            BankingService.withdraw_cash_to_hand(
+                acc_id, amt, tx_dt,
+                description=desc or 'Cash withdrawal to Cash in Hand',
+                notes=notes,
+            )
+            flash("Cash withdrawn to Cash in Hand.", "success")
+        elif tx_type == 'Interest Credit':
+            tds = float(request.form.get('tds_amount') or 0.0)
+            if tds > 0:
+                BankingService.record_savings_interest(
+                    acc_id, amt, tds, tx_dt, notes=notes, ref=ref
+                )
+                flash("Interest credit and TDS recorded.", "success")
+            else:
+                BankingService.record_savings_interest(
+                    acc_id, amt, 0.0, tx_dt, notes=notes, ref=ref
+                )
+                flash("Interest credit recorded and added to Passive Income.", "success")
+        else:
+            BankingService.record_bank_transaction(
+                account_id=acc_id,
+                tx_type=tx_type,
+                amount=amt,
+                tx_date=tx_dt,
+                description=desc,
+                entry_side=request.form.get('entry_side') or None,
+                notes=notes,
+                reference_number=ref,
+                link_as_expense=bool(request.form.get('link_as_expense')),
+                expense_category_id=int(exp_cat_raw) if exp_cat_raw else None,
+                merchant=request.form.get('merchant', '').strip(),
+            )
+            flash("Bank transaction recorded.", "success")
     except Exception as e:
         flash(f"Error: {e}", "danger")
+    next_url = request.form.get('next', '').strip()
+    if next_url and next_url.startswith('/'):
+        return redirect(next_url)
     return redirect(request.referrer or url_for('banking.account_detail', acc_id=acc_id))
 
 
@@ -428,10 +455,17 @@ def withdraw_cash():
         src = int(request.form.get('source_account_id'))
         amt = float(request.form.get('amount') or 0.0)
         dt = _parse_date(request.form.get('transaction_date', ''))
-        BankingService.withdraw_cash_to_hand(src, amt, dt, notes=request.form.get('notes', ''))
+        BankingService.withdraw_cash_to_hand(
+            src, amt, dt,
+            description=request.form.get('description', '').strip(),
+            notes=request.form.get('notes', '').strip(),
+        )
         flash("Cash withdrawn to Cash in Hand.", "success")
     except Exception as e:
         flash(f"Error: {e}", "danger")
+    next_url = request.form.get('next', '').strip()
+    if next_url and next_url.startswith('/'):
+        return redirect(next_url)
     return redirect(request.referrer or url_for('banking.accounts_list'))
 
 
@@ -708,6 +742,9 @@ def execute_fd_maturity(fd_id: int):
             'tenure_months': int(request.form.get('new_tenure_months')) if request.form.get('new_tenure_months') not in (None, '') else None,
             'tenure_days': int(request.form.get('new_tenure_days')) if request.form.get('new_tenure_days') not in (None, '') else None,
             'interest_type': request.form.get('new_interest_type') or None,
+            'compounding_frequency': request.form.get('new_compounding') or None,
+            'payout_frequency': request.form.get('new_payout_frequency') or None,
+            'calculation_convention': request.form.get('new_convention') or None,
         }
         res = BankingService.execute_fd_maturity_instruction(
             fd_id=fd_id,
@@ -1137,6 +1174,86 @@ def interest_income():
 
 
 # ==================== DIAGNOSTICS ====================
+
+@banking_bp.route('/banking/cards/<int:card_id>/edit', methods=['POST'])
+def edit_card(card_id: int):
+    try:
+        BankingService.update_credit_card(card_id, {
+            'card_name': request.form.get('card_name', '').strip(),
+            'last_four_digits': request.form.get('last_four_digits', '').strip(),
+            'credit_limit': float(request.form.get('credit_limit', 0) or 0),
+            'billing_cycle_day': int(request.form.get('billing_cycle_day', 15) or 15),
+            'payment_due_day': int(request.form.get('payment_due_day', 5) or 5),
+            'bank_account_id': int(request.form.get('bank_account_id')) if request.form.get('bank_account_id') else None,
+            'status': request.form.get('status', 'Active'),
+            'notes': request.form.get('notes', '').strip(),
+        })
+        flash("Credit card updated.", "success")
+    except Exception as e:
+        flash(str(e), "danger")
+    next_url = request.form.get('next', '').strip()
+    if next_url and next_url.startswith('/'):
+        return redirect(next_url)
+    return redirect(request.referrer or url_for('banking.card_detail', card_id=card_id))
+
+
+@banking_bp.route('/banking/cards/transactions/<int:tx_id>/edit', methods=['POST'])
+def edit_card_tx(tx_id: int):
+    cc_tx = CreditCardTransactionRepository.get_by_id(tx_id)
+    card_id = cc_tx['credit_card_id'] if cc_tx else None
+    try:
+        amt = float(request.form.get('amount') or 0)
+        dt = _parse_date(request.form.get('transaction_date', ''))
+        desc = request.form.get('description', '').strip()
+        merch = request.form.get('merchant', '').strip()
+        mark_exp = bool(request.form.get('mark_as_expense'))
+        exp_cat_id = int(request.form.get('expense_category_id')) if request.form.get('expense_category_id') else None
+        ref = request.form.get('reference_number', '').strip()
+        notes = request.form.get('notes', '').strip()
+        BankingService.update_credit_card_transaction(
+            tx_id, amt, dt, desc, merch, mark_exp, exp_cat_id, ref, notes
+        )
+        flash("Credit card transaction updated.", "success")
+    except Exception as e:
+        flash(str(e), "danger")
+    if card_id:
+        return redirect(url_for('banking.card_detail', card_id=card_id))
+    return redirect(url_for('banking.cards_list'))
+
+
+@banking_bp.route('/banking/cards/transactions/<int:tx_id>/delete', methods=['POST'])
+def delete_card_tx(tx_id: int):
+    cc_tx = CreditCardTransactionRepository.get_by_id(tx_id)
+    card_id = cc_tx['credit_card_id'] if cc_tx else None
+    try:
+        BankingService.delete_credit_card_transaction(tx_id)
+        flash("Credit card transaction deleted.", "info")
+    except Exception as e:
+        flash(str(e), "danger")
+    if card_id:
+        return redirect(url_for('banking.card_detail', card_id=card_id))
+    return redirect(url_for('banking.cards_list'))
+
+
+@banking_bp.route('/banking/interest/add', methods=['POST'])
+def add_manual_interest():
+    try:
+        acc_id = int(request.form.get('bank_account_id') or 0)
+        income_type = request.form.get('income_type', 'Savings Interest')
+        gross = float(request.form.get('gross_interest') or 0)
+        tds = float(request.form.get('tds_amount') or 0)
+        dt = _parse_date(request.form.get('credit_date', ''))
+        fd_id = int(request.form.get('linked_fd_id')) if request.form.get('linked_fd_id') else None
+        notes = request.form.get('notes', '').strip()
+        BankingService.record_manual_interest_income(acc_id, income_type, gross, tds, dt, fd_id=fd_id, notes=notes)
+        flash("Interest income recorded.", "success")
+    except Exception as e:
+        flash(f"Error: {e}", "danger")
+    next_url = request.form.get('next', '').strip()
+    if next_url and next_url.startswith('/'):
+        return redirect(next_url)
+    return redirect(request.referrer or url_for('banking.interest_income'))
+
 
 @banking_bp.route('/banking/diagnostics')
 def diagnostics():

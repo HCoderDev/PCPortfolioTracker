@@ -379,7 +379,7 @@
             {% for tx in transactions %}
             <div class="apple-card rounded-2xl p-4 transition hover:border-indigo-500/50 space-y-3">
                 <!-- Primary Row -->
-                <div onclick="openEditTxModal({id: {{ tx.id }}, type: '{{ tx.type }}', raw_type: '{{ tx.raw_type }}', date: '{{ tx.date.strftime('%Y-%m-%d') if tx.date else '' }}', units: {{ tx.units }}, price_per_unit: {{ tx.price_per_unit }}, broker_id: '{{ tx.broker_id or '' }}', notes: '{{ (tx.notes or '').replace('\'', '\\\'') }}', is_reinvested: {{ 'true' if tx.is_reinvested is sameas true else ('false' if tx.is_reinvested is sameas false else 'null') }}, reinvested_into: '{{ (tx.reinvested_into_asset_name or '').replace('\'', '\\\'') }}'})" class="flex items-center justify-between gap-4 cursor-pointer group">
+                <div onclick="openEditTxModal({id: {{ tx.id }}, type: '{{ tx.type }}', raw_type: '{{ tx.raw_type }}', date: '{{ tx.date.strftime('%Y-%m-%d') if tx.date else '' }}', units: {{ tx.units }}, price_per_unit: {{ tx.price_per_unit }}, broker_id: '{{ tx.broker_id or '' }}', inr_exchange_rate: {{ tx.inr_exchange_rate if tx.inr_exchange_rate is not none else 'null' }}, notes: '{{ (tx.notes or '').replace('\'', '\\\'') }}', is_reinvested: {{ 'true' if tx.is_reinvested is sameas true else ('false' if tx.is_reinvested is sameas false else 'null') }}, reinvested_into: '{{ (tx.reinvested_into_asset_name or '').replace('\'', '\\\'') }}'})" class="flex items-center justify-between gap-4 cursor-pointer group">
                     <div class="flex items-center space-x-3.5 min-w-0">
                         {% set raw_u = (tx.raw_type or tx.type or '').upper() %}
                         {% if raw_u in ['BUY', 'PURCHASE'] %}{% set icon_cls = 'fa-cart-shopping' %}{% set circle_cls = 'bg-indigo-500/15 text-indigo-400 border border-indigo-500/30' %}
@@ -774,14 +774,22 @@
 
 <!-- Add Transaction Modal -->
 <div id="addTxModal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
-    <div class="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-6 shadow-2xl space-y-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-4">
         <div class="flex items-center justify-between border-b border-slate-800 pb-3">
             <h3 class="font-bold text-base text-white">Record Transaction</h3>
             <button onclick="document.getElementById('addTxModal').classList.add('hidden')" class="text-slate-400 hover:text-white">
                 <i class="fa-solid fa-xmark"></i>
             </button>
         </div>
-        <form method="POST" action="{{ url_for('transactions.add_transaction') }}" class="space-y-3 text-xs">
+
+        <!-- Single vs SIP / Bulk Schedule Mode Toggle -->
+        <div class="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-950 border border-slate-800 text-xs font-semibold">
+            <button type="button" id="mkt_mode_single_btn" onclick="switchAddTxMode('single')" class="py-1.5 rounded-lg bg-indigo-600 text-white transition">Single Entry</button>
+            <button type="button" id="mkt_mode_bulk_btn" onclick="switchAddTxMode('bulk')" class="py-1.5 rounded-lg text-slate-400 hover:text-white transition">SIP / Bulk Schedule</button>
+        </div>
+
+        <!-- Single Entry Form -->
+        <form id="addSingleTxForm" method="POST" action="{{ url_for('transactions.add_transaction') }}" class="space-y-3 text-xs">
             <input type="hidden" name="asset_id" value="{{ asset.id }}">
             <div class="grid grid-cols-2 gap-3">
                 <div>
@@ -808,6 +816,18 @@
                     <input type="number" step="any" name="price_per_unit" required class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
                 </div>
             </div>
+
+            <label id="add_tx_set_cmp_wrap" class="flex items-center space-x-2 text-slate-300 font-semibold pt-0.5">
+                <input type="checkbox" name="set_as_current_price" value="1" class="rounded bg-slate-950 border-slate-800 text-indigo-600">
+                <span>Update asset CMP to this unit price</span>
+            </label>
+
+            {% if category and category.currency_code != 'INR' %}
+            <div>
+                <label class="block font-semibold text-slate-300 mb-1">{{ category.currency_code }} &rarr; INR Exchange Rate (Optional)</label>
+                <input type="number" step="any" name="inr_exchange_rate" value="{{ exchange_rate }}" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono">
+            </div>
+            {% endif %}
 
             <div>
                 <label class="block font-semibold text-slate-300 mb-1">Broker</label>
@@ -842,6 +862,91 @@
             <div class="pt-3 border-t border-slate-800 flex justify-end space-x-2">
                 <button type="button" onclick="document.getElementById('addTxModal').classList.add('hidden')" class="px-4 py-2 bg-slate-800 text-slate-300 rounded-xl font-semibold hover:bg-slate-700">Cancel</button>
                 <button type="submit" class="px-4 py-2 bg-indigo-600 text-white rounded-xl font-semibold hover:bg-indigo-500 shadow-md shadow-indigo-600/30">Save Transaction</button>
+            </div>
+        </form>
+
+        <!-- SIP / Bulk Schedule Form -->
+        <form id="addBulkTxForm" method="POST" action="{{ url_for('transactions.add_bulk_transactions') }}" class="hidden space-y-3 text-xs">
+            <input type="hidden" name="asset_id" value="{{ asset.id }}">
+            <div class="grid grid-cols-2 gap-3">
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">Transaction Type</label>
+                    <select name="type" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                        <option value="BUY">BUY (SIP)</option>
+                        <option value="SELL">SELL (SWP)</option>
+                        <option value="DIVIDEND">DIVIDEND</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">Frequency</label>
+                    <select name="frequency" id="bulk_freq" onchange="updateBulkSchedulePreview()" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                        <option value="Monthly">Monthly</option>
+                        <option value="Quarterly">Quarterly</option>
+                        <option value="Bi-Weekly">Bi-Weekly</option>
+                        <option value="Weekly">Weekly</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">Start Date</label>
+                    <input type="date" name="start_date" id="bulk_start" onchange="updateBulkSchedulePreview()" required class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">End Date</label>
+                    <input type="date" name="end_date" id="bulk_end" onchange="updateBulkSchedulePreview()" required class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                </div>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">Day of Month (1-31)</label>
+                    <input type="number" min="1" max="31" name="day_of_month" id="bulk_day" value="5" oninput="updateBulkSchedulePreview()" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">Entry Method</label>
+                    <select name="entry_method" id="bulk_method" onchange="onBulkMethodChange()" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                        <option value="amount">Fixed Installment Amount</option>
+                        <option value="units">Fixed Units per Entry</option>
+                    </select>
+                </div>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+                <div id="bulk_amt_wrap">
+                    <label class="block font-semibold text-slate-300 mb-1">Installment Amount</label>
+                    <input type="number" step="any" name="installment_amount" id="bulk_inst_amt" value="5000" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                </div>
+                <div id="bulk_units_wrap" class="hidden">
+                    <label class="block font-semibold text-slate-300 mb-1">Units per Installment</label>
+                    <input type="number" step="any" name="units" value="1" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">Price per Unit</label>
+                    <input type="number" step="any" name="price_per_unit" value="{{ asset.current_price or 1 }}" required class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                </div>
+            </div>
+            {% if category and category.currency_code != 'INR' %}
+            <div>
+                <label class="block font-semibold text-slate-300 mb-1">{{ category.currency_code }} &rarr; INR Exchange Rate</label>
+                <input type="number" step="any" name="inr_exchange_rate" value="{{ exchange_rate }}" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono">
+            </div>
+            {% endif %}
+            <div class="grid grid-cols-2 gap-3">
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">Broker</label>
+                    <select name="broker_id" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                        <option value="">None / Direct</option>
+                        {% for b in brokers %}<option value="{{ b.id }}">{{ b.name }}</option>{% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">Notes</label>
+                    <input type="text" name="notes" placeholder="SIP memo..." class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                </div>
+            </div>
+            <div id="bulk_preview_box" class="p-2.5 rounded-xl bg-indigo-950/30 border border-indigo-500/30 text-indigo-300 font-semibold text-center">
+                Select start &amp; end dates to preview schedule
+            </div>
+            <div class="pt-3 border-t border-slate-800 flex justify-end space-x-2">
+                <button type="button" onclick="document.getElementById('addTxModal').classList.add('hidden')" class="px-4 py-2 bg-slate-800 text-slate-300 rounded-xl font-semibold hover:bg-slate-700">Cancel</button>
+                <button type="submit" class="px-4 py-2 bg-indigo-600 text-white rounded-xl font-semibold hover:bg-indigo-500 shadow-md shadow-indigo-600/30">Generate Schedule</button>
             </div>
         </form>
     </div>
@@ -910,7 +1015,7 @@
                 </div>
                 <div>
                     <label class="block font-semibold text-slate-300 mb-1">Current CMP / Price</label>
-                    <input type="number" step="any" name="current_price" value="{{ asset.current_price or 0.0 }}" class="w-full bg-slate-950 border border-slate-800 text-white font-mono rounded-xl p-2.5">
+                    <input type="number" step="any" name="current_price" id="edit_asset_inv_price" value="{{ asset.current_price or 0.0 }}" class="w-full bg-slate-950 border border-slate-800 text-white font-mono rounded-xl p-2.5">
                 </div>
                 <div>
                     <label class="block font-semibold text-slate-300 mb-1">External CMP API Symbol</label>
@@ -932,7 +1037,7 @@
             <div id="edit_group_balance" class="{% if asset.holding_type == 'investment' %}hidden{% endif %} grid grid-cols-2 gap-3">
                 <div>
                     <label id="edit_balance_label" class="block font-semibold text-slate-300 mb-1">Current Balance / Valuation</label>
-                    <input type="number" step="any" name="current_price" value="{{ asset.current_price or 0.0 }}" class="w-full bg-slate-950 border border-slate-800 text-white font-mono rounded-xl p-2.5">
+                    <input type="number" step="any" name="current_price" id="edit_asset_bal_price" value="{{ asset.current_price or 0.0 }}" class="w-full bg-slate-950 border border-slate-800 text-white font-mono rounded-xl p-2.5">
                 </div>
                 <div id="edit_field_interest_rate" class="{% if asset.holding_type == 'investment' or asset.holding_type == 'bankBalance' %}hidden{% endif %}">
                     <label class="block font-semibold text-slate-300 mb-1">Interest Rate (% p.a.)</label>
@@ -1001,8 +1106,6 @@
                         <select name="tax_asset_type" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
                             <option value="equity" {% if asset.tax_asset_type == 'equity' %}selected{% endif %}>Equity (Stocks/MFs)</option>
                             <option value="debt" {% if asset.tax_asset_type == 'debt' %}selected{% endif %}>Debt / Fixed Income</option>
-                            <option value="real_estate" {% if asset.tax_asset_type == 'real_estate' %}selected{% endif %}>Real Estate</option>
-                            <option value="gold" {% if asset.tax_asset_type == 'gold' %}selected{% endif %}>Gold</option>
                             <option value="other" {% if asset.tax_asset_type == 'other' %}selected{% endif %}>Other / Alternate</option>
                         </select>
                     </div>
@@ -1057,6 +1160,10 @@
         if (groupInv) groupInv.classList.toggle('hidden', val !== 'investment');
         if (groupInst) groupInst.classList.toggle('hidden', val === 'investment');
         if (groupBal) groupBal.classList.toggle('hidden', val === 'investment');
+        const invPrice = document.getElementById('edit_asset_inv_price');
+        const balPrice = document.getElementById('edit_asset_bal_price');
+        if (invPrice) invPrice.disabled = (val !== 'investment');
+        if (balPrice) balPrice.disabled = (val === 'investment');
         if (fieldInt) fieldInt.classList.toggle('hidden', val === 'investment' || val === 'bankBalance');
         if (groupFd) groupFd.classList.toggle('hidden', val !== 'fixedDeposit' && val !== 'postOffice');
         if (groupIns) groupIns.classList.toggle('hidden', val !== 'insuranceAnnuity');
@@ -1072,6 +1179,13 @@
             }
         }
     }
+    document.addEventListener('DOMContentLoaded', () => {
+        const isInv = '{{ asset.holding_type }}' === 'investment';
+        const invPrice = document.getElementById('edit_asset_inv_price');
+        const balPrice = document.getElementById('edit_asset_bal_price');
+        if (invPrice) invPrice.disabled = !isInv;
+        if (balPrice) balPrice.disabled = isInv;
+    });
 </script>
 <!-- Edit & Delete Transaction Modal -->
 <div id="editTxModal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
@@ -1130,6 +1244,13 @@
                     <input type="text" id="edit_tx_notes" name="notes" placeholder="Order ID or memo..." class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
                 </div>
             </div>
+
+            {% if category and category.currency_code != 'INR' %}
+            <div>
+                <label class="block font-semibold text-slate-300 mb-1">{{ category.currency_code }} &rarr; INR Exchange Rate (Optional)</label>
+                <input type="number" step="any" id="edit_tx_inr_rate" name="inr_exchange_rate" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono">
+            </div>
+            {% endif %}
 
             <div id="edit_tx_reinvest_wrap" class="hidden grid grid-cols-2 gap-3 pt-2 border-t border-slate-800">
                 <div>
@@ -1211,6 +1332,61 @@
         if (reinvestWrap) {
             reinvestWrap.classList.toggle('hidden', !['SELL', 'REDEMPTION', 'WITHDRAWAL'].includes(val));
         }
+        const cmpWrap = document.getElementById('add_tx_set_cmp_wrap');
+        if (cmpWrap && selectEl.id === 'add_tx_type') {
+            cmpWrap.classList.toggle('hidden', isIncome);
+        }
+    }
+    function switchAddTxMode(mode) {
+        const sForm = document.getElementById('addSingleTxForm');
+        const bForm = document.getElementById('addBulkTxForm');
+        const sBtn = document.getElementById('mkt_mode_single_btn');
+        const bBtn = document.getElementById('mkt_mode_bulk_btn');
+        if (!sForm || !bForm) return;
+        const isBulk = mode === 'bulk';
+        sForm.classList.toggle('hidden', isBulk);
+        bForm.classList.toggle('hidden', !isBulk);
+        sBtn.className = 'py-1.5 rounded-lg transition ' + (isBulk ? 'text-slate-400 hover:text-white' : 'bg-indigo-600 text-white');
+        bBtn.className = 'py-1.5 rounded-lg transition ' + (isBulk ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white');
+        if (isBulk) updateBulkSchedulePreview();
+    }
+    function onBulkMethodChange() {
+        const isAmt = document.getElementById('bulk_method').value === 'amount';
+        document.getElementById('bulk_amt_wrap').classList.toggle('hidden', !isAmt);
+        document.getElementById('bulk_units_wrap').classList.toggle('hidden', isAmt);
+    }
+    function updateBulkSchedulePreview() {
+        const box = document.getElementById('bulk_preview_box');
+        const sVal = document.getElementById('bulk_start')?.value;
+        const eVal = document.getElementById('bulk_end')?.value;
+        if (!box || !sVal || !eVal) return;
+        const sDt = new Date(sVal + 'T00:00:00');
+        const eDt = new Date(eVal + 'T00:00:00');
+        if (isNaN(sDt) || isNaN(eDt) || eDt < sDt) {
+            box.textContent = 'End date must be on or after start date.';
+            return;
+        }
+        const freq = document.getElementById('bulk_freq').value;
+        const dom = parseInt(document.getElementById('bulk_day').value || '1', 10);
+        let cnt = 0;
+        if (freq === 'Weekly' || freq === 'Bi-Weekly') {
+            const days = freq === 'Weekly' ? 7 : 14;
+            for (let cur = new Date(sDt); cur <= eDt; cur.setDate(cur.getDate() + days)) cnt++;
+        } else {
+            const step = freq === 'Quarterly' ? 3 : 1;
+            let y = sDt.getFullYear(), m = sDt.getMonth();
+            let lastD = new Date(y, m + 1, 0).getDate();
+            let cand = new Date(y, m, Math.min(Math.max(1, dom), lastD));
+            if (cand < sDt) { m += step; }
+            while (cnt < 500) {
+                lastD = new Date(y, m + 1, 0).getDate();
+                cand = new Date(y, m, Math.min(Math.max(1, dom), lastD));
+                if (cand > eDt) break;
+                cnt++;
+                m += step;
+            }
+        }
+        box.textContent = `${cnt} scheduled transaction(s) will be generated (${freq}).`;
     }
     function formatDateDDMMYYYY(dateStr) {
         if (!dateStr) return '';
@@ -1245,6 +1421,8 @@
         document.getElementById('edit_tx_price').value = tx.price_per_unit || 0;
         document.getElementById('edit_tx_broker_id').value = tx.broker_id || '';
         document.getElementById('edit_tx_notes').value = tx.notes || '';
+        const rateEl = document.getElementById('edit_tx_inr_rate');
+        if (rateEl) rateEl.value = tx.inr_exchange_rate != null ? tx.inr_exchange_rate : '';
         const reEl = document.getElementById('edit_tx_is_reinvested');
         if (reEl) reEl.value = tx.is_reinvested === true ? 'true' : (tx.is_reinvested === false ? 'false' : '');
         const reInto = document.getElementById('edit_tx_reinvested_into');

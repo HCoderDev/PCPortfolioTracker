@@ -24,7 +24,12 @@
             </div>
             <div class="flex flex-wrap gap-2">
                 <button type="button" onclick="openAccModal('txModal')" class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold">+ Record Tx</button>
+                <button type="button" onclick="openAccModal('transferModal')" class="px-3.5 py-2 rounded-xl bg-sky-600/90 hover:bg-sky-500 text-white text-xs font-semibold">Transfer</button>
+                {% if not account.is_cash_in_hand %}
                 <button type="button" onclick="openAccModal('interestModal')" class="px-3.5 py-2 rounded-xl bg-emerald-600/90 hover:bg-emerald-500 text-white text-xs font-semibold">+ Credit Savings Interest</button>
+                <a href="{{ url_for('banking.fds_list') }}?bank_account_id={{ account.id }}&open=create" class="px-3.5 py-2 rounded-xl bg-teal-600/90 hover:bg-teal-500 text-white text-xs font-semibold">+ Create FD/RD</a>
+                <a href="{{ url_for('banking.cards_list') }}?bank_account_id={{ account.id }}&open=create" class="px-3.5 py-2 rounded-xl bg-purple-600/90 hover:bg-purple-500 text-white text-xs font-semibold">+ Add Card</a>
+                {% endif %}
                 <button type="button" onclick="openAccModal('editAccModal')" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold">Edit Account</button>
                 <form method="POST" action="{{ url_for('banking.toggle_archive_account', acc_id=account.id) }}">
                     <button type="submit" class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-400 text-xs font-semibold">
@@ -95,7 +100,7 @@
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <h3 class="text-sm font-bold text-white">Account Transactions ({{ transactions|length }})</h3>
             <div class="flex flex-wrap gap-1.5 text-xs">
-                {% for tt in ['all', 'Deposit', 'Withdrawal', 'Expense', 'Savings Interest', 'Bank Transfer Out', 'Bank Transfer In'] %}
+                {% for tt in ['all', 'Opening Balance', 'Deposit', 'Withdrawal', 'Cash Spend', 'Interest Credit', 'Bank Transfer In', 'Bank Transfer Out', 'FD Creation', 'FD Closure', 'FD Interest Payout', 'FD Renewal', 'TDS Deduction', 'Bank Charges', 'Investment Outflow', 'Investment Redemption', 'Credit Card Bill Payment', 'Adjustment'] %}
                 <a href="{{ url_for('banking.account_detail', acc_id=account.id, tx_type=tt) }}" class="px-2.5 py-1 rounded-lg font-semibold {% if tx_type_filter == tt %}bg-indigo-600 text-white{% else %}bg-slate-800 text-slate-400 hover:text-white{% endif %}">
                     {{ 'All' if tt == 'all' else tt }}
                 </a>
@@ -138,11 +143,13 @@
                                         "id": t.id,
                                         "amount": t.amount,
                                         "date": t.transaction_date.strftime("%Y-%m-%d") if t.transaction_date else "",
-                                        "entry_side": t.entry_side,
-                                        "description": t.description,
-                                        "notes": t.notes,
-                                        "reference_number": t.reference_number,
-                                        "audit_log": t.audit_log
+                                        "transaction_type": t.transaction_type or "",
+                                        "entry_side": t.entry_side or "",
+                                        "description": t.description or "",
+                                        "notes": t.notes or "",
+                                        "reference_number": t.reference_number or "",
+                                        "is_marked_as_expense": (t.is_marked_as_expense if t.is_marked_as_expense is defined else false),
+                                        "audit_log": t.audit_log or ""
                                     } | tojson | e }}'
                                     onclick="openEditTxFromBtn(this)"
                                     class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold">Edit</button>
@@ -169,19 +176,19 @@
             <button type="button" onclick="closeAccModal('txModal')" class="text-slate-400 hover:text-white text-lg">&times;</button>
         </div>
         <form method="POST" action="{{ url_for('banking.add_account_transaction', acc_id=account.id) }}" class="space-y-3">
+            {% set allowed_types = ['Cash Spend', 'Deposit', 'Withdrawal', 'Adjustment'] if account.is_cash_in_hand else ['Deposit', 'Withdrawal', 'Interest Credit', 'Investment Outflow', 'Investment Redemption', 'TDS Deduction', 'Bank Charges', 'Adjustment'] %}
             <div class="grid grid-cols-2 gap-3">
                 <div>
-                    <label class="block text-xs font-semibold text-slate-400 mb-1">Type</label>
-                    <select name="transaction_type" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
-                        {% for tt in ['Deposit', 'Withdrawal', 'Expense', 'Cash Deposit', 'Cash Withdrawal', 'Adjustment'] %}
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Transaction Type</label>
+                    <select name="transaction_type" id="tx_type_sel" onchange="onTxModalTypeChange()" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                        {% for tt in allowed_types %}
                         <option value="{{ tt }}">{{ tt }}</option>
                         {% endfor %}
                     </select>
                 </div>
-                <div>
-                    <label class="block text-xs font-semibold text-slate-400 mb-1">Side Override</label>
-                    <select name="entry_side" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
-                        <option value="">Auto</option>
+                <div id="tx_side_wrap" class="hidden">
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Entry Direction</label>
+                    <select name="entry_side" id="tx_side_sel" onchange="onTxModalTypeChange()" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
                         <option value="Credit">Credit (+)</option>
                         <option value="Debit">Debit (-)</option>
                     </select>
@@ -195,20 +202,44 @@
                     <input type="date" name="transaction_date" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
                 </div>
             </div>
+            {% if not account.is_cash_in_hand %}
+            <div id="tx_cash_withdraw_wrap" class="hidden">
+                <label class="flex items-center gap-2 text-xs text-amber-300 pt-1">
+                    <input type="checkbox" name="move_to_cash" id="tx_move_to_cash" value="1" onchange="onTxModalTypeChange()" class="rounded">
+                    <span>Cash Withdrawal (Move to Cash in Hand)</span>
+                </label>
+            </div>
+            <div id="tx_tds_wrap" class="hidden">
+                <label class="block text-xs font-semibold text-slate-400 mb-1">TDS Deducted (Optional, ₹)</label>
+                <input type="number" step="0.01" min="0" name="tds_amount" value="0" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+            </div>
+            {% endif %}
             <div>
                 <label class="block text-xs font-semibold text-slate-400 mb-1">Description</label>
                 <input type="text" name="description" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white" placeholder="Salary / Grocery / ATM">
             </div>
-            <label class="flex items-center gap-2 text-xs text-slate-300 pt-1">
-                <input type="checkbox" name="link_as_expense" value="1" class="rounded">
-                <span>Also track as Expense entry</span>
-            </label>
             <div class="grid grid-cols-2 gap-3">
-                <select name="expense_category_id" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white">
-                    <option value="">Expense Category...</option>
-                    {% for ec in exp_cats %}<option value="{{ ec.id }}">{{ ec.name }}</option>{% endfor %}
-                </select>
-                <input type="text" name="merchant" placeholder="Merchant (opt)" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Reference / UTR #</label>
+                    <input type="text" name="reference_number" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white" placeholder="Optional Ref #">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Notes</label>
+                    <input type="text" name="notes" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white" placeholder="Optional notes">
+                </div>
+            </div>
+            <div id="tx_expense_wrap" class="hidden space-y-2 pt-1">
+                <label class="flex items-center gap-2 text-xs text-slate-300">
+                    <input type="checkbox" name="link_as_expense" value="1" class="rounded">
+                    <span>Also track as Expense entry</span>
+                </label>
+                <div class="grid grid-cols-2 gap-3">
+                    <select name="expense_category_id" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white">
+                        <option value="">Uncategorized</option>
+                        {% for ec in exp_cats %}<option value="{{ ec.id }}">{{ ec.name }}</option>{% endfor %}
+                    </select>
+                    <input type="text" name="merchant" placeholder="Merchant (opt)" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white">
+                </div>
             </div>
             <div class="flex justify-end gap-2 pt-2">
                 <button type="button" onclick="closeAccModal('txModal')" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-sm font-semibold">Cancel</button>
@@ -265,6 +296,24 @@
         </div>
         <form method="POST" action="{{ url_for('banking.edit_account', acc_id=account.id) }}" class="space-y-3">
             <div class="grid grid-cols-2 gap-3">
+                {% if not account.is_cash_in_hand %}
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Account Type</label>
+                    <select name="account_type" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                        {% for t in ['Savings', 'Current', 'Salary', 'Other'] %}
+                        <option value="{{ t }}" {% if account.account_type == t %}selected{% endif %}>{{ t }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                {% endif %}
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Account Status</label>
+                    <select name="status" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                        {% for s in ['Active', 'Inactive', 'Archived'] %}
+                        <option value="{{ s }}" {% if account.status == s %}selected{% endif %}>{{ s }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
                 <div>
                     <label class="block text-xs font-semibold text-slate-400 mb-1">Bank Name</label>
                     <input type="text" name="bank_name" value="{{ account.bank_name }}" {% if account.is_cash_in_hand %}readonly{% endif %} class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
@@ -273,16 +322,46 @@
                     <label class="block text-xs font-semibold text-slate-400 mb-1">Nickname</label>
                     <input type="text" name="nickname" value="{{ account.nickname }}" {% if account.is_cash_in_hand %}readonly{% endif %} class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
                 </div>
+                {% if not account.is_cash_in_hand %}
                 <div>
                     <label class="block text-xs font-semibold text-slate-400 mb-1">Account Number</label>
                     <input type="text" name="account_number" value="{{ account.account_number }}" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">IFSC Code</label>
+                    <input type="text" name="ifsc" value="{{ account.ifsc }}" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white uppercase">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Branch Name</label>
+                    <input type="text" name="branch" value="{{ account.branch }}" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Account Holder Name</label>
+                    <input type="text" name="account_holder" value="{{ account.account_holder }}" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
                 </div>
                 <div>
                     <label class="block text-xs font-semibold text-slate-400 mb-1">Interest Rate (%)</label>
                     <input type="number" step="0.01" name="interest_rate" value="{{ account.interest_rate }}" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
                 </div>
                 <div>
-                    <label class="block text-xs font-semibold text-slate-400 mb-1">Opening Balance</label>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Interest Calc Freq</label>
+                    <select name="interest_calculation_frequency" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                        {% for f in ['Monthly', 'Quarterly', 'Half-yearly', 'Yearly'] %}
+                        <option value="{{ f }}" {% if account.interest_calculation_frequency == f %}selected{% endif %}>{{ f }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Interest Credit Freq</label>
+                    <select name="interest_credit_frequency" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                        {% for f in ['Monthly', 'Quarterly', 'Half-yearly', 'Yearly'] %}
+                        <option value="{{ f }}" {% if account.interest_credit_frequency == f %}selected{% endif %}>{{ f }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                {% endif %}
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Opening Balance (Current: ₹{{ "{:,.2f}".format(balance) }})</label>
                     <input type="number" step="0.01" name="opening_balance" value="{{ account.opening_balance }}" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
                 </div>
                 <div>
@@ -293,6 +372,10 @@
                         <option value="{{ bc.id }}" {% if account.category_id == bc.id %}selected{% endif %}>{{ bc.name }}</option>
                         {% endfor %}
                     </select>
+                </div>
+                <div class="col-span-2">
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Notes</label>
+                    <textarea name="notes" rows="2" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">{{ account.notes }}</textarea>
                 </div>
             </div>
             <div class="flex justify-end gap-2 pt-2">
@@ -321,13 +404,41 @@
                     <input type="date" name="transaction_date" id="etx_date" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
                 </div>
             </div>
+            <div id="etx_side_wrap" class="hidden">
+                <label class="block text-xs font-semibold text-slate-400 mb-1">Direction (Adjustment)</label>
+                <select name="entry_side" id="etx_side" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                    <option value="Credit">Credit (+)</option>
+                    <option value="Debit">Debit (-)</option>
+                </select>
+            </div>
+            <div id="etx_tds_wrap" class="hidden">
+                <label class="block text-xs font-semibold text-slate-400 mb-1">TDS Deducted (₹)</label>
+                <input type="number" step="0.01" min="0" name="tds_amount" id="etx_tds" value="0" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+            </div>
             <div>
                 <label class="block text-xs font-semibold text-slate-400 mb-1">Description</label>
                 <input type="text" name="description" id="etx_desc" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
             </div>
             <div>
+                <label class="block text-xs font-semibold text-slate-400 mb-1">Reference / UTR #</label>
+                <input type="text" name="reference_number" id="etx_ref" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+            </div>
+            <div>
                 <label class="block text-xs font-semibold text-slate-400 mb-1">Notes</label>
                 <input type="text" name="notes" id="etx_notes" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+            </div>
+            <div id="etx_exp_wrap" class="space-y-2 pt-1">
+                <label class="flex items-center gap-2 text-xs text-slate-300">
+                    <input type="checkbox" name="link_as_expense" id="etx_is_exp" value="1" class="rounded">
+                    <span>Link as Expense entry</span>
+                </label>
+                <div class="grid grid-cols-2 gap-3">
+                    <select name="expense_category_id" id="etx_exp_cat" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white">
+                        <option value="">Uncategorized</option>
+                        {% for ec in exp_cats %}<option value="{{ ec.id }}">{{ ec.name }}</option>{% endfor %}
+                    </select>
+                    <input type="text" name="merchant" id="etx_merchant" placeholder="Merchant (opt)" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white">
+                </div>
             </div>
             <div id="etx_audit_box" class="hidden text-[11px] bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-slate-400 max-h-24 overflow-y-auto whitespace-pre-wrap"></div>
             <div class="flex justify-end gap-2 pt-2">
@@ -337,12 +448,86 @@
         </form>
     </div>
 </div>
+
+<!-- Transfer Between Accounts Modal -->
+<div id="transferModal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div class="apple-card w-full max-w-md p-6 space-y-4 border border-slate-700">
+        <div class="flex items-center justify-between">
+            <h3 class="text-lg font-bold text-white">Transfer Funds</h3>
+            <button type="button" onclick="closeAccModal('transferModal')" class="text-slate-400 hover:text-white text-lg">&times;</button>
+        </div>
+        <form method="POST" action="{{ url_for('banking.transfer') }}" class="space-y-3">
+            <div>
+                <label class="block text-xs font-semibold text-slate-400 mb-1">From Account *</label>
+                <select name="source_account_id" required class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                    {% for a in all_active_accounts %}
+                    <option value="{{ a.id }}" {% if a.id == account.id %}selected{% endif %}>{{ a.display_title }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-400 mb-1">To Account *</label>
+                <select name="destination_account_id" required class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                    {% for a in all_active_accounts if a.id != account.id %}
+                    <option value="{{ a.id }}">{{ a.display_title }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Amount (₹) *</label>
+                    <input type="number" step="0.01" min="0.01" name="amount" required class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-400 mb-1">Date</label>
+                    <input type="date" name="transaction_date" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+            </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-400 mb-1">Description</label>
+                <input type="text" name="description" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white" placeholder="UPI / NEFT / Cash deposit">
+            </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-400 mb-1">Reference / IMPS / NEFT / UPI # (Optional)</label>
+                <input type="text" name="reference_number" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+            </div>
+            <div>
+                <label class="block text-xs font-semibold text-slate-400 mb-1">Notes (Optional)</label>
+                <textarea name="notes" rows="2" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white"></textarea>
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+                <button type="button" onclick="closeAccModal('transferModal')" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-sm font-semibold">Cancel</button>
+                <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold">Execute Transfer</button>
+            </div>
+        </form>
+    </div>
+</div>
 {% endblock %}
 
 {% block scripts %}
 <script>
-function openAccModal(id) { document.getElementById(id).classList.remove('hidden'); }
+function openAccModal(id) {
+    document.getElementById(id).classList.remove('hidden');
+    if (id === 'txModal') onTxModalTypeChange();
+}
 function closeAccModal(id) { document.getElementById(id).classList.add('hidden'); }
+function onTxModalTypeChange() {
+    const sel = document.getElementById('tx_type_sel');
+    if (!sel) return;
+    const t = sel.value;
+    const sideWrap = document.getElementById('tx_side_wrap');
+    if (sideWrap) sideWrap.classList.toggle('hidden', t !== 'Adjustment');
+    const cashWrap = document.getElementById('tx_cash_withdraw_wrap');
+    if (cashWrap) cashWrap.classList.toggle('hidden', t !== 'Withdrawal');
+    const tdsWrap = document.getElementById('tx_tds_wrap');
+    if (tdsWrap) tdsWrap.classList.toggle('hidden', t !== 'Interest Credit');
+    const cashChk = document.getElementById('tx_move_to_cash');
+    const isMovingCash = cashChk && !cashWrap.classList.contains('hidden') && cashChk.checked;
+    const sideSel = document.getElementById('tx_side_sel');
+    const expEligible = !isMovingCash && (['Withdrawal', 'Cash Spend', 'Bank Charges'].includes(t) || (t === 'Adjustment' && sideSel && sideSel.value === 'Debit'));
+    const expWrap = document.getElementById('tx_expense_wrap');
+    if (expWrap) expWrap.classList.toggle('hidden', !expEligible);
+}
 function openEditTxFromBtn(btn) {
     const d = JSON.parse(btn.getAttribute('data-tx'));
     document.getElementById('editTxForm').action = '/banking/transactions/' + d.id + '/edit';
@@ -350,6 +535,14 @@ function openEditTxFromBtn(btn) {
     document.getElementById('etx_date').value = d.date;
     document.getElementById('etx_desc').value = d.description || '';
     document.getElementById('etx_notes').value = d.notes || '';
+    document.getElementById('etx_ref').value = d.reference_number || '';
+    document.getElementById('etx_side_wrap').classList.toggle('hidden', d.transaction_type !== 'Adjustment');
+    document.getElementById('etx_side').value = d.entry_side || 'Debit';
+    const isInt = d.transaction_type === 'Interest Credit' || d.transaction_type === 'FD Interest Payout';
+    document.getElementById('etx_tds_wrap').classList.toggle('hidden', !isInt);
+    const canExp = ['Withdrawal', 'Cash Spend', 'Bank Charges', 'Adjustment'].includes(d.transaction_type);
+    document.getElementById('etx_exp_wrap').classList.toggle('hidden', !canExp);
+    document.getElementById('etx_is_exp').checked = !!d.is_marked_as_expense;
     const auditBox = document.getElementById('etx_audit_box');
     if (d.audit_log) {
         auditBox.textContent = d.audit_log;
