@@ -38,5 +38,12 @@ Desktop.ini
 *.sqlite3
 *.sqlite-wal
 *.sqlite-shm
-Data/
+/Data/
 db/
+
+# Android / Gradle
+.gradle/
+local.properties
+*.apk
+*.aab
+AndPortfolio/gradle/wrapper/*.zip
