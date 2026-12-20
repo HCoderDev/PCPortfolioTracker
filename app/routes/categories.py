@@ -562,8 +562,11 @@ def update_last_updated(cat_id: int):
 
 @categories_bp.route('/categories/add', methods=['POST'])
 def add_category():
-    selected_passive = request.form.getlist('passive_types')
-    raw_passive = '|||'.join([p.strip().upper() for p in selected_passive if p.strip()])
+    if 'has_passive_types_field' in request.form or 'passive_types' in request.form:
+        selected_passive = request.form.getlist('passive_types')
+        raw_passive = CategoryRepository.serialize_passive_types(selected_passive)
+    else:
+        raw_passive = None
 
     track_updated = bool(request.form.get('track_last_updated'))
     last_updated = None
@@ -604,9 +607,9 @@ def edit_category(cat_id: int):
     existing = CategoryRepository.get_by_id(cat_id) or {}
     if 'has_passive_types_field' in request.form or 'passive_types' in request.form:
         selected_passive = request.form.getlist('passive_types')
-        raw_passive = '|||'.join([p.strip().upper() for p in selected_passive if p.strip()])
+        raw_passive = CategoryRepository.serialize_passive_types(selected_passive)
     else:
-        raw_passive = existing.get('passive_transaction_types_raw', '')
+        raw_passive = existing.get('passive_transaction_types_raw')
 
     if 'has_track_last_updated_field' in request.form or 'track_last_updated' in request.form:
         track_updated = bool(request.form.get('track_last_updated'))
@@ -655,7 +658,7 @@ def allowed_passive_types(cat_id: int):
     cat = CategoryRepository.get_by_id(cat_id)
     cat_name = cat['name'] if cat else ''
     allowed = CategoryRepository.allowed_passive_transaction_types(cat_id, cat_name)
-    current_passive = list(cat['passive_transaction_types']) if cat else []
+    current_passive = list(CategoryRepository.resolve_passive_types(cat)) if cat else []
     return jsonify({'allowed': allowed, 'current': current_passive})
 
 @categories_bp.route('/categories/delete/<int:cat_id>', methods=['POST'])
@@ -687,7 +690,7 @@ def update_passive_rules(cat_id: int):
         return redirect(url_for('categories.list_categories'))
 
     selected_types = request.form.getlist('passive_types')
-    raw_str = '|||'.join([p.strip().upper() for p in selected_types if p.strip()])
+    raw_str = CategoryRepository.serialize_passive_types(selected_types)
 
     data = {
         'name': category['name'],
@@ -695,6 +698,7 @@ def update_passive_rules(cat_id: int):
         'last_inr_exchange_rate': category['last_inr_exchange_rate'],
         'convert_to_inr': category['convert_to_inr'],
         'is_individual_equity': category['is_individual_equity'],
+        'is_bank': category['is_bank'],
         'target_allocation': category['target_allocation'],
         'ltcg_threshold_months': category['ltcg_threshold_months'],
         'passive_transaction_types_raw': raw_str,

@@ -18,6 +18,10 @@ object Formatters {
     fun Double.formatted0(): String = String.format(usLocale, "%.0f", this)
     fun Double.formatted1(): String = String.format(usLocale, "%.1f", this)
     fun Double.formatted2(): String = String.format(usLocale, "%.2f", this)
+    fun Double.formattedPlain(): String {
+        if (!isFinite()) return "0"
+        return BigDecimal.valueOf(this).stripTrailingZeros().toPlainString()
+    }
 
     fun Double.formattedComma(): String {
         val nf = NumberFormat.getNumberInstance(inrLocale).apply {
@@ -127,6 +131,54 @@ object Formatters {
         return sdf.format(Date(millis))
     }
 
+    fun parseIsoDateMillis(raw: String?): Long? {
+        val clean = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val patterns = listOf("yyyy-MM-dd", "dd-MM-yyyy", "yyyy/MM/dd", "dd/MM/yyyy")
+        for (pat in patterns) {
+            runCatching {
+                val sdf = SimpleDateFormat(pat, usLocale).apply { isLenient = false }
+                return sdf.parse(clean)?.time
+            }
+        }
+        return null
+    }
+
+    fun formatTargetGoalINR(amount: Double): String {
+        val inCr = amount / 10_000_000.0
+        return if (inCr >= 1.0) {
+            "₹${inCr.formatted2()} Cr"
+        } else {
+            val inLakh = amount / 100_000.0
+            "₹${inLakh.formatted2()} Lakh"
+        }
+    }
+
+    fun startOfDayMillis(millis: Long): Long {
+        return Calendar.getInstance().apply {
+            timeInMillis = millis
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+
+    fun endOfDayMillis(millis: Long): Long {
+        return Calendar.getInstance().apply {
+            timeInMillis = millis
+            set(Calendar.HOUR_OF_DAY, 23)
+            set(Calendar.MINUTE, 59)
+            set(Calendar.SECOND, 59)
+            set(Calendar.MILLISECOND, 999)
+        }.timeInMillis
+    }
+
+    fun calendarDaysBetween(startMillis: Long, endMillis: Long): Int {
+        val s = startOfDayMillis(startMillis)
+        val e = startOfDayMillis(endMillis)
+        return kotlin.math.round((e - s) / 86_400_000.0).toInt()
+    }
+
     fun minimalFreshnessText(millis: Long?): String {
         if (millis == null) return "Not set"
         val calNow = Calendar.getInstance()
@@ -140,29 +192,17 @@ object Formatters {
         val calYesterday = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }
         if (isSameDay(calYesterday, calTarget)) return "Yesterday"
 
-        val startNow = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-        }
-        val startTarget = Calendar.getInstance().apply {
-            timeInMillis = millis
-            set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-        }
-        val days = ((startNow.timeInMillis - startTarget.timeInMillis) / 86_400_000L).toInt()
-        return when {
-            days < 0 -> formatDateAbbreviated(millis)
-            days < 7 -> "$days d ago"
-            days < 30 -> "${days / 7} w ago"
-            days < 365 -> "${days / 30} mo ago"
-            else -> "${days / 365} yr ago"
+        return if (calNow.get(Calendar.YEAR) == calTarget.get(Calendar.YEAR)) {
+            SimpleDateFormat("d MMM", usLocale).format(Date(millis))
+        } else {
+            SimpleDateFormat("d MMM yy", usLocale).format(Date(millis))
         }
     }
 
     fun freshnessColorType(millis: Long?): Int {
-        // 0 = neutral, 1 = profit (<= 7d), 2 = warning (<= 30d), 3 = loss (> 30d)
+        // 0 = neutral, 1 = profit (<= 7d), 2 = accent (<= 30d), 3 = warning (> 30d)
         if (millis == null) return 0
-        val days = ((System.currentTimeMillis() - millis) / 86_400_000L).toInt()
+        val days = calendarDaysBetween(millis, System.currentTimeMillis()).coerceAtLeast(0)
         return when {
             days <= 7 -> 1
             days <= 30 -> 2

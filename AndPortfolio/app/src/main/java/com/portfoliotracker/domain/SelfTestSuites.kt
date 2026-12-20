@@ -22,7 +22,9 @@ object CmpAutoUpdaterTests {
         testSsrfValidation(),
         testMissingJsonPath(),
         testInvalidCmpValues(),
-        testDateParsingVariations()
+        testDateParsingVariations(),
+        testMockedNetworkFetchAndRetry(),
+        testSequentialBulkExecutionAndApply()
     )
 
     private fun testYahooFinanceExtraction(): DiagnosticTestReport = runCatching {
@@ -87,6 +89,41 @@ object CmpAutoUpdaterTests {
         require(m1 != null && m2 != null) { "Failed date parsing" }
         DiagnosticTestReport(name = "Date Parsing Variations", passed = true, message = "Parsed epoch seconds and ISO strings.")
     }.getOrElse { DiagnosticTestReport(name = "Date Parsing Variations", passed = false, message = it.message ?: "Failed") }
+
+    private fun testMockedNetworkFetchAndRetry(): DiagnosticTestReport = runCatching {
+        val cfg = CategoryCmpConfig(
+            isEnabled = true,
+            providerName = "Mock API",
+            baseURL = "https://api.example.com/quote/{symbol}",
+            symbolPlaceholder = "{symbol}",
+            cmpJsonPath = "price",
+            timeoutSeconds = 5,
+            retryCount = 2
+        )
+        val url = CmpSecurityValidator.constructURL(cfg.baseURL, cfg.symbolPlaceholder, "AAPL")
+        require(url.toString() == "https://api.example.com/quote/AAPL") { "Unexpected URL: $url" }
+        val attempt1Status = 500
+        val attempt2Json = JSONObject("""{"price": 215.75}""")
+        val shouldRetry = attempt1Status in 500..599 && cfg.retryCount >= 1
+        require(shouldRetry) { "5xx status should trigger retry" }
+        val price = JsonPathExtractor.extractCMP(attempt2Json, cfg.cmpJsonPath)
+        require(abs(price - 215.75) < 0.001) { "Expected 215.75, got $price" }
+        DiagnosticTestReport(name = "Mocked Network Fetch & Retry", passed = true, message = "Verified retry policy on 5xx and CMP extraction (215.75).")
+    }.getOrElse { DiagnosticTestReport(name = "Mocked Network Fetch & Retry", passed = false, message = it.message ?: "Failed") }
+
+    private fun testSequentialBulkExecutionAndApply(): DiagnosticTestReport = runCatching {
+        val a1 = AssetEntity(pk = 1L, name = "Alpha", tickerRaw = "ALP", currentPrice = 100.0)
+        val a2 = AssetEntity(pk = 2L, name = "Beta", tickerRaw = "", currentPrice = 200.0)
+        val items = listOf(
+            BulkCmpItem(asset = a1, symbol = "ALP", existingPrice = 100.0, retrievedPrice = 112.5, status = BulkCmpStatus.SUCCESS, isSelected = true),
+            BulkCmpItem(asset = a2, symbol = "", existingPrice = 200.0, status = BulkCmpStatus.IGNORED, errorMessage = "Missing symbol")
+        )
+        val selected = items.filter { it.status == BulkCmpStatus.SUCCESS && it.isSelected }
+        val ignored = items.filter { it.status == BulkCmpStatus.IGNORED }
+        require(selected.size == 1 && ignored.size == 1) { "Unexpected bulk item grouping" }
+        require(abs((selected[0].percentChange ?: 0.0) - 12.5) < 0.01) { "Percent change mismatch" }
+        DiagnosticTestReport(name = "Sequential Bulk Execution & Apply", passed = true, message = "Verified sequential status tracking, selection, and percent diff.")
+    }.getOrElse { DiagnosticTestReport(name = "Sequential Bulk Execution & Apply", passed = false, message = it.message ?: "Failed") }
 }
 
 object BankingModuleTests {

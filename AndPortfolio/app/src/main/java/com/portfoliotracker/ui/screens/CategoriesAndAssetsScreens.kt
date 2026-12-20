@@ -33,11 +33,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.portfoliotracker.data.*
 import com.portfoliotracker.domain.*
+import com.portfoliotracker.domain.Formatters.formatted0
 import com.portfoliotracker.domain.Formatters.formatted1
 import com.portfoliotracker.domain.Formatters.formatted2
 import com.portfoliotracker.domain.Formatters.formattedComma
 import com.portfoliotracker.domain.Formatters.formattedCompact
 import com.portfoliotracker.domain.Formatters.formattedINR
+import com.portfoliotracker.domain.Formatters.formattedPlain
 import com.portfoliotracker.ui.components.*
 import com.portfoliotracker.ui.theme.*
 import java.math.BigDecimal
@@ -121,23 +123,47 @@ fun CategoryListScreen(
             ) {
                 items(filtered, key = { it.pk }) { cat ->
                     val assetsInCat = state.assetsForCategory(cat.pk)
-                    val newestMillis = assetsInCat.mapNotNull { it.lastUpdatedDateRawMillis }.maxOrNull()
+                    val activeAssets = assetsInCat.filter { !PortfolioMetrics.isSoldOff(it, cat, state.transactionsForAsset(it.pk)) }
+                    val scope = activeAssets.ifEmpty { assetsInCat }
+                    val updatedDates = scope.mapNotNull { it.lastUpdatedDateRawMillis }
+                    val newestMillis = updatedDates.maxOrNull()
                     AppCard(modifier = Modifier.clickable { onOpenCategory(cat.pk) }) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Icon(Icons.Default.Folder, contentDescription = null, tint = AppTheme.Accent, modifier = Modifier.size(28.dp))
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(AppTheme.Accent.copy(alpha = 0.12f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(Icons.Default.Folder, contentDescription = null, tint = AppTheme.Accent, modifier = Modifier.size(22.dp))
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(cat.name, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                    Text(cat.name, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                                     if (cat.isBankCategory) PillBadge("BANK", AppTheme.Profit)
-                                    else if (cat.isEquityCategory) PillBadge("EQUITY", AppTheme.AccentSecondary)
+                                    else if (cat.isEquityCategory) PillBadge("EQUITY", AppTheme.Accent)
                                 }
                                 Text(
-                                    "Currency: ${cat.currencyCode} · Target Alloc: ${cat.targetAllocationPercent.formatted1()}% · ${assetsInCat.size} assets",
+                                    "Currency: ${cat.currencyCode} · Target Alloc: ${cat.targetAllocationPercent.formatted2()}%",
                                     fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                if (newestMillis != null) {
-                                    Text("Latest update: ${Formatters.minimalFreshnessText(newestMillis)}", fontSize = 10.sp, color = AppTheme.Profit)
+                                if (assetsInCat.isNotEmpty()) {
+                                    val summaryText = if (newestMillis != null) {
+                                        "Assets updated: ${updatedDates.size}/${scope.size} · Latest: ${Formatters.minimalFreshnessText(newestMillis)}"
+                                    } else {
+                                        "Assets updated: 0/${scope.size}"
+                                    }
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Icon(Icons.Default.History, contentDescription = null, tint = if (updatedDates.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else AppTheme.Accent, modifier = Modifier.size(11.dp))
+                                        Text(
+                                            summaryText,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = if (updatedDates.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else AppTheme.Accent
+                                        )
+                                    }
                                 }
                             }
                             IconButton(onClick = { categoryToEdit = cat }) {
@@ -258,17 +284,35 @@ fun CategoryFormDialog(
                         if (it) isIndividualEquity = false
                     })
                 }
+                Text(
+                    "Bank and Individual Equity flags are mutually exclusive. Bank categories let you add bank accounts with balances and FDs/RDs under each bank.",
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 DropdownSelector(
                     label = "LTCG Holding Duration",
                     selectedLabel = ltcgChoices.firstOrNull { it.first == ltcgMonths }?.second ?: "$ltcgMonths months",
                     options = ltcgChoices.map { it.second to it.first },
                     onSelect = { ltcgMonths = it }
                 )
+                Text(
+                    "Assets held longer than $ltcgMonths months qualify for LTCG; $ltcgMonths months or less qualify as STCG.",
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
 
                 Text("Passive Income Rules", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "Select which transaction types qualify as Passive Income for assets in '${if (name.isBlank()) "this Category" else name}':",
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 allowedPassive.forEach { (id, title, _) ->
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text(title, fontSize = 12.sp)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.Default.Payments, contentDescription = null, tint = AppTheme.Accent, modifier = Modifier.size(14.dp))
+                            Text(title, fontSize = 12.sp)
+                        }
                         Switch(
                             checked = selectedPassiveTypes.contains(id),
                             onCheckedChange = { checked ->
@@ -380,9 +424,10 @@ fun CategoryDetailScreen(
     val activeCurrencyCode = if (useInr || category.currencyCode == "INR") "INR" else category.currencyCode
     val sym = Formatters.currencySymbol(activeCurrencyCode)
 
-    val summary = remember(allAssets, state.transactions, state.currencies, useInr, inrRate, xirrMode) {
+    val summary = remember(allAssets, activeAssets, state.transactions, state.currencies, state.bankAccounts, state.bankTransactions, state.fixedDeposits, state.fdInterestTransactions, state.passiveIncomeEntries, useInr, inrRate, xirrMode) {
         var invested = 0.0
         var current = 0.0
+        var realizedPL = 0.0
         var lifeInv = 0.0
         var lifeRet = 0.0
         var lifeDiv = 0.0
@@ -393,55 +438,93 @@ fun CategoryDetailScreen(
         for (asset in allAssets) {
             val txs = state.transactionsForAsset(asset.pk)
             allTxs.addAll(txs)
+            val hType = asset.holdingType(category)
             val inv = if (useInr) PortfolioMetrics.investedValueInINR(asset, category, txs, inrRate) else PortfolioMetrics.investedValue(asset, category, txs)
             val cur = if (useInr) PortfolioMetrics.currentValueInINR(asset, category, txs, inrRate) else PortfolioMetrics.currentValue(asset, category, txs)
             invested += inv
             current += cur
-            lifeInv += if (useInr) PortfolioMetrics.lifetimeInvestedInINR(asset, category, txs, inrRate) else PortfolioMetrics.lifetimeInvested(asset, category, txs)
-            lifeRet += if (useInr) PortfolioMetrics.lifetimeRetrievedInINR(asset, category, txs, inrRate) else PortfolioMetrics.lifetimeRetrieved(asset, category, txs)
-            lifeDiv += if (useInr) PortfolioMetrics.lifetimeDividendInINR(asset, category, txs, inrRate) else PortfolioMetrics.lifetimeDividend(asset, category, txs)
-            if (cur > 0) allocs.add(PieSlice(asset.name, cur))
-            allCfs.addAll(
-                if (useInr) PortfolioMetrics.cashFlowsInINR(asset, category, txs, inrRate, xirrMode)
-                else PortfolioMetrics.cashFlows(asset, category, txs, xirrMode)
-            )
+            if (useInr) {
+                val fifo = FifoCalculator.calculateInINR(txs, inrRate, hType)
+                realizedPL += fifo.realizedProfitLoss
+                lifeInv += fifo.lifetimeInvested
+                lifeRet += fifo.lifetimeRetrieved
+                lifeDiv += PortfolioMetrics.lifetimeDividendInINR(asset, category, txs, inrRate)
+                allCfs.addAll(PortfolioMetrics.cashFlowsInINR(asset, category, txs, inrRate, xirrMode))
+            } else {
+                val fifo = FifoCalculator.calculate(txs, hType)
+                realizedPL += fifo.realizedProfitLoss
+                lifeInv += fifo.lifetimeInvested
+                lifeRet += fifo.lifetimeRetrieved
+                lifeDiv += PortfolioMetrics.lifetimeDividend(asset, category, txs)
+                allCfs.addAll(PortfolioMetrics.cashFlows(asset, category, txs, xirrMode))
+            }
         }
+        for (asset in activeAssets) {
+            val txs = state.transactionsForAsset(asset.pk)
+            val cur = if (useInr) PortfolioMetrics.currentValueInINR(asset, category, txs, inrRate) else PortfolioMetrics.currentValue(asset, category, txs)
+            if (cur > 0) allocs.add(PieSlice(asset.name, cur))
+        }
+        if (category.isBankCategory) {
+            val activeBanks = state.bankAccountsForCategory(category.pk).filter { it.status != BankAccountStatus.ARCHIVED }
+            for (bank in activeBanks) {
+                val bal = BankingCalculator.accountBalance(bank, state.transactionsForBankAccount(bank.pk)).toDouble()
+                val activeFds = state.fixedDepositsForAccount(bank.pk).filter { it.status.isOpen }
+                val fdVal = activeFds.sumOf { BankingCalculator.currentFDValue(it, state.interestTransactionsForFD(it.pk)).toDouble() }
+                val fdPrin = activeFds.sumOf { it.principalAmount.toDouble() }
+                val bankInt = state.passiveIncomeEntries.filter { it.bankAccountPk == bank.pk }.sumOf { it.grossAmount.toDouble() }
+                invested += bal + fdPrin
+                current += bal + fdVal
+                lifeDiv += bankInt
+                val bankTot = bal + fdVal
+                if (bankTot > 0) allocs.add(PieSlice(state.displayTitleFor(bank), bankTot))
+            }
+        }
+        allocs.sortByDescending { it.value }
+        val unr = current - invested
+        val totalPL = unr + realizedPL
         val xirr = XirrCalculator.calculateXirr(allCfs)
-        val totalPL = (lifeRet + current) - lifeInv
-        val realizedPL = lifeRet - (lifeInv - invested)
         val counts = PortfolioMetrics.transactionCounts(allTxs, state)
         object {
-            val inv = invested; val cur = current; val unr = current - invested
+            val inv = invested; val cur = current; val unr = unr
             val real = realizedPL; val totPL = totalPL; val xirrVal = xirr
             val lInv = lifeInv; val lRet = lifeRet; val lDiv = lifeDiv
             val txCounts = counts; val pieSlices = allocs
         }
     }
 
+    fun sortAssets(list: List<AssetEntity>): List<AssetEntity> = list.sortedWith { a, b ->
+        val txsA = state.transactionsForAsset(a.pk)
+        val txsB = state.transactionsForAsset(b.pk)
+        val invA = if (useInr) PortfolioMetrics.investedValueInINR(a, category, txsA, inrRate) else PortfolioMetrics.investedValue(a, category, txsA)
+        val invB = if (useInr) PortfolioMetrics.investedValueInINR(b, category, txsB, inrRate) else PortfolioMetrics.investedValue(b, category, txsB)
+        val curA = if (useInr) PortfolioMetrics.currentValueInINR(a, category, txsA, inrRate) else PortfolioMetrics.currentValue(a, category, txsA)
+        val curB = if (useInr) PortfolioMetrics.currentValueInINR(b, category, txsB, inrRate) else PortfolioMetrics.currentValue(b, category, txsB)
+        val cmpRes = when (sortOption) {
+            AssetSortOption.INVESTED_HIGH -> invB.compareTo(invA)
+            AssetSortOption.INVESTED_LOW -> invA.compareTo(invB)
+            AssetSortOption.NAME_ASC -> a.name.lowercase().compareTo(b.name.lowercase())
+            AssetSortOption.NAME_DESC -> b.name.lowercase().compareTo(a.name.lowercase())
+            AssetSortOption.CURRENT_HIGH -> curB.compareTo(curA)
+            AssetSortOption.GAIN_HIGH -> (curB - invB).compareTo(curA - invA)
+            AssetSortOption.XIRR_HIGH -> {
+                val xA = (if (useInr) PortfolioMetrics.xirrInINR(a, category, txsA, inrRate) else PortfolioMetrics.xirr(a, category, txsA)) ?: Double.NEGATIVE_INFINITY
+                val xB = (if (useInr) PortfolioMetrics.xirrInINR(b, category, txsB, inrRate) else PortfolioMetrics.xirr(b, category, txsB)) ?: Double.NEGATIVE_INFINITY
+                xB.compareTo(xA)
+            }
+        }
+        if (cmpRes != 0) cmpRes else a.name.lowercase().compareTo(b.name.lowercase())
+    }
+
     val filteredActive = remember(activeAssets, searchText, sortOption, state.transactions, inrRate, useInr) {
         val base = if (searchText.trim().isEmpty()) activeAssets
         else activeAssets.filter { it.name.contains(searchText, ignoreCase = true) || it.ticker.contains(searchText, ignoreCase = true) }
-        base.sortedWith { a, b ->
-            val txsA = state.transactionsForAsset(a.pk)
-            val txsB = state.transactionsForAsset(b.pk)
-            val invA = PortfolioMetrics.investedValue(a, category, txsA)
-            val invB = PortfolioMetrics.investedValue(b, category, txsB)
-            val curA = PortfolioMetrics.currentValue(a, category, txsA)
-            val curB = PortfolioMetrics.currentValue(b, category, txsB)
-            when (sortOption) {
-                AssetSortOption.INVESTED_HIGH -> invB.compareTo(invA)
-                AssetSortOption.INVESTED_LOW -> invA.compareTo(invB)
-                AssetSortOption.NAME_ASC -> a.name.lowercase().compareTo(b.name.lowercase())
-                AssetSortOption.NAME_DESC -> b.name.lowercase().compareTo(a.name.lowercase())
-                AssetSortOption.CURRENT_HIGH -> curB.compareTo(curA)
-                AssetSortOption.GAIN_HIGH -> (curB - invB).compareTo(curA - invA)
-                AssetSortOption.XIRR_HIGH -> {
-                    val xA = PortfolioMetrics.xirr(a, category, txsA) ?: Double.NEGATIVE_INFINITY
-                    val xB = PortfolioMetrics.xirr(b, category, txsB) ?: Double.NEGATIVE_INFINITY
-                    xB.compareTo(xA)
-                }
-            }
-        }
+        sortAssets(base)
+    }
+
+    val filteredSoldOff = remember(soldOffAssets, searchText, sortOption, state.transactions, inrRate, useInr) {
+        val base = if (searchText.trim().isEmpty()) soldOffAssets
+        else soldOffAssets.filter { it.name.contains(searchText, ignoreCase = true) || it.ticker.contains(searchText, ignoreCase = true) }
+        sortAssets(base)
     }
 
     val allowedPassive = remember(category, allAssets, state.transactions) {
@@ -491,58 +574,122 @@ fun CategoryDetailScreen(
 
         // Summary Hero Card
         item {
-            AppCard {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(AppTheme.HeroGradient)
+                    .padding(16.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column {
+                            Text(category.name, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            Text("Currency: $activeCurrencyCode", fontSize = 11.sp, color = Color.White.copy(alpha = 0.72f))
+                        }
+                        Box {
+                            var xirrMenu by remember { mutableStateOf(false) }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color.White.copy(alpha = 0.16f),
+                                modifier = Modifier.clickable { xirrMenu = true }
+                            ) {
+                                Row(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("${xirrMode.shortTitle} XIRR", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                    Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                                }
+                            }
+                            DropdownMenu(expanded = xirrMenu, onDismissRequest = { xirrMenu = false }) {
+                                XirrMode.values().forEach { m ->
+                                    DropdownMenuItem(text = { Text(m.title) }, onClick = { xirrMode = m; xirrMenu = false })
+                                }
+                            }
+                        }
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column {
+                            Text("Invested", fontSize = 11.sp, color = Color.White.copy(alpha = 0.72f))
+                            Text("$sym${summary.inv.formattedCompact(activeCurrencyCode)}", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text("Current Value", fontSize = 11.sp, color = Color.White.copy(alpha = 0.72f))
+                            Text("$sym${summary.cur.formattedCompact(activeCurrencyCode)}", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        }
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column {
+                            Text("Unrealized G/L", fontSize = 11.sp, color = Color.White.copy(alpha = 0.72f))
+                            Text(
+                                "$sym${summary.unr.formattedCompact(activeCurrencyCode)}",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (summary.unr >= 0) Color(0xFF8EF5A6) else Color(0xFFFF8F8A)
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text("Realized P/L", fontSize = 11.sp, color = Color.White.copy(alpha = 0.72f))
+                            Text(
+                                "$sym${summary.real.formattedCompact(activeCurrencyCode)}",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (summary.real >= 0) Color(0xFF8EF5A6) else Color(0xFFFF8F8A)
+                            )
+                        }
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column {
+                            Text("Total P/L", fontSize = 11.sp, color = Color.White.copy(alpha = 0.72f))
+                            Text(
+                                "$sym${summary.totPL.formattedCompact(activeCurrencyCode)}",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (summary.totPL >= 0) Color(0xFF8EF5A6) else Color(0xFFFF8F8A)
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text("${xirrMode.shortTitle} XIRR", fontSize = 11.sp, color = Color.White.copy(alpha = 0.72f))
+                            Text(
+                                summary.xirrVal?.let { "${it.formatted2()}%" } ?: "N/A",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column {
+                            Text("Lifetime Invested", fontSize = 11.sp, color = Color.White.copy(alpha = 0.72f))
+                            Text("$sym${summary.lInv.formattedCompact(activeCurrencyCode)}", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text("Lifetime Retrieved", fontSize = 11.sp, color = Color.White.copy(alpha = 0.72f))
+                            Text("$sym${summary.lRet.formattedCompact(activeCurrencyCode)}", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        }
+                    }
+
                     Column {
-                        Text(category.name, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        Text("Currency: $activeCurrencyCode", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Lifetime Dividends", fontSize = 11.sp, color = Color.White.copy(alpha = 0.72f))
+                        Text("$sym${summary.lDiv.formattedCompact(activeCurrencyCode)}", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color(0xFFFFB340))
                     }
-                    DropdownSelector(
-                        label = "",
-                        selectedLabel = xirrMode.shortTitle + " XIRR",
-                        options = XirrMode.values().map { it.title to it },
-                        onSelect = { xirrMode = it },
-                        modifier = Modifier.width(150.dp)
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column {
-                        Text("Invested", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("$sym${summary.inv.formattedCompact(activeCurrencyCode)}", fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("Current Value", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("$sym${summary.cur.formattedCompact(activeCurrencyCode)}", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = AppTheme.Accent)
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text("XIRR", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.25f))
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        val rebalTxt = if (summary.txCounts.rebalancedSellCount > 0) " (${summary.txCounts.rebalancedSellCount} Rebal)" else ""
                         Text(
-                            summary.xirrVal?.let { "${it.formatted2()}%" } ?: "N/A",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if ((summary.xirrVal ?: 0.0) >= 0) AppTheme.Profit else AppTheme.Loss
+                            "Trade Activity: ${summary.txCounts.buyCount} Buy · ${summary.txCounts.sellCount} Sell$rebalTxt",
+                            fontSize = 11.sp,
+                            color = Color.White.copy(alpha = 0.85f)
                         )
+                        val discText = if (summary.txCounts.sellCount == 0) "100% BUY (0 Sales)" else "${summary.txCounts.buyPercentage.formatted0()}% BUY"
+                        Surface(shape = CircleShape, color = Color.White.copy(alpha = 0.18f)) {
+                            Text(discText, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+                        }
                     }
-                }
-                Spacer(Modifier.height(10.dp))
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-                Spacer(Modifier.height(8.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Unrealized: $sym${summary.unr.formattedCompact(activeCurrencyCode)}", fontSize = 11.sp, color = if (summary.unr >= 0) AppTheme.Profit else AppTheme.Loss)
-                    Text("Realized: $sym${summary.real.formattedCompact(activeCurrencyCode)}", fontSize = 11.sp, color = if (summary.real >= 0) AppTheme.Profit else AppTheme.Loss)
-                    Text("Total P/L: $sym${summary.totPL.formattedCompact(activeCurrencyCode)}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (summary.totPL >= 0) AppTheme.Profit else AppTheme.Loss)
-                }
-                Spacer(Modifier.height(6.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Life Inv: $sym${summary.lInv.formattedCompact(activeCurrencyCode)}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("Life Ret: $sym${summary.lRet.formattedCompact(activeCurrencyCode)}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Text("Divs: $sym${summary.lDiv.formattedCompact(activeCurrencyCode)}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Spacer(Modifier.height(6.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Trades: ${summary.txCounts.buyCount}B / ${summary.txCounts.sellCount}S / ${summary.txCounts.dividendCount}D", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    PillBadge(summary.txCounts.disciplineRatioText, AppTheme.Accent)
                 }
             }
         }
@@ -647,14 +794,16 @@ fun CategoryDetailScreen(
             }
         }
         if (subCategories.isNotEmpty()) {
-            val subSlices = subCategories.mapNotNull { sub ->
-                val subAssets = allAssets.filter { it.subCategoryPk == sub.pk }
-                val v = subAssets.sumOf {
-                    val txs = state.transactionsForAsset(it.pk)
-                    if (useInr) PortfolioMetrics.currentValueInINR(it, category, txs, inrRate) else PortfolioMetrics.currentValue(it, category, txs)
+            val subSliceMap = linkedMapOf<String, Double>()
+            activeAssets.forEach { a ->
+                val txs = state.transactionsForAsset(a.pk)
+                val v = if (useInr) PortfolioMetrics.currentValueInINR(a, category, txs, inrRate) else PortfolioMetrics.currentValue(a, category, txs)
+                if (v > 0) {
+                    val label = a.subCategoryPk?.let { state.subCategoriesByPk[it]?.name } ?: "Unassigned"
+                    subSliceMap[label] = (subSliceMap[label] ?: 0.0) + v
                 }
-                if (v > 0) PieSlice(sub.name, v) else null
             }
+            val subSlices = subSliceMap.entries.map { PieSlice(it.key, it.value) }.sortedByDescending { it.value }
             if (subSlices.isNotEmpty()) {
                 item {
                     AppCard {
@@ -669,7 +818,15 @@ fun CategoryDetailScreen(
             item { TimelineChartView(assets = allAssets, state = state, currencyCode = activeCurrencyCode) }
         }
         if (!category.isBankCategory) {
-            item { HoldingAgeDistributionCard(assets = allAssets, state = state, displayInINR = useInr || category.currencyCode == "INR") }
+            item {
+                HoldingAgeDistributionCard(
+                    assets = activeAssets,
+                    state = state,
+                    title = "${category.name} Holding Age Distribution",
+                    displayInINR = useInr || category.currencyCode == "INR",
+                    currencyCode = category.currencyCode
+                )
+            }
         }
 
         // Bank Category Section
@@ -728,22 +885,64 @@ fun CategoryDetailScreen(
                 }
             }
 
-            if (subCategories.isNotEmpty() && bySubCategory) {
-                subCategories.forEach { sub ->
-                    val subAssets = filteredActive.filter { it.subCategoryPk == sub.pk }
-                    if (subAssets.isNotEmpty()) {
-                        item {
-                            Text(sub.name, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AppTheme.Accent)
-                        }
-                        items(subAssets, key = { it.pk }) { asset ->
-                            CategoryAssetRowCard(asset, category, state, useInr, inrRate, sym, activeCurrencyCode, { onOpenAsset(asset.pk) }, { assetToEdit = asset }, { portfolioService.deleteAsset(asset.pk) })
+            if (filteredActive.isEmpty() && (!showSoldOff || filteredSoldOff.isEmpty())) {
+                item {
+                    AppCard {
+                        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(if (searchText.isNotEmpty()) Icons.Default.SearchOff else Icons.Default.BarChart, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(36.dp))
+                            Text(if (searchText.isNotEmpty()) "No Matching Assets" else "No Active Assets", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                when {
+                                    searchText.isNotEmpty() -> "No assets match \"$searchText\"."
+                                    soldOffAssets.isEmpty() -> "No assets in this category yet."
+                                    else -> "All assets have been sold off. Toggle above to view."
+                                },
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
-                val unassigned = filteredActive.filter { it.subCategoryPk == null }
-                if (unassigned.isNotEmpty()) {
-                    item { Text("Unassigned", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                    items(unassigned, key = { it.pk }) { asset ->
+            } else if (subCategories.isNotEmpty() && bySubCategory) {
+                val groups = buildList {
+                    subCategories.forEach { sub ->
+                        val subAssets = filteredActive.filter { it.subCategoryPk == sub.pk }
+                        if (subAssets.isNotEmpty()) add((sub.name as String?) to subAssets)
+                    }
+                    val unassigned = filteredActive.filter { it.subCategoryPk == null }
+                    if (unassigned.isNotEmpty()) add(null to unassigned)
+                }.let { list ->
+                    if (sortOption == AssetSortOption.INVESTED_HIGH || sortOption == AssetSortOption.CURRENT_HIGH) {
+                        list.sortedByDescending { (_, gAssets) ->
+                            gAssets.sumOf { a ->
+                                val txs = state.transactionsForAsset(a.pk)
+                                if (useInr) PortfolioMetrics.currentValueInINR(a, category, txs, inrRate) else PortfolioMetrics.currentValue(a, category, txs)
+                            }
+                        }
+                    } else list
+                }
+                groups.forEach { (subName, subAssets) ->
+                    val grpVal = subAssets.sumOf { a ->
+                        val txs = state.transactionsForAsset(a.pk)
+                        if (useInr) PortfolioMetrics.currentValueInINR(a, category, txs, inrRate) else PortfolioMetrics.currentValue(a, category, txs)
+                    }
+                    item {
+                        Row(modifier = Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "${subName ?: "Unassigned"} (${subAssets.size})",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (subName != null) AppTheme.Accent else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                "$sym${grpVal.formattedCompact(activeCurrencyCode)}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    items(subAssets, key = { it.pk }) { asset ->
                         CategoryAssetRowCard(asset, category, state, useInr, inrRate, sym, activeCurrencyCode, { onOpenAsset(asset.pk) }, { assetToEdit = asset }, { portfolioService.deleteAsset(asset.pk) })
                     }
                 }
@@ -753,21 +952,21 @@ fun CategoryDetailScreen(
                 }
             }
 
-            if (showSoldOff) {
-                item { Text("Sold-Off / Completed Assets", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                items(soldOffAssets, key = { "sold-${it.pk}" }) { asset ->
-                    val txs = state.transactionsForAsset(asset.pk)
-                    val ret = if (useInr) PortfolioMetrics.lifetimeRetrievedInINR(asset, category, txs, inrRate) else PortfolioMetrics.lifetimeRetrieved(asset, category, txs)
-                    val inv = if (useInr) PortfolioMetrics.lifetimeInvestedInINR(asset, category, txs, inrRate) else PortfolioMetrics.lifetimeInvested(asset, category, txs)
-                    AppCard(modifier = Modifier.clickable { onOpenAsset(asset.pk) }) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(asset.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                                Text("Invested: $sym${inv.formattedCompact(activeCurrencyCode)} · Retrieved: $sym${ret.formattedCompact(activeCurrencyCode)}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            GainLossBadge(value = ret - inv, percentage = if (inv > 0) ((ret - inv) / inv) * 100.0 else null, isCompact = true, currencyCode = activeCurrencyCode)
-                        }
-                    }
+            if (showSoldOff && filteredSoldOff.isNotEmpty()) {
+                item { Text("Sold-Off / Completed Assets (${filteredSoldOff.size})", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                items(filteredSoldOff, key = { "sold-${it.pk}" }) { asset ->
+                    SoldOffCategoryAssetRowCard(
+                        asset = asset,
+                        category = category,
+                        state = state,
+                        useInr = useInr,
+                        inrRate = inrRate,
+                        sym = sym,
+                        currencyCode = activeCurrencyCode,
+                        onClick = { onOpenAsset(asset.pk) },
+                        onEdit = { assetToEdit = asset },
+                        onDelete = { portfolioService.deleteAsset(asset.pk) }
+                    )
                 }
             }
         }
@@ -820,6 +1019,26 @@ fun CategoryDetailScreen(
 }
 
 @Composable
+private fun RecencyStatusBadge(status: PortfolioMetrics.InvestmentRecencyStatus, labelOverride: String? = null) {
+    val color = when (status) {
+        PortfolioMetrics.InvestmentRecencyStatus.ACTIVE -> AppTheme.Profit
+        PortfolioMetrics.InvestmentRecencyStatus.MODERATE -> AppTheme.Warning
+        PortfolioMetrics.InvestmentRecencyStatus.DORMANT -> AppTheme.Loss
+        PortfolioMetrics.InvestmentRecencyStatus.NEVER -> Color.Gray
+    }
+    Surface(shape = CircleShape, color = color.copy(alpha = 0.12f)) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Box(modifier = Modifier.size(5.dp).clip(CircleShape).background(color))
+            Text(labelOverride ?: status.title, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = color)
+        }
+    }
+}
+
+@Composable
 private fun CategoryAssetRowCard(
     asset: AssetEntity,
     category: CategoryEntity,
@@ -833,31 +1052,31 @@ private fun CategoryAssetRowCard(
     onDelete: () -> Unit
 ) {
     val txs = state.transactionsForAsset(asset.pk)
+    val hType = asset.holdingType(category)
     val inv = if (useInr) PortfolioMetrics.investedValueInINR(asset, category, txs, inrRate) else PortfolioMetrics.investedValue(asset, category, txs)
     val cur = if (useInr) PortfolioMetrics.currentValueInINR(asset, category, txs, inrRate) else PortfolioMetrics.currentValue(asset, category, txs)
     val units = PortfolioMetrics.totalUnits(asset, category, txs)
+    val cmp = if (useInr) asset.currentPrice * inrRate else asset.currentPrice
     val gl = cur - inv
+    val retPct = if (inv > 0) (gl / inv) * 100.0 else 0.0
+    val avgBuy = if (units > 0) inv / units else 0.0
     val xirr = if (useInr) PortfolioMetrics.xirrInINR(asset, category, txs, inrRate) else PortfolioMetrics.xirr(asset, category, txs)
+    val status = PortfolioMetrics.recencyStatus(asset, category, txs)
+    val subCatName = asset.subCategoryPk?.let { state.subCategoriesByPk[it]?.name }
+    val txCounts = PortfolioMetrics.transactionCounts(txs, state)
     var menuOpen by remember { mutableStateOf(false) }
 
     AppCard(modifier = Modifier.clickable(onClick = onClick)) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(asset.name, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                val hType = asset.holdingType(category)
-                if (!hType.isNonUnitized) {
-                    Text("${units.formatted2()} units · CMP ${Formatters.currencySymbol(category.currencyCode)}${asset.currentPrice.formatted2()}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                } else {
-                    Text(hType.displayName, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                AssetLastUpdatedBadge(asset)
-            }
-            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(asset.name, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("$sym${cur.formattedCompact(currencyCode)}", fontSize = 14.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                    IconButton(onClick = onEdit, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.Edit, contentDescription = "Edit", tint = AppTheme.Accent, modifier = Modifier.size(16.dp))
+                    }
                     Box {
-                        IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(24.dp)) {
-                            Icon(Icons.Default.MoreVert, contentDescription = null, modifier = Modifier.size(16.dp))
+                        IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "More", modifier = Modifier.size(16.dp))
                         }
                         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                             DropdownMenuItem(text = { Text("Edit Asset") }, onClick = { menuOpen = false; onEdit() })
@@ -865,21 +1084,286 @@ private fun CategoryAssetRowCard(
                         }
                     }
                 }
-                GainLossBadge(value = gl, percentage = if (inv > 0) (gl / inv) * 100.0 else null, isCompact = true, currencyCode = currencyCode)
-                if (xirr != null) {
-                    Text("XIRR: ${xirr.formatted1()}%", fontSize = 10.sp, color = if (xirr >= 0) AppTheme.Profit else AppTheme.Loss)
+            }
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (asset.institutionName.isNotEmpty()) {
+                    Text(asset.institutionName, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (!subCatName.isNullOrEmpty()) {
+                    PillBadge(subCatName, AppTheme.AccentSecondary)
+                }
+                RecencyStatusBadge(status)
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+
+            if (hType.isNonUnitized) {
+                when (hType) {
+                    HoldingType.BANK_BALANCE -> {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column {
+                                Text("CURRENT BALANCE", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("$sym${cur.formattedCompact(currencyCode)}", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = AppTheme.Accent)
+                            }
+                            PillBadge("Liquid Cash", AppTheme.Profit)
+                        }
+                    }
+                    HoldingType.FIXED_DEPOSIT -> {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Column {
+                                Text("CURRENT VALUE", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("$sym${cur.formattedCompact(currencyCode)}", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = AppTheme.Accent)
+                            }
+                            if (asset.principalAmount > 0) {
+                                val prinDisplay = if (useInr) asset.principalAmount * inrRate else asset.principalAmount
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text("PRINCIPAL", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("$sym${prinDisplay.formattedCompact(currencyCode)}", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            val matText = asset.maturityDateRawMillis?.let { "Matures: ${Formatters.formatDateAbbreviated(it)}" }
+                                ?: "Payout: ${asset.payoutFrequency.replaceFirstChar { it.uppercase() }}"
+                            Text(matText, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (asset.interestRate > 0) {
+                                Text("Rate: ${asset.interestRate.formatted2()}% p.a.", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = AppTheme.Accent)
+                            }
+                        }
+                        if (asset.payoutFrequency != "cumulative") {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                PillBadge("${asset.payoutFrequency.replaceFirstChar { it.uppercase() }} Payout", AppTheme.Accent)
+                            }
+                        }
+                    }
+                    HoldingType.POST_OFFICE -> {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column {
+                                Text("CURRENT VALUE", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("$sym${cur.formattedCompact(currencyCode)}", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = AppTheme.Accent)
+                            }
+                            if (asset.interestRate > 0) {
+                                Text("Rate: ${asset.interestRate.formatted2()}%", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = AppTheme.Accent)
+                            }
+                        }
+                        asset.maturityDateRawMillis?.let { mMillis ->
+                            Text("Maturity: ${Formatters.formatDateAbbreviated(mMillis)}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    HoldingType.EPF -> {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column {
+                                Text("ACCUMULATED BALANCE", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("$sym${cur.formattedCompact(currencyCode)}", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = AppTheme.Accent)
+                            }
+                            if (asset.interestRate > 0) {
+                                Text("Interest: ${asset.interestRate.formatted2()}% p.a.", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = AppTheme.Accent)
+                            }
+                        }
+                    }
+                    HoldingType.INSURANCE_ANNUITY -> {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Column {
+                                Text("CURRENT VALUE", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("$sym${cur.formattedCompact(currencyCode)}", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = AppTheme.Accent)
+                            }
+                            if (asset.premiumAmount > 0) {
+                                val premDisp = if (useInr) asset.premiumAmount * inrRate else asset.premiumAmount
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text("PREMIUM", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("$sym${premDisp.formattedCompact(currencyCode)}/yr", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = AppTheme.Accent)
+                                }
+                            }
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            if (asset.policyNumber.isNotEmpty()) Text("Policy #: ${asset.policyNumber}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (asset.premiumTermYears > 0) Text("Term: ${asset.premiumTermYears} Yrs", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    HoldingType.INVESTMENT -> Unit
+                }
+            } else {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("CURRENT VALUE", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("$sym${cur.formattedCompact(currencyCode)}", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = AppTheme.Accent)
+                        Text("Invested: $sym${inv.formattedCompact(currencyCode)}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("TOTAL GAIN / LOSS", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            "${if (gl >= 0) "+" else ""}$sym${gl.formattedCompact(currencyCode)}",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (gl >= 0) AppTheme.Profit else AppTheme.Loss
+                        )
+                        Text(
+                            "${if (gl >= 0) "+" else ""}${retPct.formatted2()}%",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (gl >= 0) AppTheme.Profit else AppTheme.Loss
+                        )
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Units: ${units.formatted2()} · CMP: $sym${cmp.formatted2()}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (units > 0 && inv > 0) {
+                            Text("Avg: $sym${avgBuy.formatted2()}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("LIFETIME XIRR", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (xirr != null) {
+                            val xColor = if (xirr >= 0) AppTheme.Profit else AppTheme.Loss
+                            Surface(shape = RoundedCornerShape(6.dp), color = xColor.copy(alpha = 0.12f)) {
+                                Text(
+                                    "${if (xirr >= 0) "+" else ""}${xirr.formatted2()}%",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = xColor,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        } else {
+                            PillBadge("N/A", Color.Gray)
+                        }
+                    }
                 }
             }
-        }
-        val va = state.valueAnalysisForAsset(asset.pk)
-        if (category.isEquityCategory && va != null) {
-            Spacer(Modifier.height(6.dp))
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-            Spacer(Modifier.height(4.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Intrinsic: ₹${va.intrinsicValue.formatted2()}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                PillBadge(if (va.isUndervalued) "UNDERVALUED" else "OVERVALUED", if (va.isUndervalued) AppTheme.Profit else AppTheme.Loss)
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                val rebalStr = if (txCounts.rebalancedSellCount > 0) " (${txCounts.rebalancedSellCount} Rebal)" else ""
+                Text("Trades: ${txCounts.buyCount} Buy · ${txCounts.sellCount} Sell$rebalStr", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                PillBadge(
+                    text = if (txCounts.sellCount == 0) "100% Held" else "${txCounts.buyPercentage.formatted0()}% Buy",
+                    color = if (txCounts.sellCount == 0) AppTheme.Profit else AppTheme.Warning
+                )
             }
+
+            if (category.isEquityCategory) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+                val va = state.valueAnalysisForAsset(asset.pk)
+                if (va != null) {
+                    val ivDisp = if (useInr) va.intrinsicValue * inrRate else va.intrinsicValue
+                    val margin = va.valuationMarginPercent * 100.0
+                    val cagr = va.overallProjectedCAGR * 100.0
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column {
+                            Text("INTRINSIC VALUE", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("$sym${ivDisp.formatted2()}", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("PROJ. CAGR", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${cagr.formatted2()}%", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = if (va.overallProjectedCAGR >= 0.15) AppTheme.Profit else AppTheme.Accent)
+                        }
+                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            PillBadge(if (va.isUndervalued) "UNDERVALUED" else "OVERVALUED", if (va.isUndervalued) AppTheme.Profit else AppTheme.Loss)
+                            Text("${if (margin >= 0) "+" else ""}${margin.formatted1()}% Margin", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = if (margin >= 0) AppTheme.Profit else AppTheme.Loss)
+                        }
+                    }
+                } else {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Icon(Icons.Default.Insights, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(13.dp))
+                            Text("No Stock Analysis", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        PillBadge("Tap to add", AppTheme.Accent)
+                    }
+                }
+            }
+
+            AssetLastUpdatedBadge(asset, prefix = "Updated:")
+        }
+    }
+}
+
+@Composable
+private fun SoldOffCategoryAssetRowCard(
+    asset: AssetEntity,
+    category: CategoryEntity,
+    state: PortfolioState,
+    useInr: Boolean,
+    inrRate: Double,
+    sym: String,
+    currencyCode: String,
+    onClick: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val txs = state.transactionsForAsset(asset.pk)
+    val hType = asset.holdingType(category)
+    val realizedPL = if (useInr) FifoCalculator.calculateInINR(txs, inrRate, hType).realizedProfitLoss
+    else FifoCalculator.calculate(txs, hType).realizedProfitLoss
+    val inv = if (useInr) PortfolioMetrics.lifetimeInvestedInINR(asset, category, txs, inrRate) else PortfolioMetrics.lifetimeInvested(asset, category, txs)
+    val ret = if (useInr) PortfolioMetrics.lifetimeRetrievedInINR(asset, category, txs, inrRate) else PortfolioMetrics.lifetimeRetrieved(asset, category, txs)
+    val boughtUnits = txs.filter { it.type == TransactionType.BUY }.sumOf { it.units }
+    val soldUnits = txs.filter { it.type == TransactionType.SELL }.sumOf { it.units }
+    val xirr = if (useInr) PortfolioMetrics.xirrInINR(asset, category, txs, inrRate, XirrMode.LIFETIME)
+    else PortfolioMetrics.xirr(asset, category, txs, XirrMode.LIFETIME)
+    var menuOpen by remember { mutableStateOf(false) }
+
+    AppCard(modifier = Modifier.clickable(onClick = onClick)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(asset.name, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(shape = CircleShape, color = AppTheme.Warning) {
+                        Text("SOLD", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp))
+                    }
+                    IconButton(onClick = onEdit, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.Edit, contentDescription = "Edit", tint = AppTheme.Accent, modifier = Modifier.size(16.dp))
+                    }
+                    Box {
+                        IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Default.MoreVert, contentDescription = "More", modifier = Modifier.size(16.dp))
+                        }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(text = { Text("Edit Asset") }, onClick = { menuOpen = false; onEdit() })
+                            DropdownMenuItem(text = { Text("Delete Asset", color = AppTheme.Loss) }, onClick = { menuOpen = false; onDelete() })
+                        }
+                    }
+                }
+            }
+            if (asset.institutionName.isNotEmpty()) {
+                Text(asset.institutionName, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Column {
+                    Text("REALIZED P/L", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        "$sym${realizedPL.formattedCompact(currencyCode)}",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (realizedPL >= 0) AppTheme.Profit else AppTheme.Loss
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text("LIFETIME XIRR", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (xirr != null) {
+                        val xColor = if (xirr >= 0) AppTheme.Profit else AppTheme.Loss
+                        Surface(shape = RoundedCornerShape(6.dp), color = xColor.copy(alpha = 0.12f)) {
+                            Text("${if (xirr >= 0) "+" else ""}${xirr.formatted2()}%", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = xColor, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                        }
+                    } else {
+                        Text("N/A", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Invested: $sym${inv.formattedCompact(currencyCode)}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Retrieved: $sym${ret.formattedCompact(currencyCode)}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (!hType.isNonUnitized) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Bought: ${boughtUnits.formatted2()} units", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Sold: ${soldUnits.formatted2()} units", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            AssetLastUpdatedBadge(asset, prefix = "Updated:")
         }
     }
 }
@@ -1051,29 +1535,89 @@ fun SubCategoryAllocationDialog(
                     val assetsInCat = state.assetsForCategory(cat.pk).filter { !PortfolioMetrics.isSoldOff(it, cat, state.transactionsForAsset(it.pk)) }
                     val subs = state.subCategoriesForCategory(cat.pk).sortedBy { it.name.lowercase() }
                     val catTotal = assetsInCat.sumOf { PortfolioMetrics.currentValueInINR(it, cat, state.transactionsForAsset(it.pk), rate) }
-                    Text("Total: ₹${catTotal.formattedCompact("INR")} · ${assetsInCat.size} assets · ${subs.size} subcategories", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    val expandedSubs = remember(cat.pk) { mutableStateMapOf<Long, Boolean>() }
+
+                    fun driftColor(drift: Double): Color = when {
+                        abs(drift) <= 1.5 -> AppTheme.Profit
+                        abs(drift) <= 5.0 -> AppTheme.Warning
+                        else -> AppTheme.Loss
+                    }
+
+                    Text("Total: ₹${catTotal.formattedComma()} · ${assetsInCat.size} assets · ${subs.size} subcategories", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    if (cat.currencyCode != "INR") {
+                        Text("Category Currency: ${cat.currencyCode} (Rate: ₹${rate.formatted2()})", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { showTargetConfig = true }) { Text("Set Targets", fontSize = 11.sp) }
                         OutlinedButton(onClick = { showManageSubs = true }) { Text("Manage Subcategories", fontSize = 11.sp) }
                     }
                     val subTargetSum = subs.sumOf { it.targetAllocationPercent }
                     if (subs.isNotEmpty() && abs(subTargetSum - 100.0) >= 0.01) {
-                        Text("Warning: Subcategory Target Sum is ${subTargetSum.formatted1()}% (should be 100%)", fontSize = 11.sp, color = AppTheme.Warning)
+                        Text("Warning: Subcategory Target Sum is ${subTargetSum.formatted0()}% (must sum up to 100%)", fontSize = 11.sp, color = AppTheme.Warning)
                     }
-                    subs.forEach { sub ->
-                        val subAssets = assetsInCat.filter { it.subCategoryPk == sub.pk }
-                        val subVal = subAssets.sumOf { PortfolioMetrics.currentValueInINR(it, cat, state.transactionsForAsset(it.pk), rate) }
+
+                    data class SubGroupData(val pkKey: Long, val name: String, val targetPct: Double, val assets: List<AssetEntity>)
+                    val groupList = buildList {
+                        subs.forEach { s -> add(SubGroupData(s.pk, s.name, s.targetAllocationPercent, assetsInCat.filter { it.subCategoryPk == s.pk })) }
+                        val unassigned = assetsInCat.filter { it.subCategoryPk == null }
+                        if (unassigned.isNotEmpty()) add(SubGroupData(-1L, "Unassigned", 0.0, unassigned))
+                    }
+
+                    groupList.forEach { grp ->
+                        val subVal = grp.assets.sumOf { PortfolioMetrics.currentValueInINR(it, cat, state.transactionsForAsset(it.pk), rate) }
                         val actPct = if (catTotal > 0) (subVal / catTotal) * 100.0 else 0.0
-                        val drift = actPct - sub.targetAllocationPercent
-                        Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), modifier = Modifier.fillMaxWidth()) {
-                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(sub.name, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                    Text("₹${subVal.formattedCompact("INR")}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        val drift = actPct - grp.targetPct
+                        val dColor = driftColor(drift)
+                        val isExpanded = expandedSubs[grp.pkKey] == true
+                        Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f), modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable { expandedSubs[grp.pkKey] = !isExpanded },
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
+                                        Icon(
+                                            if (isExpanded) Icons.Default.ExpandMore else Icons.Default.ChevronRight,
+                                            contentDescription = null,
+                                            tint = AppTheme.Accent,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text("${grp.name} (${grp.assets.size})", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text("₹${subVal.formattedComma()}", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        Text("${actPct.formatted1()}% Act vs ${grp.targetPct.formatted0()}% Tgt", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
                                 }
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("${actPct.formatted1()}% Act vs ${sub.targetAllocationPercent.formatted1()}% Tgt", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text("${if (drift >= 0) "+" else ""}${drift.formatted1()}% Drift", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = if (abs(drift) > 5) AppTheme.Warning else AppTheme.Profit)
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Box(modifier = Modifier.weight(1f).height(14.dp), contentAlignment = Alignment.CenterStart) {
+                                        Box(modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(Color.Gray.copy(alpha = 0.18f)))
+                                        val actFrac = (actPct / 100.0).coerceIn(0.005, 1.0).toFloat()
+                                        Box(modifier = Modifier.fillMaxWidth(actFrac).height(8.dp).clip(RoundedCornerShape(4.dp)).background(dColor))
+                                    }
+                                    PillBadge("${if (drift >= 0) "+" else ""}${drift.formatted1()}% Drift", dColor)
+                                }
+                                if (isExpanded && grp.assets.isNotEmpty()) {
+                                    HorizontalDivider()
+                                    grp.assets.forEach { a ->
+                                        val aVal = PortfolioMetrics.currentValueInINR(a, cat, state.transactionsForAsset(a.pk), rate)
+                                        val aCatPct = if (catTotal > 0) (aVal / catTotal) * 100.0 else 0.0
+                                        val aTgtPct = a.targetAllocationPercent
+                                        val aDrift = aCatPct - aTgtPct
+                                        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(a.name, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text("${aCatPct.formatted1()}% of Cat${if (aTgtPct > 0) " · Tgt ${aTgtPct.formatted1()}%" else ""}", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                            Column(horizontalAlignment = Alignment.End) {
+                                                Text("₹${aVal.formattedComma()}", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                                if (aTgtPct > 0) {
+                                                    Text("${if (aDrift >= 0) "+" else ""}${aDrift.formatted1()}%", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = driftColor(aDrift))
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1252,19 +1796,43 @@ private fun ManageAssetRowCard(
     val txs = state.transactionsForAsset(asset.pk)
     val hType = asset.holdingType(category)
     val recencyText = PortfolioMetrics.lastInvestedFormattedText(asset, category, txs)
+    val recencyStatus = PortfolioMetrics.recencyStatus(asset, category, txs)
+    val units = PortfolioMetrics.totalUnits(asset, category, txs)
+    val curVal = PortfolioMetrics.currentValue(asset, category, txs)
+    val subtitleText = when (hType) {
+        HoldingType.INVESTMENT -> "Units: ${units.formatted2()} · Cur Price: ${asset.currentPrice.formattedComma()}"
+        HoldingType.BANK_BALANCE -> "Account Balance: ${curVal.formattedComma()}"
+        HoldingType.FIXED_DEPOSIT -> buildString {
+            append("Current Value: ${curVal.formattedComma()}")
+            if (asset.interestRate > 0) append(" · ${asset.interestRate.formatted2()}% p.a.")
+        }
+        HoldingType.POST_OFFICE -> buildString {
+            append("Balance: ${curVal.formattedComma()}")
+            if (asset.interestRate > 0) append(" · ${asset.interestRate.formatted2()}%")
+        }
+        HoldingType.EPF -> buildString {
+            append("Accumulated Balance: ${curVal.formattedComma()}")
+            if (asset.interestRate > 0) append(" · ${asset.interestRate.formatted2()}%")
+        }
+        HoldingType.INSURANCE_ANNUITY -> buildString {
+            append("Policy Value: ${curVal.formattedComma()}")
+            if (asset.premiumAmount > 0) append(" · Premium: ${asset.premiumAmount.formattedComma()}/yr")
+        }
+    }
     AppCard(modifier = Modifier.clickable(onClick = onClick)) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(asset.name, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                     if (asset.ticker.isNotEmpty()) PillBadge(asset.ticker, AppTheme.Accent)
+                    PillBadge(hType.displayName, AppTheme.AccentSecondary)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    PillBadge(hType.displayName, AppTheme.AccentSecondary)
-                    category?.let { Text(it.name, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                    Text("Category: ${category?.name ?: "Uncategorized"}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    RecencyStatusBadge(recencyStatus, labelOverride = "Last Buy: $recencyText")
                 }
-                Text("Last Buy: $recencyText", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                AssetLastUpdatedBadge(asset)
+                Text(subtitleText, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                AssetLastUpdatedBadge(asset, prefix = "Updated:")
             }
             Row {
                 IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, contentDescription = "Edit", tint = AppTheme.Accent, modifier = Modifier.size(18.dp)) }
@@ -1323,17 +1891,106 @@ fun AllAssetsSummaryView(
     val (totalValueINR, totalInvestedINR, categoryGroups) = summaryData
 
     fun buildLlmPrompt(): String = buildString {
-        appendLine("# Portfolio Holdings & Performance Summary (INR)")
-        appendLine("Total Portfolio Value: ₹${totalValueINR.formattedComma()} | Invested: ₹${totalInvestedINR.formattedComma()}")
+        val totalGL = totalValueINR - totalInvestedINR
+        val totalGLPct = if (totalInvestedINR > 0) (totalGL / totalInvestedINR) * 100.0 else 0.0
+        val totalActiveCount = categoryGroups.sumOf { it.rows.size }
+        val dateStr = Formatters.formatDateTimeAbbreviated(System.currentTimeMillis())
+
+        appendLine("# All Portfolio Assets & Holdings Analysis Request")
+        appendLine()
+        appendLine("**Export Timestamp**: $dateStr")
+        appendLine("**Total Portfolio Value (Net Worth)**: ₹${totalValueINR.formattedComma()}")
+        appendLine("**Total Capital Invested (Given)**: ₹${totalInvestedINR.formattedComma()}")
+        appendLine("**Overall Unrealized Gain / Loss**: ${if (totalGL >= 0) "+" else ""}₹${totalGL.formattedComma()} (${if (totalGLPct >= 0) "+" else ""}${totalGLPct.formatted2()}%)")
+        appendLine("**Active Portfolio Holdings**: $totalActiveCount asset(s) across ${categoryGroups.size} category/categories")
+        appendLine()
+        appendLine("---")
+        appendLine()
+        appendLine("## 📊 1. Portfolio Breakdown by Category")
         appendLine()
         for (g in categoryGroups) {
-            appendLine("## ${g.catName} (Current: ₹${g.totCur.formattedCompact("INR")}, Invested: ₹${g.totInv.formattedCompact("INR")})")
-            for (r in g.rows) {
+            val catPct = if (totalValueINR > 0) (g.totCur / totalValueINR) * 100.0 else 0.0
+            val catGL = g.totCur - g.totInv
+            val catGLPct = if (g.totInv > 0) (catGL / g.totInv) * 100.0 else 0.0
+            appendLine("### Category: ${g.catName}")
+            appendLine("- **Current Value**: ₹${g.totCur.formattedComma()} (${catPct.formatted2()}% of Portfolio)")
+            appendLine("- **Invested Capital (Given)**: ₹${g.totInv.formattedComma()}")
+            appendLine("- **Unrealized Gain / Loss**: ${if (catGL >= 0) "+" else ""}₹${catGL.formattedComma()} (${if (catGLPct >= 0) "+" else ""}${catGLPct.formatted2()}%)")
+            appendLine("- **Active Assets**: ${g.rows.size} asset(s)")
+            appendLine()
+        }
+        appendLine("---")
+        appendLine()
+        appendLine("## 📈 2. Detailed Asset-by-Asset Holdings")
+        appendLine()
+        for (g in categoryGroups) {
+            appendLine("### Category: ${g.catName}")
+            appendLine()
+            g.rows.forEachIndexed { idx, r ->
+                val asset = r.asset
+                val cat = r.cat
+                val txs = state.transactionsForAsset(asset.pk)
+                val hType = asset.holdingType(cat)
+                val units = PortfolioMetrics.totalUnits(asset, cat, txs)
+                val assetGL = r.curInr - r.invInr
+                val assetGLPct = if (r.invInr > 0) (assetGL / r.invInr) * 100.0 else 0.0
                 val alloc = if (totalValueINR > 0) (r.curInr / totalValueINR) * 100.0 else 0.0
-                appendLine("- ${r.asset.name}: Cur ₹${r.curInr.formattedCompact("INR")}, Inv ₹${r.invInr.formattedCompact("INR")}, G/L ${r.glPct?.formatted2() ?: "0.00"}%, Alloc ${alloc.formatted1()}%, Last Buy: ${r.recencyText}")
+
+                append("${idx + 1}. **${asset.name}**")
+                if (asset.ticker.isNotEmpty()) append(" (${asset.ticker})")
+                appendLine()
+                appendLine("   - **Holding Type**: ${hType.displayName}")
+                asset.subCategoryPk?.let { state.subCategoriesByPk[it]?.name }?.takeIf { it.isNotEmpty() }?.let {
+                    appendLine("   - **Sub-Category**: $it")
+                }
+                appendLine("   - **Invested Amount (Capital Given)**: ₹${r.invInr.formattedComma()}")
+                appendLine("   - **Current Market Value**: ₹${r.curInr.formattedComma()}")
+                appendLine("   - **Unrealized Profit / Loss**: ${if (assetGL >= 0) "+" else ""}₹${assetGL.formattedComma()} (${if (assetGLPct >= 0) "+" else ""}${assetGLPct.formatted2()}%)")
+                appendLine("   - **Portfolio Net Worth Share**: ${alloc.formatted2()}%")
+                if (!hType.isNonUnitized) {
+                    val avgBuy = if (units > 0) r.invInr / units else 0.0
+                    appendLine("   - **Units / Quantity**: ${units.formatted2()} units")
+                    appendLine("   - **Current Unit Price / NAV**: ₹${asset.currentPrice.formattedComma()}")
+                    appendLine("   - **Average Buy Cost / Unit**: ₹${avgBuy.formattedComma()}")
+                    val taxRes = FifoCalculator.calculateTax(asset, cat, txs, state.currencies)
+                    val ltcgCnt = taxRes.activeLots.count { it.taxCategory == TaxClassification.LTCG }
+                    val stcgCnt = taxRes.activeLots.count { it.taxCategory == TaxClassification.STCG || it.taxCategory == TaxClassification.SLAB }
+                    if (ltcgCnt > 0 || stcgCnt > 0) {
+                        appendLine("   - **Tax Lots**: $ltcgCnt LTCG lot(s), $stcgCnt STCG lot(s)")
+                    }
+                } else {
+                    if (asset.interestRate > 0) appendLine("   - **Interest Rate**: ${asset.interestRate.formatted2()}%")
+                    if (asset.principalAmount > 0) appendLine("   - **Principal Amount**: ₹${asset.principalAmount.formattedComma()}")
+                    if (asset.premiumAmount > 0) appendLine("   - **Annual Premium**: ₹${asset.premiumAmount.formattedComma()}/yr")
+                    if (asset.institutionName.isNotEmpty()) appendLine("   - **Institution**: ${asset.institutionName}")
+                    asset.maturityDateRawMillis?.let { appendLine("   - **Maturity Date**: ${Formatters.formatDateAbbreviated(it)}") }
+                }
+                appendLine("   - **Last Investment Recency**: ${r.recencyText} [Status: ${r.recencyStatus.rawValue}]")
+                appendLine()
+            }
+        }
+        val closedAssets = state.assets.filter { a ->
+            val cat = state.categoryFor(a)
+            PortfolioMetrics.isSoldOff(a, cat, state.transactionsForAsset(a.pk))
+        }
+        if (closedAssets.isNotEmpty()) {
+            appendLine("---")
+            appendLine()
+            appendLine("## 🏁 3. Closed / Fully Exited Assets (${closedAssets.size} Assets)")
+            appendLine()
+            closedAssets.forEachIndexed { idx, a ->
+                val catName = state.categoryFor(a)?.name ?: "General"
+                appendLine("${idx + 1}. **${a.name}** ($catName) - Fully Exited / Completed")
             }
             appendLine()
         }
+        appendLine("---")
+        appendLine()
+        appendLine("## 🤖 LLM Prompt Instructions & Guidance")
+        appendLine("Please analyze my portfolio holdings, capital deployed, allocation distribution, and investment recency detailed above:")
+        appendLine("1. Evaluate my overall asset allocation and concentration across categories and individual assets.")
+        appendLine("2. Identify any underperforming or dormant holdings (where last investment is dormant/idle) that may require topping up or re-allocation.")
+        appendLine("3. Provide tailored, actionable recommendations for portfolio rebalancing and risk mitigation.")
     }
 
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1400,8 +2057,12 @@ fun AllAssetsSummaryView(
                         }
                     }
                     categoryGroups.forEach { group ->
+                        val grpPct = if (totalValueINR > 0) (group.totCur / totalValueINR) * 100.0 else 0.0
                         item {
-                            Text("${group.catName} (₹${group.totCur.formattedCompact("INR")})", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AppTheme.Accent, modifier = Modifier.padding(top = 6.dp))
+                            Row(modifier = Modifier.fillMaxWidth().background(AppTheme.Accent.copy(alpha = 0.07f)).padding(horizontal = 8.dp, vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text(group.catName, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AppTheme.Accent)
+                                Text("₹${group.totCur.formattedComma()} (${grpPct.formatted2()}%)", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
                         }
                         items(group.rows, key = { it.asset.pk }) { row ->
                             val alloc = if (totalValueINR > 0) (row.curInr / totalValueINR) * 100.0 else 0.0
@@ -1416,12 +2077,12 @@ fun AllAssetsSummaryView(
                             ) {
                                 Text(row.asset.name, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(135.dp))
                                 Row(modifier = Modifier.horizontalScroll(hScroll), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text("₹${row.invInr.formattedCompact("INR")}", fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.width(80.dp))
-                                    Text("₹${row.curInr.formattedCompact("INR")}", fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, modifier = Modifier.width(80.dp))
+                                    Text("₹${row.invInr.formattedComma()}", fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.width(85.dp))
+                                    Text("₹${row.curInr.formattedComma()}", fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, modifier = Modifier.width(85.dp))
                                     Box(modifier = Modifier.width(95.dp)) { GainLossBadge(row.glInr, row.glPct, isCompact = true) }
                                     Text(row.recencyText, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(115.dp))
                                     Box(modifier = Modifier.width(85.dp)) { AssetLastUpdatedBadge(row.asset, prefix = "") }
-                                    Text("${alloc.formatted1()}%", fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.width(55.dp))
+                                    Text("${alloc.formatted2()}%", fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.width(55.dp))
                                 }
                             }
                         }
@@ -1431,6 +2092,7 @@ fun AllAssetsSummaryView(
         } else {
             // Recency Matrix
             Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
+                Text("INVESTMENT RECENCY & DISCIPLINE MATRIX", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 DropdownSelector(
                     label = "Sort By",
                     selectedLabel = sortMode.label,
@@ -1485,27 +2147,26 @@ fun AllAssetsSummaryView(
                         val cat = state.categoryFor(asset)
                         val txs = state.transactionsForAsset(asset.pk)
                         val status = PortfolioMetrics.recencyStatus(asset, cat, txs)
-                        val statusColor = when (status) {
-                            PortfolioMetrics.InvestmentRecencyStatus.ACTIVE -> AppTheme.Profit
-                            PortfolioMetrics.InvestmentRecencyStatus.MODERATE -> AppTheme.Warning
-                            PortfolioMetrics.InvestmentRecencyStatus.DORMANT -> AppTheme.Loss
-                            PortfolioMetrics.InvestmentRecencyStatus.NEVER -> Color.Gray
-                        }
                         AppCard(modifier = Modifier.clickable { onOpenAsset(asset.pk) }) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(asset.name, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                    Text(cat?.name ?: "Uncategorized", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Text("Last Buy: ${PortfolioMetrics.lastInvestedFormattedText(asset, cat, txs)}", fontSize = 11.sp)
-                                    AssetLastUpdatedBadge(asset)
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                        Text(asset.name, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                        Text("(${cat?.name ?: "General"})", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Text("Last Buy: ${PortfolioMetrics.lastInvestedFormattedText(asset, cat, txs)}", fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                                    AssetLastUpdatedBadge(asset, prefix = "Updated:")
                                 }
                                 Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    PillBadge(status.title, statusColor)
+                                    RecencyStatusBadge(status, labelOverride = status.rawValue)
                                     if (!asset.holdingType(cat).isNonUnitized) {
                                         val taxRes = FifoCalculator.calculateTax(asset, cat, txs, state.currencies)
                                         val ltcgLots = taxRes.activeLots.count { it.taxCategory == TaxClassification.LTCG }
-                                        val stcgLots = taxRes.activeLots.count { it.taxCategory == TaxClassification.STCG }
-                                        Text("LTCG: $ltcgLots lots · STCG: $stcgLots lots", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        val stcgLots = taxRes.activeLots.count { it.taxCategory == TaxClassification.STCG || it.taxCategory == TaxClassification.SLAB }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            if (ltcgLots > 0) PillBadge("LTCG: $ltcgLots lots", AppTheme.Profit)
+                                            if (stcgLots > 0) PillBadge("STCG: $stcgLots lots", AppTheme.Warning)
+                                        }
                                     }
                                 }
                             }
@@ -1561,16 +2222,16 @@ fun AssetFormDialog(
     var ticker by remember(assetToEdit?.pk) { mutableStateOf(assetToEdit?.ticker ?: "") }
     var externalCmpSymbol by remember(assetToEdit?.pk) { mutableStateOf(assetToEdit?.externalCmpSymbol ?: "") }
     var institutionName by remember(assetToEdit?.pk) { mutableStateOf(assetToEdit?.institutionName ?: "") }
-    var currentBalanceStr by remember(assetToEdit?.pk) { mutableStateOf(if (assetToEdit != null && assetToEdit.currentPrice > 0) assetToEdit.currentPrice.formatted2() else "") }
-    var principalStr by remember(assetToEdit?.pk) { mutableStateOf(if (assetToEdit != null && assetToEdit.principalAmount > 0) assetToEdit.principalAmount.formatted2() else "") }
-    var interestRateStr by remember(assetToEdit?.pk) { mutableStateOf(if (assetToEdit != null && assetToEdit.interestRate > 0) assetToEdit.interestRate.formatted2() else "") }
+    var currentBalanceStr by remember(assetToEdit?.pk) { mutableStateOf(if (assetToEdit != null && assetToEdit.currentPrice > 0) assetToEdit.currentPrice.formattedPlain() else "") }
+    var principalStr by remember(assetToEdit?.pk) { mutableStateOf(if (assetToEdit != null && assetToEdit.principalAmount > 0) assetToEdit.principalAmount.formattedPlain() else "") }
+    var interestRateStr by remember(assetToEdit?.pk) { mutableStateOf(if (assetToEdit != null && assetToEdit.interestRate > 0) assetToEdit.interestRate.formattedPlain() else "") }
     var payoutFrequency by remember(assetToEdit?.pk) { mutableStateOf(assetToEdit?.payoutFrequency ?: "cumulative") }
     var hasMaturityDate by remember(assetToEdit?.pk) { mutableStateOf(assetToEdit?.maturityDateRawMillis != null) }
     var maturityDateMillis by remember(assetToEdit?.pk) {
         mutableStateOf(assetToEdit?.maturityDateRawMillis ?: java.util.Calendar.getInstance().apply { add(java.util.Calendar.YEAR, 5) }.timeInMillis)
     }
     var policyNumber by remember(assetToEdit?.pk) { mutableStateOf(assetToEdit?.policyNumber ?: "") }
-    var premiumAmountStr by remember(assetToEdit?.pk) { mutableStateOf(if (assetToEdit != null && assetToEdit.premiumAmount > 0) assetToEdit.premiumAmount.formatted2() else "") }
+    var premiumAmountStr by remember(assetToEdit?.pk) { mutableStateOf(if (assetToEdit != null && assetToEdit.premiumAmount > 0) assetToEdit.premiumAmount.formattedPlain() else "") }
     var premiumTermStr by remember(assetToEdit?.pk) { mutableStateOf(if (assetToEdit != null && assetToEdit.premiumTermYears > 0) assetToEdit.premiumTermYears.toString() else "") }
     var isCompleted by remember(assetToEdit?.pk) { mutableStateOf(assetToEdit?.isCompleted ?: false) }
     var trackLastUpdated by remember(assetToEdit?.pk) { mutableStateOf(if (assetToEdit == null) true else assetToEdit.lastUpdatedDateRawMillis != null) }
@@ -1579,6 +2240,22 @@ fun AssetFormDialog(
     val selectedCat = selectedCategoryPk?.let { state.categoriesByPk[it] }
     val subCats = remember(selectedCategoryPk, state.subCategories) {
         selectedCategoryPk?.let { state.subCategoriesForCategory(it).sortedBy { s -> s.name.lowercase() } }.orEmpty()
+    }
+    val namePlaceholder = when (selectedHoldingType) {
+        HoldingType.INVESTMENT -> "Asset Name (e.g. Reliance, Apple Inc)"
+        HoldingType.BANK_BALANCE -> "Account Name (e.g. HDFC Savings)"
+        HoldingType.FIXED_DEPOSIT -> "FD Name (e.g. SBI 1-Yr FD)"
+        HoldingType.POST_OFFICE -> "Scheme Name (e.g. PPF Account, NSC V)"
+        HoldingType.EPF -> "EPF Account Name / UAN"
+        HoldingType.INSURANCE_ANNUITY -> "Policy Name (e.g. LIC Jeevan Umang)"
+    }
+    val cmpPlaceholder = when {
+        selectedCat != null && selectedCat.cmpConfig.baseURL.contains("mfapi", true) -> "External CMP Symbol (e.g. 122639)"
+        selectedCat != null && selectedCat.cmpConfig.baseURL.contains("yahoo", true) -> {
+            if (selectedCat.currencyCode == "USD" || selectedCat.name.contains("US", true)) "External CMP Symbol (e.g. NVDA, MSFT, VOO)"
+            else "External CMP Symbol (e.g. RELIANCE.NS, TCS.NS)"
+        }
+        else -> "External CMP Symbol / Identifier (Optional)"
     }
     val payoutChoices = listOf("cumulative" to "Cumulative (Maturity Compounded)", "monthly" to "Monthly", "quarterly" to "Quarterly", "annual" to "Annual")
 
@@ -1595,8 +2272,8 @@ fun AssetFormDialog(
                 )
                 DropdownSelector(
                     label = "Category",
-                    selectedLabel = selectedCat?.name ?: "Select Category",
-                    options = state.categories.map { it.name to it.pk },
+                    selectedLabel = selectedCat?.let { "${it.name} (${it.currencyCode})" } ?: "Select Category",
+                    options = state.categories.map { "${it.name} (${it.currencyCode})" to it.pk },
                     onSelect = { pk ->
                         selectedCategoryPk = pk
                         if (selectedSubCatPk != null && state.subCategoriesByPk[selectedSubCatPk]?.categoryPk != pk) {
@@ -1604,11 +2281,11 @@ fun AssetFormDialog(
                         }
                     }
                 )
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Asset Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text(namePlaceholder) }, singleLine = true, modifier = Modifier.fillMaxWidth())
 
                 if (selectedHoldingType == HoldingType.INVESTMENT) {
                     OutlinedTextField(value = ticker, onValueChange = { ticker = it.uppercase() }, label = { Text("Ticker / Symbol (e.g. RELIANCE, AAPL)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = externalCmpSymbol, onValueChange = { externalCmpSymbol = it.uppercase() }, label = { Text("External CMP Symbol (e.g. RELIANCE.NS)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = externalCmpSymbol, onValueChange = { externalCmpSymbol = it.uppercase() }, label = { Text(cmpPlaceholder) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     if (selectedCat != null && subCats.isNotEmpty()) {
                         val subLabel = selectedSubCatPk?.let { state.subCategoriesByPk[it]?.name } ?: "Unassigned"
                         DropdownSelector(
@@ -1626,8 +2303,8 @@ fun AssetFormDialog(
                         HoldingType.BANK_BALANCE -> {
                             OutlinedTextField(value = currentBalanceStr, onValueChange = { currentBalanceStr = it }, label = { Text("Current Account Balance") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
                         }
-                        HoldingType.FIXED_DEPOSIT, HoldingType.POST_OFFICE -> {
-                            OutlinedTextField(value = principalStr, onValueChange = { principalStr = it }, label = { Text(if (selectedHoldingType == HoldingType.FIXED_DEPOSIT) "Principal Deposited Amount" else "Deposit / Current Balance") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                        HoldingType.FIXED_DEPOSIT -> {
+                            OutlinedTextField(value = principalStr, onValueChange = { principalStr = it }, label = { Text("Principal Deposited Amount") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
                             OutlinedTextField(value = interestRateStr, onValueChange = { interestRateStr = it }, label = { Text("Interest Rate (% p.a.)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
                             DropdownSelector(
                                 label = "Interest Payout Mode",
@@ -1635,9 +2312,22 @@ fun AssetFormDialog(
                                 options = payoutChoices.map { it.second to it.first },
                                 onSelect = { payoutFrequency = it }
                             )
-                            if (selectedHoldingType == HoldingType.FIXED_DEPOSIT) {
-                                OutlinedTextField(value = currentBalanceStr, onValueChange = { currentBalanceStr = it }, label = { Text("Current Total Balance / Value") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(value = currentBalanceStr, onValueChange = { currentBalanceStr = it }, label = { Text("Current Total Balance / Value") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("Set Maturity Date", fontSize = 13.sp)
+                                Switch(checked = hasMaturityDate, onCheckedChange = { hasMaturityDate = it })
                             }
+                            if (hasMaturityDate) DatePickerRow("Maturity Date", maturityDateMillis, { maturityDateMillis = it })
+                        }
+                        HoldingType.POST_OFFICE -> {
+                            OutlinedTextField(value = currentBalanceStr, onValueChange = { currentBalanceStr = it }, label = { Text("Deposit / Current Balance Amount") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                            OutlinedTextField(value = interestRateStr, onValueChange = { interestRateStr = it }, label = { Text("Interest Rate (% p.a., e.g. 7.1)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
+                            DropdownSelector(
+                                label = "Interest Payout Mode",
+                                selectedLabel = payoutChoices.firstOrNull { it.first == payoutFrequency }?.second ?: payoutFrequency,
+                                options = payoutChoices.map { it.second to it.first },
+                                onSelect = { payoutFrequency = it }
+                            )
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Text("Set Maturity Date", fontSize = 13.sp)
                                 Switch(checked = hasMaturityDate, onCheckedChange = { hasMaturityDate = it })
@@ -1668,7 +2358,7 @@ fun AssetFormDialog(
                     Switch(checked = trackLastUpdated, onCheckedChange = { trackLastUpdated = it })
                 }
                 if (trackLastUpdated) {
-                    DatePickerRow("Data Updated Up To", lastUpdatedMillis, { lastUpdatedMillis = it })
+                    DateTimePickerRow("Data Updated Up To", lastUpdatedMillis, { lastUpdatedMillis = it })
                     TextButton(onClick = { lastUpdatedMillis = System.currentTimeMillis() }) { Text("Set to Current Date & Time Today") }
                 }
 
@@ -1722,22 +2412,29 @@ fun AssetFormDialog(
     )
 }
 
-// MARK: - Asset More Tools Screen (11 Navigation Cards)
+// MARK: - Asset More Tools Screen (Navigation Cards)
 
 enum class MoreToolRoute {
     FI_TRACKER, BULK_PRICE_UPDATE, BULK_EXCHANGE_RATE, TAX_PLANNER,
-    STOCK_SPLIT_MERGE, REBALANCER, SNAPSHOTS, EXPORT_CSV,
-    ALL_NOTES, REMINDERS, CMP_DIAGNOSTICS
+    STOCK_SPLIT_MERGE, COMPANY_MERGER, REBALANCER, SNAPSHOTS, EXPORT_CSV,
+    ALL_NOTES, REMINDERS, CMP_DIAGNOSTICS,
+    FLOWS, PASSIVE_INCOME, EXPENSES, BUY_DECISION_HELPER, IMPORT_WIZARD
 }
 
 @Composable
 fun AssetMoreToolsScreen(onNavigateTool: (MoreToolRoute) -> Unit) {
     val tools = listOf(
         Triple("Time to FI (Financial Independence)", "Project freedom date & milestone goals", Icons.Default.LocalFireDepartment) to MoreToolRoute.FI_TRACKER,
+        Triple("Portfolio Flows & Cash", "Track inflows, outflows, rebalances & net flows", Icons.Default.SwapVert) to MoreToolRoute.FLOWS,
+        Triple("Passive Income", "Analyze dividends, bank interest & payouts", Icons.Default.Payments) to MoreToolRoute.PASSIVE_INCOME,
+        Triple("Expenses", "Track daily spend, budgets & categories", Icons.Default.ShoppingBag) to MoreToolRoute.EXPENSES,
+        Triple("Buy Decision Helper", "Fundamental valuation & purchase discipline", Icons.Default.ShoppingCart) to MoreToolRoute.BUY_DECISION_HELPER,
+        Triple("Data Import Wizard", "Import CSV/TSV transactions & balances", Icons.Default.FileDownload) to MoreToolRoute.IMPORT_WIZARD,
         Triple("Bulk Price Update", "Edit or CSV-import CMP across assets", Icons.Default.EditNote) to MoreToolRoute.BULK_PRICE_UPDATE,
         Triple("Exchange Rates Update", "Update or import TT Buy / TT Sell INR rates", Icons.Default.CurrencyExchange) to MoreToolRoute.BULK_EXCHANGE_RATE,
         Triple("Tax Liability Planner", "FIFO STCG/LTCG & slab tax breakdown", Icons.Default.Percent) to MoreToolRoute.TAX_PLANNER,
         Triple("Stock Splits & Mergers", "Adjust historical lots & merge holdings", Icons.Default.CallSplit) to MoreToolRoute.STOCK_SPLIT_MERGE,
+        Triple("Company Merger", "Merge one company into another (e.g. REC → PFC) with swap ratio, notes, & cash-in-lieu", Icons.Default.Merge) to MoreToolRoute.COMPANY_MERGER,
         Triple("Portfolio Rebalancer", "Category drift & buy/sell trade suggestions", Icons.Default.Balance) to MoreToolRoute.REBALANCER,
         Triple("Portfolio Snapshots", "Capture & chart net worth over time", Icons.Default.CameraAlt) to MoreToolRoute.SNAPSHOTS,
         Triple("Export & Share CSVs", "Master CSV, per-asset CSV & templates", Icons.Default.Share) to MoreToolRoute.EXPORT_CSV,

@@ -16,9 +16,10 @@
 
             <!-- Action Buttons -->
             <div class="flex items-center space-x-2 shrink-0">
-                <button type="button" onclick="document.getElementById('categoryRulesModal').classList.remove('hidden')" class="px-3.5 py-2.5 bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-500/30 text-indigo-300 text-xs font-bold rounded-xl transition flex items-center space-x-1.5">
+                {% set ignored_cnt = ignored_rule_labels | length %}
+                <button type="button" onclick="document.getElementById('categoryRulesModal').classList.remove('hidden')" class="px-3.5 py-2.5 {% if ignored_cnt > 0 %}bg-amber-500/15 hover:bg-amber-500/25 border-amber-500/35 text-amber-300{% else %}bg-indigo-500/15 hover:bg-indigo-500/25 border-indigo-500/30 text-indigo-300{% endif %} border text-xs font-bold rounded-xl transition flex items-center space-x-1.5">
                     <i class="fa-solid fa-sliders text-xs"></i>
-                    <span>Income Rules</span>
+                    <span>{% if ignored_cnt > 0 %}Income Rules ({{ ignored_cnt }} Ignored){% else %}Income Rules{% endif %}</span>
                 </button>
                 <button type="button" onclick="document.getElementById('addTxModal').classList.remove('hidden')" class="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold rounded-xl shadow-lg shadow-indigo-600/30 transition flex items-center space-x-1.5">
                     <i class="fa-solid fa-plus text-xs"></i>
@@ -91,14 +92,36 @@
                 <div class="flex items-center space-x-1.5">
                     <label class="text-slate-400 font-medium">Filter:</label>
                     <select onchange="location = this.value;" class="bg-slate-950 border border-slate-800 text-white rounded-xl px-3 py-1.5 font-bold focus:outline-none focus:border-indigo-500">
-                        <option value="{{ url_for('passive_income.index', period=period_type, year=selected_year, month=selected_month, filter='all') }}" {% if income_filter == 'all' %}selected{% endif %}>All Types</option>
-                        <option value="{{ url_for('passive_income.index', period=period_type, year=selected_year, month=selected_month, filter='dividends') }}" {% if income_filter == 'dividends' %}selected{% endif %}>Dividends</option>
-                        <option value="{{ url_for('passive_income.index', period=period_type, year=selected_year, month=selected_month, filter='interest') }}" {% if income_filter == 'interest' %}selected{% endif %}>Interest</option>
-                        <option value="{{ url_for('passive_income.index', period=period_type, year=selected_year, month=selected_month, filter='benefits') }}" {% if income_filter == 'benefits' %}selected{% endif %}>Coupons &amp; Benefits</option>
+                        <option value="{{ url_for('passive_income.index', period=period_type, year=selected_year, month=selected_month, filter='all', start_date=start_date_str, end_date=end_date_str, q=search_query) }}" {% if income_filter == 'all' %}selected{% endif %}>All Types</option>
+                        <option value="{{ url_for('passive_income.index', period=period_type, year=selected_year, month=selected_month, filter='dividends', start_date=start_date_str, end_date=end_date_str, q=search_query) }}" {% if income_filter == 'dividends' %}selected{% endif %}>Dividends</option>
+                        <option value="{{ url_for('passive_income.index', period=period_type, year=selected_year, month=selected_month, filter='interest', start_date=start_date_str, end_date=end_date_str, q=search_query) }}" {% if income_filter == 'interest' %}selected{% endif %}>Interest</option>
+                        <option value="{{ url_for('passive_income.index', period=period_type, year=selected_year, month=selected_month, filter='benefits', start_date=start_date_str, end_date=end_date_str, q=search_query) }}" {% if income_filter == 'benefits' %}selected{% endif %}>Coupons &amp; Benefits</option>
                     </select>
                 </div>
+
+                <!-- Search Form -->
+                <form method="GET" action="{{ url_for('passive_income.index') }}" class="flex items-center space-x-1.5">
+                    <input type="hidden" name="period" value="{{ period_type }}">
+                    <input type="hidden" name="year" value="{{ selected_year }}">
+                    <input type="hidden" name="month" value="{{ selected_month }}">
+                    <input type="hidden" name="filter" value="{{ income_filter }}">
+                    <input type="hidden" name="start_date" value="{{ start_date_str }}">
+                    <input type="hidden" name="end_date" value="{{ end_date_str }}">
+                    <input type="text" name="q" value="{{ search_query }}" placeholder="Search asset, category, note..." class="bg-slate-950 border border-slate-800 text-white rounded-xl px-3 py-1.5 font-medium w-44 focus:outline-none focus:border-indigo-500">
+                    <button type="submit" class="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold">Go</button>
+                </form>
             </div>
         </div>
+
+        {% if ignored_rule_labels %}
+        <button type="button" onclick="document.getElementById('categoryRulesModal').classList.remove('hidden')" class="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-amber-500/10 border border-amber-500/25 text-left hover:bg-amber-500/15 transition">
+            <span class="flex items-center space-x-2 text-xs font-semibold text-amber-200 truncate">
+                <i class="fa-solid fa-filter text-amber-400"></i>
+                <span class="truncate">Ignoring: {{ ignored_rule_labels | join(', ') }}</span>
+            </span>
+            <span class="text-xs font-bold text-indigo-400 shrink-0 ml-2">Edit</span>
+        </button>
+        {% endif %}
     </div>
 
     <!-- KEY KPI INSIGHT CARDS -->
@@ -409,66 +432,110 @@
 
 </div>
 
-<!-- CATEGORY PASSIVE RULES MODAL -->
+<!-- PASSIVE INCOME SETTINGS MODAL (GLOBAL, BANKING & CATEGORY-WISE RULES) -->
 <div id="categoryRulesModal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
-    <div class="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-lg p-6 shadow-2xl space-y-4">
-        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+    <div class="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-2xl max-h-[88vh] flex flex-col p-6 shadow-2xl space-y-4">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-3 shrink-0">
             <h3 class="font-bold text-base text-white flex items-center space-x-2">
                 <i class="fa-solid fa-sliders text-indigo-400 text-sm"></i>
-                <span>Configure Category Passive Income Rules</span>
+                <span>Passive Income Settings</span>
             </h3>
-            <button onclick="document.getElementById('categoryRulesModal').classList.add('hidden')" class="text-slate-400 hover:text-white">
+            <button type="button" onclick="document.getElementById('categoryRulesModal').classList.add('hidden')" class="text-slate-400 hover:text-white">
                 <i class="fa-solid fa-xmark"></i>
             </button>
         </div>
 
-        <p class="text-xs text-slate-400 leading-relaxed">
-            Select a category below to configure which transaction types count as passive income. Employer contributions, deposits, and buy/sell capital returns are automatically excluded.
-        </p>
+        <form id="passivePrefsForm" method="POST" action="{{ url_for('passive_income.update_preferences') }}" class="flex-1 overflow-y-auto space-y-5 text-xs pr-1">
+            <input type="hidden" name="return_period" value="{{ period_type }}">
+            <input type="hidden" name="return_year" value="{{ selected_year }}">
+            <input type="hidden" name="return_month" value="{{ selected_month }}">
+            <input type="hidden" name="return_filter" value="{{ income_filter }}">
+            <input type="hidden" name="return_start_date" value="{{ start_date_str }}">
+            <input type="hidden" name="return_end_date" value="{{ end_date_str }}">
+            <input type="hidden" name="return_q" value="{{ search_query }}">
 
-        <form id="rulesForm" method="POST" action="" class="space-y-4 text-xs">
-            <div>
-                <label class="block font-semibold text-slate-300 mb-1">Select Category</label>
-                <select id="rules_cat_select" onchange="loadCatRules(this.value)" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-semibold focus:border-indigo-500">
-                    {% for c in categories %}
-                    <option value="{{ c.id }}" data-rules="{{ c.passive_transaction_types_raw }}">{{ c.name }}</option>
-                    {% endfor %}
-                </select>
-            </div>
-
+            <!-- Global Income Types -->
             <div class="space-y-2 bg-slate-950/60 p-4 rounded-2xl border border-slate-800">
-                <label class="block font-semibold text-slate-300">Allowed Passive Income Types</label>
-                <div class="grid grid-cols-2 gap-2.5 pt-1">
-                    <label class="flex items-center space-x-2 p-2 bg-slate-900 rounded-xl border border-slate-800/80 cursor-pointer">
-                        <input type="checkbox" name="passive_types" value="DIVIDEND" class="cat-rule-cb rounded bg-slate-950 border-slate-800 text-indigo-600 focus:ring-0">
-                        <span class="text-slate-200 font-semibold">DIVIDEND</span>
+                <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Income Types (All Periods)</p>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                    <label class="flex items-center justify-between p-2.5 bg-slate-900 rounded-xl border border-slate-800/80 cursor-pointer">
+                        <span class="text-slate-200 font-semibold">Dividends (Stocks &amp; MFs)</span>
+                        <input type="checkbox" name="include_dividends" {% if passive_prefs.include_dividends %}checked{% endif %} class="rounded bg-slate-950 border-slate-700 text-indigo-600 focus:ring-0">
                     </label>
-                    <label class="flex items-center space-x-2 p-2 bg-slate-900 rounded-xl border border-slate-800/80 cursor-pointer">
-                        <input type="checkbox" name="passive_types" value="INTEREST" class="cat-rule-cb rounded bg-slate-950 border-slate-800 text-indigo-600 focus:ring-0">
-                        <span class="text-slate-200 font-semibold">INTEREST</span>
+                    <label class="flex items-center justify-between p-2.5 bg-slate-900 rounded-xl border border-slate-800/80 cursor-pointer">
+                        <span class="text-slate-200 font-semibold">Investment Interest (Bonds, FDs, Post Office)</span>
+                        <input type="checkbox" name="include_interest" {% if passive_prefs.include_interest %}checked{% endif %} class="rounded bg-slate-950 border-slate-700 text-indigo-600 focus:ring-0">
                     </label>
-                    <label class="flex items-center space-x-2 p-2 bg-slate-900 rounded-xl border border-slate-800/80 cursor-pointer">
-                        <input type="checkbox" name="passive_types" value="BONUS" class="cat-rule-cb rounded bg-slate-950 border-slate-800 text-indigo-600 focus:ring-0">
-                        <span class="text-slate-200 font-semibold">BONUS</span>
+                    <label class="flex items-center justify-between p-2.5 bg-slate-900 rounded-xl border border-slate-800/80 cursor-pointer">
+                        <span class="text-slate-200 font-semibold">EPF Interest &amp; Payouts</span>
+                        <input type="checkbox" name="include_epf_income" {% if passive_prefs.include_epf_income %}checked{% endif %} class="rounded bg-slate-950 border-slate-700 text-indigo-600 focus:ring-0">
                     </label>
-                    <label class="flex items-center space-x-2 p-2 bg-slate-900 rounded-xl border border-slate-800/80 cursor-pointer">
-                        <input type="checkbox" name="passive_types" value="SURVIVAL_BENEFIT" class="cat-rule-cb rounded bg-slate-950 border-slate-800 text-indigo-600 focus:ring-0">
-                        <span class="text-slate-200 font-semibold">SURVIVAL BENEFIT</span>
-                    </label>
-                    <label class="flex items-center space-x-2 p-2 bg-slate-900 rounded-xl border border-slate-800/80 cursor-pointer">
-                        <input type="checkbox" name="passive_types" value="COUPON" class="cat-rule-cb rounded bg-slate-950 border-slate-800 text-indigo-600 focus:ring-0">
-                        <span class="text-slate-200 font-semibold">COUPON</span>
-                    </label>
-                    <label class="flex items-center space-x-2 p-2 bg-slate-900 rounded-xl border border-slate-800/80 cursor-pointer">
-                        <input type="checkbox" name="passive_types" value="RENT" class="cat-rule-cb rounded bg-slate-950 border-slate-800 text-indigo-600 focus:ring-0">
-                        <span class="text-slate-200 font-semibold">RENTAL INCOME</span>
+                    <label class="flex items-center justify-between p-2.5 bg-slate-900 rounded-xl border border-slate-800/80 cursor-pointer">
+                        <span class="text-slate-200 font-semibold">Coupons, Policy Bonuses &amp; Benefits</span>
+                        <input type="checkbox" name="include_benefits_and_other" {% if passive_prefs.include_benefits_and_other %}checked{% endif %} class="rounded bg-slate-950 border-slate-700 text-indigo-600 focus:ring-0">
                     </label>
                 </div>
             </div>
 
-            <div class="pt-3 border-t border-slate-800 flex justify-end space-x-2">
+            <!-- Banking Module Interest -->
+            <div class="space-y-2 bg-slate-950/60 p-4 rounded-2xl border border-slate-800">
+                <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Banking Module Interest</p>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                    <label class="flex items-center justify-between p-2.5 bg-slate-900 rounded-xl border border-slate-800/80 cursor-pointer">
+                        <span class="text-slate-200 font-semibold">Bank Savings Interest</span>
+                        <input type="checkbox" name="include_bank_savings_interest" {% if passive_prefs.include_bank_savings_interest %}checked{% endif %} class="rounded bg-slate-950 border-slate-700 text-indigo-600 focus:ring-0">
+                    </label>
+                    <label class="flex items-center justify-between p-2.5 bg-slate-900 rounded-xl border border-slate-800/80 cursor-pointer">
+                        <span class="text-slate-200 font-semibold">Periodic FD Interest</span>
+                        <input type="checkbox" name="include_bank_periodic_fd_interest" {% if passive_prefs.include_bank_periodic_fd_interest %}checked{% endif %} class="rounded bg-slate-950 border-slate-700 text-indigo-600 focus:ring-0">
+                    </label>
+                    <label class="flex items-center justify-between p-2.5 bg-slate-900 rounded-xl border border-slate-800/80 cursor-pointer">
+                        <span class="text-slate-200 font-semibold">Maturity / Cumulative FD</span>
+                        <input type="checkbox" name="include_bank_maturity_fd_interest" {% if passive_prefs.include_bank_maturity_fd_interest %}checked{% endif %} class="rounded bg-slate-950 border-slate-700 text-indigo-600 focus:ring-0">
+                    </label>
+                </div>
+            </div>
+
+            <!-- Category-Wise Rules -->
+            <div class="space-y-3">
+                <div class="flex items-center justify-between">
+                    <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Category-Wise Rules</p>
+                    <button type="submit" name="action" value="reset_all" class="px-3 py-1.5 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 font-bold transition flex items-center space-x-1.5">
+                        <i class="fa-solid fa-rotate-left text-[10px]"></i>
+                        <span>Include All Types &amp; Categories</span>
+                    </button>
+                </div>
+
+                {% for item in configurable_categories %}
+                {% set cat = item.category %}
+                <div class="bg-slate-950/60 p-3.5 rounded-2xl border border-slate-800 space-y-2.5" data-cat-box="{{ cat.id }}">
+                    <input type="hidden" name="cat_present_{{ cat.id }}" value="1">
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center space-x-2">
+                            <span class="font-bold text-slate-100">{{ cat.name }} ({{ cat.currency_code }})</span>
+                            <span class="px-2 py-0.5 rounded-full text-[9px] font-bold {% if item.status == 'IGNORED' %}bg-rose-500/15 text-rose-400{% elif item.status == 'PARTIAL' %}bg-amber-500/15 text-amber-300{% else %}bg-emerald-500/15 text-emerald-400{% endif %}">
+                                {{ item.status }}
+                            </span>
+                        </div>
+                        <button type="button" onclick="toggleCategoryRuleBox({{ cat.id }}, {{ 'true' if item.status == 'IGNORED' else 'false' }})" class="text-[11px] font-bold {% if item.status == 'IGNORED' %}text-indigo-400{% else %}text-rose-400{% endif %} hover:underline">
+                            {{ 'Include All' if item.status == 'IGNORED' else 'Ignore Category' }}
+                        </button>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {% for t in item.allowed_types %}
+                        <label class="flex items-center justify-between p-2 bg-slate-900 rounded-xl border border-slate-800/80 cursor-pointer">
+                            <span class="text-slate-300 font-medium">{{ t.name }}</span>
+                            <input type="checkbox" name="cat_types_{{ cat.id }}" value="{{ t.id }}" {% if t.id in item.active_types %}checked{% endif %} class="cat-type-cb-{{ cat.id }} rounded bg-slate-950 border-slate-700 text-indigo-600 focus:ring-0">
+                        </label>
+                        {% endfor %}
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+
+            <div class="pt-3 border-t border-slate-800 flex justify-end space-x-2 sticky bottom-0 bg-slate-900 py-2">
                 <button type="button" onclick="document.getElementById('categoryRulesModal').classList.add('hidden')" class="px-4 py-2 bg-slate-800 text-slate-300 rounded-xl font-semibold hover:bg-slate-700">Cancel</button>
-                <button type="submit" class="px-4 py-2 bg-indigo-600 text-white rounded-xl font-semibold hover:bg-indigo-500 shadow-md shadow-indigo-600/30">Save Rules</button>
+                <button type="submit" name="action" value="save" class="px-4 py-2 bg-indigo-600 text-white rounded-xl font-semibold hover:bg-indigo-500 shadow-md shadow-indigo-600/30">Save &amp; Apply</button>
             </div>
         </form>
     </div>
@@ -611,20 +678,9 @@
 
 {% block scripts %}
 <script>
-    function loadCatRules(catId) {
-        const select = document.getElementById('rules_cat_select');
-        const option = select.options[select.selectedIndex];
-        const raw = option.getAttribute('data-rules') || '';
-
-        document.getElementById('rulesForm').action = '/categories/update-passive-rules/' + catId;
-
-        const rulesSet = new Set(raw.split('|||').map(s => s.trim().toUpperCase()));
-        document.querySelectorAll('.cat-rule-cb').forEach(cb => {
-            if (raw === '') {
-                cb.checked = true; // default all checked
-            } else {
-                cb.checked = rulesSet.has(cb.value);
-            }
+    function toggleCategoryRuleBox(catId, shouldInclude) {
+        document.querySelectorAll('.cat-type-cb-' + catId).forEach(cb => {
+            cb.checked = shouldInclude;
         });
     }
 
@@ -672,10 +728,7 @@
         }
     }
 
-    document.addEventListener('DOMContentLoaded', () => {
-        const sel = document.getElementById('rules_cat_select');
-        if (sel) loadCatRules(sel.value);
-    });
+    document.addEventListener('DOMContentLoaded', () => {});
 
     (function() {
         const el = document.getElementById('consolidatedFyChart');

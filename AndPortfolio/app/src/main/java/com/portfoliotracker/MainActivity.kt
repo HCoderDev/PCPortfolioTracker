@@ -7,6 +7,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -47,12 +51,23 @@ class MainActivity : ComponentActivity() {
 
             PortfolioTrackerTheme(colorSchemeOption = prefs.colorSchemeOption) {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    when {
-                        showSplash -> SplashScreenView()
-                        state.users.isEmpty() -> LoginView { username, password ->
-                            vm.portfolioService.loginOrRegister(username, password)
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        if (!showSplash) {
+                            if (state.users.isEmpty()) {
+                                LoginView { username, password ->
+                                    vm.portfolioService.loginOrRegister(username, password)
+                                }
+                            } else {
+                                MainPortfolioScaffold(vm = vm, state = state, prefs = prefs)
+                            }
                         }
-                        else -> MainPortfolioScaffold(vm = vm, state = state, prefs = prefs)
+                        AnimatedVisibility(
+                            visible = showSplash,
+                            enter = fadeIn(tween(150)),
+                            exit = fadeOut(tween(500))
+                        ) {
+                            SplashScreenView()
+                        }
                     }
                 }
             }
@@ -80,6 +95,7 @@ private object Routes {
     const val BULK_PRICE_UPDATE = "bulkPriceUpdate"
     const val BULK_EXCHANGE_RATE = "bulkExchangeRate"
     const val STOCK_SPLIT_MERGE = "stockSplitMerge"
+    const val COMPANY_MERGER = "companyMerger"
     const val SNAPSHOTS = "snapshots"
     const val EXPORT_CSV = "exportCsv"
     const val ALL_NOTES = "allNotes"
@@ -214,6 +230,7 @@ private fun MainPortfolioScaffold(
         currentRoute == Routes.BULK_PRICE_UPDATE -> "Bulk Price Update"
         currentRoute == Routes.BULK_EXCHANGE_RATE -> "Bulk Exchange Rates"
         currentRoute == Routes.STOCK_SPLIT_MERGE -> "Stock Splits & Mergers"
+        currentRoute == Routes.COMPANY_MERGER -> "Company Merger"
         currentRoute == Routes.SNAPSHOTS -> "Portfolio Snapshots"
         currentRoute == Routes.EXPORT_CSV -> "Export CSVs"
         currentRoute == Routes.ALL_NOTES -> "All Investment Notes"
@@ -231,11 +248,11 @@ private fun MainPortfolioScaffold(
 
     val classicTabs = listOf(
         Triple("Home", Icons.Default.PieChart, Routes.DASHBOARD),
-        Triple("Banking", Icons.Default.AccountBalance, Routes.BANKING),
         Triple("Cats", Icons.Default.GridView, Routes.CATEGORIES),
+        Triple("Flows", Icons.Default.SwapVert, Routes.FLOWS),
+        Triple("Income", Icons.Default.Payments, Routes.PASSIVE_INCOME),
         Triple("Assets", Icons.Default.ShowChart, Routes.ASSETS),
-        Triple("Import", Icons.Default.Download, Routes.importWizard()),
-        Triple("More", Icons.Default.Apps, Routes.MORE_TOOLS)
+        Triple("Banking", Icons.Default.AccountBalance, Routes.BANKING)
     )
 
     val scaffoldContent: @Composable () -> Unit = {
@@ -270,6 +287,21 @@ private fun MainPortfolioScaffold(
                                 text = { Text("Portfolio Tools & Utilities") },
                                 leadingIcon = { Icon(Icons.Default.Apps, null) },
                                 onClick = { showOverflowMenu = false; navController.navigate(Routes.MORE_TOOLS) }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Expenses") },
+                                leadingIcon = { Icon(Icons.Default.ReceiptLong, null) },
+                                onClick = { showOverflowMenu = false; navigateTop(Routes.EXPENSES) }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Buy Decision Helper") },
+                                leadingIcon = { Icon(Icons.Default.ShoppingCart, null) },
+                                onClick = { showOverflowMenu = false; navigateTop(Routes.BUY_DECISION_HELPER) }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Import Wizard") },
+                                leadingIcon = { Icon(Icons.Default.Download, null) },
+                                onClick = { showOverflowMenu = false; navigateTop(Routes.importWizard()) }
                             )
                             Divider()
                             DropdownMenuItem(
@@ -307,11 +339,13 @@ private fun MainPortfolioScaffold(
                         classicTabs.forEach { (label, icon, route) ->
                             val isSelected = when (route) {
                                 Routes.DASHBOARD -> currentRoute == Routes.DASHBOARD
-                                Routes.BANKING -> currentRoute == Routes.BANKING
-                                Routes.CATEGORIES -> currentRoute == Routes.CATEGORIES
-                                Routes.ASSETS -> currentRoute == Routes.ASSETS
-                                Routes.MORE_TOOLS -> currentRoute == Routes.MORE_TOOLS
-                                else -> currentRoute.startsWith("importWizard")
+                                Routes.CATEGORIES -> currentRoute == Routes.CATEGORIES || currentRoute.startsWith("categoryDetail")
+                                Routes.FLOWS -> currentRoute == Routes.FLOWS
+                                Routes.PASSIVE_INCOME -> currentRoute == Routes.PASSIVE_INCOME
+                                Routes.ASSETS -> currentRoute == Routes.ASSETS || currentRoute.startsWith("assetDetail")
+                                Routes.BANKING -> currentRoute == Routes.BANKING || currentRoute.startsWith("bankAccountDetail") ||
+                                    currentRoute.startsWith("fixedDepositDetail") || currentRoute.startsWith("creditCardDetail")
+                                else -> currentRoute == route
                             }
                             NavigationBarItem(
                                 selected = isSelected,
@@ -334,7 +368,7 @@ private fun MainPortfolioScaffold(
                             state = state,
                             prefs = prefs,
                             onSaveFISettings = { goal, birth, sip, ret, inf ->
-                                vm.prefsStore.updateFISettings(goal, birth, sip, ret, inf)
+                                vm.saveFISettings(goal, birth, sip, ret, inf)
                             },
                             onNavigateCategory = { pk -> navController.navigate("categoryDetail/$pk") },
                             onNavigateAsset = { pk -> navController.navigate("assetDetail/$pk") },
@@ -447,7 +481,7 @@ private fun MainPortfolioScaffold(
                     }
                     composable(Routes.FLOWS) { PortfolioFlowsScreen(state, vm.portfolioService) }
                     composable(Routes.BUY_DECISION_HELPER) { BuyDecisionHelperListScreen(state, vm.portfolioService) }
-                    composable(Routes.PASSIVE_INCOME) { PassiveIncomeScreen(state, vm.portfolioService) }
+                    composable(Routes.PASSIVE_INCOME) { PassiveIncomeScreen(state, prefs, vm.prefsStore, vm.portfolioService) }
                     composable(Routes.REMINDERS) { RemindersListScreen(state, vm.portfolioService) }
                     composable(
                         route = Routes.IMPORT_WIZARD,
@@ -471,7 +505,7 @@ private fun MainPortfolioScaffold(
                     composable(Routes.TAX_PLANNER) { TaxLiabilityScreen(state, vm.portfolioService) }
                     composable(Routes.FI_TRACKER) {
                         FITrackerDetailScreen(state, prefs) { goal, birth, sip, ret, inf ->
-                            vm.prefsStore.updateFISettings(goal, birth, sip, ret, inf)
+                            vm.saveFISettings(goal, birth, sip, ret, inf)
                         }
                     }
                     composable(Routes.BROKERS) { BrokerListScreen(state, vm.portfolioService) }
@@ -484,18 +518,25 @@ private fun MainPortfolioScaffold(
                                 MoreToolRoute.BULK_EXCHANGE_RATE -> navController.navigate(Routes.BULK_EXCHANGE_RATE)
                                 MoreToolRoute.TAX_PLANNER -> navController.navigate(Routes.TAX_PLANNER)
                                 MoreToolRoute.STOCK_SPLIT_MERGE -> navController.navigate(Routes.STOCK_SPLIT_MERGE)
+                                MoreToolRoute.COMPANY_MERGER -> navController.navigate(Routes.COMPANY_MERGER)
                                 MoreToolRoute.REBALANCER -> navController.navigate(Routes.REBALANCER)
                                 MoreToolRoute.SNAPSHOTS -> navController.navigate(Routes.SNAPSHOTS)
                                 MoreToolRoute.EXPORT_CSV -> navController.navigate(Routes.EXPORT_CSV)
                                 MoreToolRoute.ALL_NOTES -> navController.navigate(Routes.ALL_NOTES)
                                 MoreToolRoute.REMINDERS -> navController.navigate(Routes.REMINDERS)
                                 MoreToolRoute.CMP_DIAGNOSTICS -> navController.navigate(Routes.CMP_DIAGNOSTICS)
+                                MoreToolRoute.FLOWS -> navController.navigate(Routes.FLOWS)
+                                MoreToolRoute.PASSIVE_INCOME -> navController.navigate(Routes.PASSIVE_INCOME)
+                                MoreToolRoute.EXPENSES -> navController.navigate(Routes.EXPENSES)
+                                MoreToolRoute.BUY_DECISION_HELPER -> navController.navigate(Routes.BUY_DECISION_HELPER)
+                                MoreToolRoute.IMPORT_WIZARD -> navController.navigate(Routes.importWizard())
                             }
                         }
                     }
                     composable(Routes.BULK_PRICE_UPDATE) { BulkAssetUpdateScreen(state, vm.portfolioService) }
                     composable(Routes.BULK_EXCHANGE_RATE) { BulkExchangeRateUpdateScreen(state, vm.portfolioService) }
                     composable(Routes.STOCK_SPLIT_MERGE) { StockSplitMergeScreen(state, vm.portfolioService) }
+                    composable(Routes.COMPANY_MERGER) { CompanyMergerScreen(state, vm.portfolioService) }
                     composable(Routes.SNAPSHOTS) {
                         PortfolioSnapshotsScreen(state, vm.portfolioService) { pk ->
                             navController.navigate("snapshotDetail/$pk")

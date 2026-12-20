@@ -379,11 +379,27 @@ object ImportEngine {
         "dd-MMM-yy HH:mm:ss", "yyyy/MM/dd HH:mm:ss", "yyyyMMdd"
     )
 
+    private val isoDateFormats = listOf(
+        "yyyy-MM-dd'T'HH:mm:ssXXX",
+        "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
+        "yyyy-MM-dd'T'HH:mm:ss'Z'",
+        "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
+        "yyyy-MM-dd'T'HH:mm:ss"
+    )
+
     fun parseDate(input: String): Long? {
-        val trimmed = input.trim().replace("\"", "").replace("'", "").trim()
+        val trimmed = input.trim().trim('"', '\'', '.', ',', ';').trim()
         if (trimmed.isEmpty()) return null
         trimmed.toDoubleOrNull()?.takeIf { it > 30000.0 && it < 80000.0 }?.let { excelSerial ->
             return ((excelSerial - 25569.0) * 86400.0 * 1000.0).toLong()
+        }
+        for (fmt in isoDateFormats) {
+            runCatching {
+                SimpleDateFormat(fmt, Locale.US).apply {
+                    isLenient = false
+                    timeZone = java.util.TimeZone.getTimeZone("UTC")
+                }.parse(trimmed)
+            }.getOrNull()?.let { return it.time }
         }
         for (fmt in dateFormats) {
             runCatching {
@@ -428,9 +444,9 @@ object ImportEngine {
                 if (c.contains("maturity") || c.contains("closure")) return "MATURITY"
             }
             HoldingType.BANK_BALANCE -> {
-                if (c.contains("deposit") || c.contains("add") || c.contains("credit") || c == "cr" || c.contains("savings")) return "DEPOSIT"
+                if (c.contains("deposit") || c.contains("add") || c.contains("credit") || c.contains("cr") || c.contains("savings")) return "DEPOSIT"
                 if (c.contains("interest") || c.contains("int")) return "INTEREST"
-                if (c.contains("withdraw") || c.contains("debit") || c == "dr" || c.contains("spent")) return "WITHDRAWAL"
+                if (c.contains("withdraw") || c.contains("debit") || c.contains("dr") || c.contains("spent")) return "WITHDRAWAL"
             }
             HoldingType.INVESTMENT -> {
                 if (c == "buy" || c == "bought" || c == "b" || c.contains("purchase") || c == "cr" || c == "credit") return "BUY"

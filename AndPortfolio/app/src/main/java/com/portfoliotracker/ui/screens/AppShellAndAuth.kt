@@ -2,6 +2,7 @@ package com.portfoliotracker.ui.screens
 
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -57,15 +58,46 @@ enum class NavigationItem(val title: String, val icon: ImageVector) {
 
 @Composable
 fun SplashScreenView() {
+    var started by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { started = true }
+
+    val introAlpha by animateFloatAsState(
+        targetValue = if (started) 1f else 0f,
+        animationSpec = tween(700, easing = FastOutSlowInEasing),
+        label = "introAlpha"
+    )
+    val introScale by animateFloatAsState(
+        targetValue = if (started) 1f else 0.9f,
+        animationSpec = tween(700, easing = FastOutSlowInEasing),
+        label = "introScale"
+    )
+    val logoOffsetY by animateDpAsState(
+        targetValue = if (started) 0.dp else (-20).dp,
+        animationSpec = tween(700, easing = FastOutSlowInEasing),
+        label = "logoOffset"
+    )
+
     val infiniteTransition = rememberInfiniteTransition(label = "splash")
-    val scale by infiniteTransition.animateFloat(
-        initialValue = 0.9f,
-        targetValue = 1.15f,
+    val orbScale by infiniteTransition.animateFloat(
+        initialValue = 0.8f,
+        targetValue = 1.2f,
         animationSpec = infiniteRepeatable(tween(1200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "scale"
+        label = "orbScale"
+    )
+    val ringScale by infiniteTransition.animateFloat(
+        initialValue = 0.95f,
+        targetValue = 1.25f,
+        animationSpec = infiniteRepeatable(tween(1200, easing = FastOutSlowInEasing), RepeatMode.Restart),
+        label = "ringScale"
+    )
+    val ringAlpha by infiniteTransition.animateFloat(
+        initialValue = 1.0f,
+        targetValue = 0.0f,
+        animationSpec = infiniteRepeatable(tween(1200, easing = FastOutSlowInEasing), RepeatMode.Restart),
+        label = "ringAlpha"
     )
     val progress by infiniteTransition.animateFloat(
-        initialValue = 0.1f,
+        initialValue = 0.0f,
         targetValue = 1.0f,
         animationSpec = infiniteRepeatable(tween(1200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "progress"
@@ -79,28 +111,30 @@ fun SplashScreenView() {
     ) {
         Box(
             modifier = Modifier
-                .size(280.dp)
+                .size(300.dp)
                 .offset(y = (-40).dp)
-                .scale(scale)
+                .scale(orbScale)
                 .clip(CircleShape)
                 .background(AppTheme.Accent.copy(alpha = 0.15f))
-                .blur(60.dp)
+                .blur(80.dp)
         )
         Column(
-            modifier = Modifier.fillMaxSize().padding(vertical = 48.dp),
+            modifier = Modifier.fillMaxSize().padding(vertical = 40.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Spacer(Modifier.height(1.dp))
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                Box(contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.offset(y = logoOffsetY)
+                ) {
                     Box(
                         modifier = Modifier
-                            .size(92.dp)
-                            .scale(scale)
-                            .alpha(0.35f)
-                            .clip(CircleShape)
-                            .background(AppTheme.Accent.copy(alpha = 0.35f))
+                            .size(90.dp)
+                            .scale(ringScale)
+                            .alpha(ringAlpha)
+                            .border(4.dp, AppTheme.Accent.copy(alpha = 0.35f), CircleShape)
                     )
                     Box(
                         modifier = Modifier
@@ -113,34 +147,39 @@ fun SplashScreenView() {
                             Icons.Default.ShowChart,
                             contentDescription = null,
                             tint = Color.White,
-                            modifier = Modifier.size(40.dp)
+                            modifier = Modifier.size(36.dp)
                         )
                     }
                 }
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.alpha(introAlpha).scale(introScale)
+                ) {
                     Text(
                         "PORTFOLIO",
                         fontSize = 28.sp,
                         fontWeight = FontWeight.Black,
-                        letterSpacing = 6.sp,
+                        letterSpacing = 8.sp,
                         color = Color.White
                     )
                     Text(
                         "TRACKER",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
-                        letterSpacing = 10.sp,
-                        color = AppTheme.AccentSecondary
+                        letterSpacing = 12.sp,
+                        color = AppTheme.AccentSecondary,
+                        modifier = Modifier.offset(x = 4.dp)
                     )
                 }
             }
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(
                     modifier = Modifier
                         .width(140.dp)
                         .height(4.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.12f))
+                        .background(Color.White.copy(alpha = 0.1f))
                 ) {
                     Box(
                         modifier = Modifier
@@ -151,11 +190,11 @@ fun SplashScreenView() {
                     )
                 }
                 Text(
-                    "LOADING ASSETS...",
+                    "Loading Assets...",
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 2.sp,
-                    color = Color.White.copy(alpha = 0.45f)
+                    color = Color.White.copy(alpha = 0.4f)
                 )
             }
         }
@@ -329,8 +368,14 @@ fun SidebarDrawerContent(
                     Text("NETWORTH (EST.)", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text("₹${totalNetworth.formattedComma()}", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = AppTheme.Accent)
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("${state.categories.size} Categories", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("${state.assets.size} Assets", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Icon(Icons.Default.GridView, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(12.dp))
+                            Text("${state.categories.size} Categories", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Icon(Icons.Default.BarChart, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(12.dp))
+                            Text("${state.assets.size} Assets", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {

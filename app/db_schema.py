@@ -57,6 +57,12 @@ EXTRA_COLUMNS = {
     "ZUSER": [
         ("ZTAXSLABRATERAW", "FLOAT DEFAULT 0.30"),
         ("ZBIRTHDATERAW", "VARCHAR"),
+        ("ZFIGOALRAW", "FLOAT"),
+        ("ZFIMONTHLYSIPRAW", "FLOAT"),
+        ("ZFIRETURNRATERAW", "FLOAT"),
+        ("ZFIINFLATIONRATERAW", "FLOAT"),
+        ("ZFISWRRAW", "FLOAT"),
+        ("ZPASSIVEPREFSJSON", "TEXT"),
     ],
 }
 

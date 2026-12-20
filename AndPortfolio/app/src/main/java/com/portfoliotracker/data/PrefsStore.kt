@@ -16,7 +16,14 @@ data class AppPreferences(
     val fiMonthlySIP: Double = 50_000.0,
     val fiReturnRate: Double = 12.0,
     val fiInflationRate: Double = 6.0,
-    val fiSafeWithdrawalRate: Double = 4.0
+    val fiSafeWithdrawalRate: Double = 4.0,
+    val passiveIncludeDividends: Boolean = true,
+    val passiveIncludeInterest: Boolean = true,
+    val passiveIncludeEpfIncome: Boolean = true,
+    val passiveIncludeBenefitsAndOther: Boolean = true,
+    val passiveIncludeBankSavingsInterest: Boolean = true,
+    val passiveIncludeBankPeriodicFdInterest: Boolean = true,
+    val passiveIncludeBankMaturityFdInterest: Boolean = true
 ) {
     companion object {
         fun defaultBirthDateMillis(): Long {
@@ -48,7 +55,14 @@ class PrefsStore(context: Context) {
             fiMonthlySIP = getDouble(KEY_FI_MONTHLY_SIP, 50_000.0),
             fiReturnRate = getDouble(KEY_FI_RETURN_RATE, 12.0),
             fiInflationRate = getDouble(KEY_FI_INFLATION_RATE, 6.0),
-            fiSafeWithdrawalRate = getDouble(KEY_FI_SWR, 4.0)
+            fiSafeWithdrawalRate = getDouble(KEY_FI_SWR, 4.0),
+            passiveIncludeDividends = prefs.getBoolean(KEY_PASSIVE_DIVIDENDS, true),
+            passiveIncludeInterest = prefs.getBoolean(KEY_PASSIVE_INTEREST, true),
+            passiveIncludeEpfIncome = prefs.getBoolean(KEY_PASSIVE_EPF, true),
+            passiveIncludeBenefitsAndOther = prefs.getBoolean(KEY_PASSIVE_BENEFITS, true),
+            passiveIncludeBankSavingsInterest = prefs.getBoolean(KEY_PASSIVE_BANK_SAVINGS, true),
+            passiveIncludeBankPeriodicFdInterest = prefs.getBoolean(KEY_PASSIVE_BANK_PERIODIC_FD, true),
+            passiveIncludeBankMaturityFdInterest = prefs.getBoolean(KEY_PASSIVE_BANK_MATURITY_FD, true)
         )
     }
 
@@ -75,6 +89,49 @@ class PrefsStore(context: Context) {
         prefs.edit().putInt(KEY_FD_ALERT_DAYS, days).apply()
         _state.value = _state.value.copy(fdAlertWindowDays = days)
     }
+
+    fun setPassiveIncomePreferences(
+        includeDividends: Boolean = _state.value.passiveIncludeDividends,
+        includeInterest: Boolean = _state.value.passiveIncludeInterest,
+        includeEpfIncome: Boolean = _state.value.passiveIncludeEpfIncome,
+        includeBenefitsAndOther: Boolean = _state.value.passiveIncludeBenefitsAndOther,
+        includeBankSavingsInterest: Boolean = _state.value.passiveIncludeBankSavingsInterest,
+        includeBankPeriodicFdInterest: Boolean = _state.value.passiveIncludeBankPeriodicFdInterest,
+        includeBankMaturityFdInterest: Boolean = _state.value.passiveIncludeBankMaturityFdInterest
+    ) {
+        prefs.edit()
+            .putBoolean(KEY_PASSIVE_DIVIDENDS, includeDividends)
+            .putBoolean(KEY_PASSIVE_INTEREST, includeInterest)
+            .putBoolean(KEY_PASSIVE_EPF, includeEpfIncome)
+            .putBoolean(KEY_PASSIVE_BENEFITS, includeBenefitsAndOther)
+            .putBoolean(KEY_PASSIVE_BANK_SAVINGS, includeBankSavingsInterest)
+            .putBoolean(KEY_PASSIVE_BANK_PERIODIC_FD, includeBankPeriodicFdInterest)
+            .putBoolean(KEY_PASSIVE_BANK_MATURITY_FD, includeBankMaturityFdInterest)
+            .apply()
+        _state.value = _state.value.copy(
+            passiveIncludeDividends = includeDividends,
+            passiveIncludeInterest = includeInterest,
+            passiveIncludeEpfIncome = includeEpfIncome,
+            passiveIncludeBenefitsAndOther = includeBenefitsAndOther,
+            passiveIncludeBankSavingsInterest = includeBankSavingsInterest,
+            passiveIncludeBankPeriodicFdInterest = includeBankPeriodicFdInterest,
+            passiveIncludeBankMaturityFdInterest = includeBankMaturityFdInterest
+        )
+    }
+
+    fun resetPassiveIncomePreferences() {
+        setPassiveIncomePreferences(
+            includeDividends = true,
+            includeInterest = true,
+            includeEpfIncome = true,
+            includeBenefitsAndOther = true,
+            includeBankSavingsInterest = true,
+            includeBankPeriodicFdInterest = true,
+            includeBankMaturityFdInterest = true
+        )
+    }
+
+    fun hasSavedBirthDate(): Boolean = prefs.contains(KEY_FI_BIRTH_TS)
 
     fun updateFISettings(
         targetGoal: Double,
@@ -112,5 +169,12 @@ class PrefsStore(context: Context) {
         private const val KEY_FI_RETURN_RATE = "fiReturnRate"
         private const val KEY_FI_INFLATION_RATE = "fiInflationRate"
         private const val KEY_FI_SWR = "fiSafeWithdrawalRate"
+        private const val KEY_PASSIVE_DIVIDENDS = "passiveIncludeDividends"
+        private const val KEY_PASSIVE_INTEREST = "passiveIncludeInterest"
+        private const val KEY_PASSIVE_EPF = "passiveIncludeEpfIncome"
+        private const val KEY_PASSIVE_BENEFITS = "passiveIncludeBenefitsAndOther"
+        private const val KEY_PASSIVE_BANK_SAVINGS = "passiveIncludeBankSavingsInterest"
+        private const val KEY_PASSIVE_BANK_PERIODIC_FD = "passiveIncludeBankPeriodicFdInterest"
+        private const val KEY_PASSIVE_BANK_MATURITY_FD = "passiveIncludeBankMaturityFdInterest"
     }
 }

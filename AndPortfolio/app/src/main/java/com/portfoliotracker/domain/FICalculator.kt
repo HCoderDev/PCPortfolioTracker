@@ -46,7 +46,11 @@ object FICalculator {
         val b = Calendar.getInstance().apply { timeInMillis = birthDateMillis }
         val c = Calendar.getInstance().apply { timeInMillis = asOfMillis }
         var age = c.get(Calendar.YEAR) - b.get(Calendar.YEAR)
-        if (c.get(Calendar.DAY_OF_YEAR) < b.get(Calendar.DAY_OF_YEAR)) age--
+        val cMonth = c.get(Calendar.MONTH)
+        val bMonth = b.get(Calendar.MONTH)
+        if (cMonth < bMonth || (cMonth == bMonth && c.get(Calendar.DAY_OF_MONTH) < b.get(Calendar.DAY_OF_MONTH))) {
+            age--
+        }
         return max(0, age)
     }
 

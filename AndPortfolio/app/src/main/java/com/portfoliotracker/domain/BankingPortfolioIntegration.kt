@@ -188,10 +188,68 @@ object BankingPortfolioIntegration {
         return ConsolidatedPassiveIncomeCategory.OTHER_INVESTMENT_INCOME
     }
 
-    fun consolidatedIncomeRecords(state: PortfolioState): List<ConsolidatedIncomeRecord> {
-        val records = mutableListOf<ConsolidatedIncomeRecord>()
+    fun isTransactionTypeAllowed(
+        tx: AssetTransactionEntity,
+        asset: AssetEntity?,
+        category: CategoryEntity?,
+        prefs: AppPreferences
+    ): Boolean {
+        val raw = tx.rawType.trim().uppercase(Locale.US)
+        val hType = asset?.holdingType(category)
+        if (hType == HoldingType.EPF) return prefs.passiveIncludeEpfIncome
+        val catName = category?.name?.lowercase(Locale.US) ?: ""
+        if (catName.contains("epf") || catName.contains("provident")) return prefs.passiveIncludeEpfIncome
+
+        if (raw.contains("DIVIDEND") || tx.type == TransactionType.DIVIDEND) {
+            return prefs.passiveIncludeDividends
+        }
+        if (raw.contains("INTEREST")) {
+            return prefs.passiveIncludeInterest
+        }
+        if (raw.contains("COUPON") || raw.contains("BONUS") || raw.contains("SURVIVAL") ||
+            raw.contains("RENT") || raw.contains("ROYALTY")
+        ) {
+            return prefs.passiveIncludeBenefitsAndOther
+        }
+        return prefs.passiveIncludeBenefitsAndOther
+    }
+
+    fun isBankIncomeEntryAllowed(entry: PassiveIncomeEntryEntity, prefs: AppPreferences): Boolean {
+        return when (entry.incomeType) {
+            BankIncomeType.SAVINGS_INTEREST, BankIncomeType.OTHER_BANK_INTEREST ->
+                prefs.passiveIncludeBankSavingsInterest
+            BankIncomeType.FD_INTEREST,
+            BankIncomeType.MONTHLY_FD_INTEREST,
+            BankIncomeType.QUARTERLY_FD_INTEREST,
+            BankIncomeType.HALF_YEARLY_FD_INTEREST ->
+                prefs.passiveIncludeBankPeriodicFdInterest
+            BankIncomeType.MATURITY_INTEREST ->
+                prefs.passiveIncludeBankMaturityFdInterest
+        }
+    }
+
+    fun ignoredGlobalTypeLabels(prefs: AppPreferences): List<String> = buildList {
+        if (!prefs.passiveIncludeDividends) add("Dividends")
+        if (!prefs.passiveIncludeInterest) add("Interest")
+        if (!prefs.passiveIncludeEpfIncome) add("EPF Payouts")
+        if (!prefs.passiveIncludeBenefitsAndOther) add("Coupons & Benefits")
+        if (!prefs.passiveIncludeBankSavingsInterest) add("Bank Savings Int.")
+        if (!prefs.passiveIncludeBankPeriodicFdInterest) add("Periodic FD Int.")
+        if (!prefs.passiveIncludeBankMaturityFdInterest) add("Maturity FD Int.")
+    }
+
+    fun consolidatedIncomeRecords(
+        state: PortfolioState,
+        prefs: AppPreferences = AppPreferences()
+    ): List<ConsolidatedIncomeRecord> {
+        val records = ArrayList<ConsolidatedIncomeRecord>(
+            state.passiveIncomeEntries.size + minOf(state.transactions.size, 128)
+        )
+        val categoryRateCache = HashMap<Long, Double>()
+        val categoryActiveTypesCache = HashMap<Long, Set<String>>()
 
         for (entry in state.passiveIncomeEntries) {
+            if (!isBankIncomeEntryAllowed(entry, prefs)) continue
             val cat = if (entry.incomeType.categoryBucket == "FD Interest")
                 ConsolidatedPassiveIncomeCategory.FD_INTEREST else ConsolidatedPassiveIncomeCategory.BANK_SAVINGS_INTEREST
             val acc = entry.bankAccountPk?.let { state.bankAccountsByPk[it] }
@@ -224,21 +282,28 @@ object BankingPortfolioIntegration {
             if (hType?.isNonUnitized == true && tx.config(hType).closesAsset) continue
 
             val isPassive = if (category != null) {
-                val catAssets = state.assetsForCategory(category.pk)
-                val catTxs = catAssets.flatMap { state.transactionsForAsset(it.pk) }
-                PortfolioMetrics.isPassiveTransactionType(category, tx.rawType, catAssets, catTxs) ||
-                    (tx.type == TransactionType.DIVIDEND && PortfolioMetrics.isPassiveTransactionType(category, "DIVIDEND", catAssets, catTxs))
+                val activeTypes = if (category.passiveTransactionTypesRaw != null) {
+                    categoryActiveTypesCache.getOrPut(category.pk) {
+                        PortfolioMetrics.passiveTransactionTypes(category, emptyList(), emptyList())
+                    }
+                } else null
+                PortfolioMetrics.isPassiveTransactionType(category, tx.rawType, precomputedActiveTypes = activeTypes) ||
+                    (tx.type == TransactionType.DIVIDEND &&
+                        PortfolioMetrics.isPassiveTransactionType(category, "DIVIDEND", precomputedActiveTypes = activeTypes))
             } else {
                 raw.contains("DIVIDEND") || raw.contains("INTEREST") || raw.contains("COUPON") ||
                     raw.contains("BONUS") || raw.contains("SURVIVAL") || raw.contains("RENT") ||
                     raw.contains("ROYALTY") || tx.type == TransactionType.DIVIDEND
             }
             if (!isPassive) continue
+            if (!isTransactionTypeAllowed(tx, asset, category, prefs)) continue
 
             val rate = when {
                 category == null -> 1.0
                 category.currencyCode == "INR" -> 1.0
-                else -> tx.inrExchangeRate ?: PortfolioMetrics.currentInrExchangeRate(category, state.currencies)
+                else -> tx.inrExchangeRate ?: categoryRateCache.getOrPut(category.pk) {
+                    PortfolioMetrics.currentInrExchangeRate(category, state.currencies)
+                }
             }
             val cfg = tx.config(hType)
             val rawAmt = if (tx.units > 0 && tx.type == TransactionType.DIVIDEND && cfg.isUnitBased) tx.units * tx.pricePerUnit else tx.amount(hType)

@@ -189,7 +189,7 @@ class SwiftDataSqliteStore(private val context: Context) {
     }
 
     private fun loadUsers(db: SQLiteDatabase): List<UserEntity> = buildList {
-        db.rawQuery("SELECT * FROM ZUSER ORDER BY ZUSERNAME", null).use { c ->
+        db.rawQuery("SELECT * FROM ZUSER ORDER BY Z_PK ASC", null).use { c ->
             while (c.moveToNext()) {
                 add(
                     UserEntity(
@@ -198,7 +198,13 @@ class SwiftDataSqliteStore(private val context: Context) {
                         opt = c.reqInt("Z_OPT", 1),
                         username = c.optString("ZUSERNAME") ?: "",
                         passwordHash = c.optString("ZPASSWORDHASH") ?: "dummy",
-                        taxSlabRateRaw = c.optDouble("ZTAXSLABRATERAW")
+                        taxSlabRateRaw = c.optDouble("ZTAXSLABRATERAW"),
+                        birthDateRaw = c.optString("ZBIRTHDATERAW")?.takeIf { it.isNotBlank() },
+                        fiGoalRaw = c.optDouble("ZFIGOALRAW"),
+                        fiMonthlySIPRaw = c.optDouble("ZFIMONTHLYSIPRAW"),
+                        fiReturnRateRaw = c.optDouble("ZFIRETURNRATERAW"),
+                        fiInflationRateRaw = c.optDouble("ZFIINFLATIONRATERAW"),
+                        fiSwrRaw = c.optDouble("ZFISWRRAW")
                     )
                 )
             }

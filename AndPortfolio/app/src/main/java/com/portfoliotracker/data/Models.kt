@@ -405,7 +405,13 @@ data class UserEntity(
     val opt: Int = 1,
     val username: String = "",
     val passwordHash: String = "dummy",
-    val taxSlabRateRaw: Double? = 0.30
+    val taxSlabRateRaw: Double? = 0.30,
+    val birthDateRaw: String? = null,
+    val fiGoalRaw: Double? = null,
+    val fiMonthlySIPRaw: Double? = null,
+    val fiReturnRateRaw: Double? = null,
+    val fiInflationRateRaw: Double? = null,
+    val fiSwrRaw: Double? = null
 ) {
     val taxSlabRate: Double get() = taxSlabRateRaw ?: 0.30
 }

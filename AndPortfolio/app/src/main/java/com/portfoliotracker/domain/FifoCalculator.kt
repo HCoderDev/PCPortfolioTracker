@@ -158,7 +158,7 @@ data class TransactionFifoDetail(
 object FifoCalculator {
 
     private fun daysBetween(startMillis: Long, endMillis: Long): Int {
-        return kotlin.math.round((endMillis - startMillis) / 86_400_000.0).toInt()
+        return Formatters.calendarDaysBetween(startMillis, endMillis)
     }
 
     fun isInCurrentFinancialYear(dateMillis: Long): Boolean {

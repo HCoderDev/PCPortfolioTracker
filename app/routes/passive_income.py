@@ -1,21 +1,26 @@
 from datetime import datetime, timezone, timedelta
-from flask import Blueprint, render_template, request
+from flask import Blueprint, render_template, request, redirect, url_for, flash
 from app.repositories.transaction_repository import TransactionRepository
 from app.repositories.category_repository import CategoryRepository
 from app.repositories.asset_repository import AssetRepository
 from app.repositories.currency_repository import CurrencyRepository
 from app.repositories.broker_repository import BrokerRepository
 from app.repositories.banking_repository import PassiveIncomeEntryRepository
+from app.repositories.user_repository import UserRepository
 from app.services.portfolio_service import PortfolioService
 from app.services.banking_service import BankingCalculator
 from app.utils.date_utils import parse_iso_date
 
 passive_income_bp = Blueprint('passive_income', __name__)
 
-def is_passive_income_tx(tx: dict, category: dict = None) -> bool:
+def is_passive_income_tx(tx: dict, category: dict = None, precomputed_active: set = None) -> bool:
     raw = (tx.get('raw_type') or tx.get('type') or '').strip().upper()
+    if category:
+        return (
+            CategoryRepository.is_passive_transaction_type(category, raw, precomputed_active=precomputed_active)
+            or (tx.get('type') == 'DIVIDEND' and CategoryRepository.is_passive_transaction_type(category, 'DIVIDEND', precomputed_active=precomputed_active))
+        )
 
-    # EXCLUSION LIST: Employer contributions, Employee contributions, Deposits, Withdrawals, Buy, Sell, Premiums, Surrender, Maturity
     excluded_keywords = [
         'EMPLOYER', 'EMPLOYEE', 'CONTRIBUTION', 'BUY', 'SELL',
         'DEPOSIT', 'WITHDRAWAL', 'MATURITY', 'SURRENDER', 'PREMIUM'
@@ -24,20 +29,55 @@ def is_passive_income_tx(tx: dict, category: dict = None) -> bool:
         if kw in raw:
             return False
 
-    # Standard yield types
-    is_yield = (
+    return (
         tx.get('type') == 'DIVIDEND' or
         any(k in raw for k in ['DIVIDEND', 'INTEREST', 'BONUS', 'SURVIVAL', 'COUPON', 'RENT', 'ROYALTY'])
     )
 
-    if category and category.get('passive_transaction_types'):
-        active_rules = category['passive_transaction_types']
-        if active_rules:
-            if raw in active_rules or tx.get('type') in active_rules:
-                return True
-            return any(r in raw for r in active_rules)
+def is_tx_allowed_by_prefs(tx: dict, asset: dict, category: dict, prefs: dict) -> bool:
+    raw = (tx.get('raw_type') or tx.get('type') or '').strip().upper()
+    h_type = (asset.get('holding_type') or '').lower() if asset else ''
+    cat_name = (category.get('name') or '').lower() if category else ''
+    if h_type == 'epf' or 'epf' in cat_name or 'provident' in cat_name:
+        return bool(prefs.get('include_epf_income', True))
+    if 'DIVIDEND' in raw or tx.get('type') == 'DIVIDEND':
+        return bool(prefs.get('include_dividends', True))
+    if 'INTEREST' in raw:
+        return bool(prefs.get('include_interest', True))
+    if any(k in raw for k in ('COUPON', 'BONUS', 'SURVIVAL', 'RENT', 'ROYALTY')):
+        return bool(prefs.get('include_benefits_and_other', True))
+    return bool(prefs.get('include_benefits_and_other', True))
 
-    return is_yield
+def is_bank_entry_allowed_by_prefs(entry: dict, prefs: dict) -> bool:
+    inc_type = (entry.get('income_type') or 'Savings Interest').strip()
+    if inc_type in ('Savings Interest', 'Other Bank Interest'):
+        return bool(prefs.get('include_bank_savings_interest', True))
+    if inc_type == 'Maturity Interest':
+        return bool(prefs.get('include_bank_maturity_fd_interest', True))
+    return bool(prefs.get('include_bank_periodic_fd_interest', True))
+
+def compute_ignored_labels(prefs: dict, configurable_cats: list) -> list:
+    labels = []
+    if not prefs.get('include_dividends', True):
+        labels.append('Dividends')
+    if not prefs.get('include_interest', True):
+        labels.append('Interest')
+    if not prefs.get('include_epf_income', True):
+        labels.append('EPF Payouts')
+    if not prefs.get('include_benefits_and_other', True):
+        labels.append('Coupons & Benefits')
+    if not prefs.get('include_bank_savings_interest', True):
+        labels.append('Bank Savings Int.')
+    if not prefs.get('include_bank_periodic_fd_interest', True):
+        labels.append('Periodic FD Int.')
+    if not prefs.get('include_bank_maturity_fd_interest', True):
+        labels.append('Maturity FD Int.')
+    for c_info in configurable_cats:
+        if c_info['status'] == 'IGNORED':
+            labels.append(c_info['category']['name'])
+        elif c_info['status'] == 'PARTIAL':
+            labels.append(f"{c_info['category']['name']} (Partial)")
+    return labels
 
 def income_category_group(raw_type: str, tx_type: str) -> str:
     raw = (raw_type or tx_type or '').upper()
@@ -49,6 +89,69 @@ def income_category_group(raw_type: str, tx_type: str) -> str:
         return 'benefits'
     return 'dividends'
 
+@passive_income_bp.route('/passive-income/preferences', methods=['POST'])
+def update_preferences():
+    categories = CategoryRepository.get_all()
+    all_assets = AssetRepository.get_all()
+    assets_count_by_cat = {}
+    for a in all_assets:
+        cid = a.get('category_id')
+        if cid is not None:
+            assets_count_by_cat[cid] = assets_count_by_cat.get(cid, 0) + 1
+
+    configurable = [c for c in categories if not c.get('is_bank') or assets_count_by_cat.get(c['id'], 0) > 0]
+    allowed_map = CategoryRepository.batch_allowed_passive_types(configurable, include_existing_transactions=True)
+
+    action = request.form.get('action', 'save')
+    if action == 'reset_all':
+        UserRepository.reset_passive_prefs()
+        for cat in configurable:
+            all_ids = [item['id'] for item in allowed_map.get(cat['id'], [])]
+            CategoryRepository.update(cat['id'], {
+                **cat,
+                'passive_transaction_types_raw': CategoryRepository.serialize_passive_types(all_ids),
+            })
+        flash("All passive income types and categories included.", "success")
+    else:
+        pref_keys = [
+            'include_dividends',
+            'include_interest',
+            'include_epf_income',
+            'include_benefits_and_other',
+            'include_bank_savings_interest',
+            'include_bank_periodic_fd_interest',
+            'include_bank_maturity_fd_interest',
+        ]
+        UserRepository.save_passive_prefs({k: (k in request.form) for k in pref_keys})
+
+        for cat in configurable:
+            cid = cat['id']
+            mode = request.form.get(f'cat_mode_{cid}')
+            if mode == 'ignore':
+                selected_ids = []
+            elif mode == 'include':
+                selected_ids = [item['id'] for item in allowed_map.get(cid, [])]
+            elif f'cat_present_{cid}' in request.form:
+                selected_ids = request.form.getlist(f'cat_types_{cid}')
+            else:
+                continue
+            CategoryRepository.update(cid, {
+                **cat,
+                'passive_transaction_types_raw': CategoryRepository.serialize_passive_types(selected_ids),
+            })
+        flash("Passive income settings saved.", "success")
+
+    return redirect(url_for(
+        'passive_income.index',
+        period=request.form.get('return_period', 'monthly'),
+        year=request.form.get('return_year', ''),
+        month=request.form.get('return_month', ''),
+        filter=request.form.get('return_filter', 'all'),
+        start_date=request.form.get('return_start_date', ''),
+        end_date=request.form.get('return_end_date', ''),
+        q=request.form.get('return_q', ''),
+    ))
+
 @passive_income_bp.route('/passive-income')
 def index():
     all_txs = TransactionRepository.get_all()
@@ -56,6 +159,7 @@ def index():
     all_assets = AssetRepository.get_all()
     currencies = CurrencyRepository.get_all()
     brokers = BrokerRepository.get_all()
+    passive_prefs = UserRepository.get_passive_prefs()
 
     now_dt = datetime.now(timezone.utc)
     current_year = now_dt.year
@@ -65,6 +169,8 @@ def index():
     selected_year = request.args.get('year', type=int) or current_year
     selected_month = request.args.get('month', type=int) or current_month
     income_filter = request.args.get('filter', 'all')  # all, dividends, interest, benefits
+    search_query = (request.args.get('q') or '').strip()
+    search_low = search_query.lower()
 
     default_start = (now_dt - timedelta(days=30)).strftime('%Y-%m-%d')
     default_end = now_dt.strftime('%Y-%m-%d')
@@ -76,6 +182,39 @@ def index():
     cat_map = {c['id']: c for c in categories}
     cat_by_name = {c['name']: c for c in categories}
     asset_map = {a['id']: a for a in all_assets}
+    assets_count_by_cat = {}
+    for a in all_assets:
+        cid = a.get('category_id')
+        if cid is not None:
+            assets_count_by_cat[cid] = assets_count_by_cat.get(cid, 0) + 1
+
+    # Single-batch preload of allowed & active rules across categories (no N+1 SQL queries)
+    allowed_with_tx_map = CategoryRepository.batch_allowed_passive_types(categories, include_existing_transactions=True)
+    allowed_default_map = CategoryRepository.batch_allowed_passive_types(categories, include_existing_transactions=False)
+    active_types_by_cat = {}
+    configurable_categories = []
+    for cat in categories:
+        cid = cat['id']
+        default_ids = {item['id'] for item in allowed_default_map.get(cid, [])}
+        active_set = CategoryRepository.resolve_passive_types(cat, default_allowed_ids=default_ids)
+        active_types_by_cat[cid] = active_set
+        if not cat.get('is_bank') or assets_count_by_cat.get(cid, 0) > 0:
+            avail = allowed_with_tx_map.get(cid, [])
+            if not active_set:
+                status = 'IGNORED'
+            elif len(active_set) < len(default_ids):
+                status = 'PARTIAL'
+            else:
+                status = 'INCLUDED'
+            configurable_categories.append({
+                'category': cat,
+                'allowed_types': avail,
+                'active_types': active_set,
+                'status': status,
+            })
+
+    ignored_rule_labels = compute_ignored_labels(passive_prefs, configurable_categories)
+    category_rate_cache = {}
 
     # Filter base passive transactions (Investment + Bank/FD PassiveIncomeEntry unified)
     passive_tx_list = []
@@ -83,7 +222,11 @@ def index():
 
     for tx in all_txs:
         cat = cat_by_name.get(tx.get('category_name')) or (cat_map.get(tx.get('category_id')) if tx.get('category_id') else None)
-        if not is_passive_income_tx(tx, cat):
+        asset = asset_map.get(tx['asset_id'])
+        pre_active = active_types_by_cat.get(cat['id']) if cat else None
+        if not is_passive_income_tx(tx, cat, precomputed_active=pre_active):
+            continue
+        if not is_tx_allowed_by_prefs(tx, asset, cat, passive_prefs):
             continue
 
         tx_year = tx['date'].year
@@ -94,7 +237,26 @@ def index():
         if income_filter != 'all' and grp != income_filter:
             continue
 
-        rate = tx.get('inr_exchange_rate') or (PortfolioService.current_inr_exchange_rate(cat, currencies) if cat else 1.0)
+        if search_low:
+            hay = " ".join([
+                tx.get('asset_name') or '',
+                tx.get('category_name') or '',
+                tx.get('notes') or '',
+                tx.get('raw_type') or '',
+                tx.get('type') or '',
+            ]).lower()
+            if search_low not in hay:
+                continue
+
+        if tx.get('inr_exchange_rate') is not None:
+            rate = tx['inr_exchange_rate']
+        elif cat:
+            cid = cat['id']
+            if cid not in category_rate_cache:
+                category_rate_cache[cid] = PortfolioService.current_inr_exchange_rate(cat, currencies)
+            rate = category_rate_cache[cid]
+        else:
+            rate = 1.0
         units = tx.get('units', 0.0)
         price = tx.get('price_per_unit', 0.0)
         raw_amt = (units * price) if (units > 0 and tx.get('type') == 'DIVIDEND') else price
@@ -107,7 +269,7 @@ def index():
             'group': grp,
             'amount_inr': amt_inr,
             'category': cat,
-            'asset': asset_map.get(tx['asset_id']),
+            'asset': asset,
             'is_banking': False,
         })
 
@@ -119,8 +281,20 @@ def index():
         if not c_dt:
             continue
         years_set.add(c_dt.year)
+        if not is_bank_entry_allowed_by_prefs(entry, passive_prefs):
+            continue
         if income_filter not in ('all', 'interest'):
             continue
+
+        if search_low:
+            hay = " ".join([
+                entry.get('bank_name') or '',
+                entry.get('linked_fd_name') or '',
+                entry.get('income_type') or '',
+                entry.get('notes') or '',
+            ]).lower()
+            if search_low not in hay:
+                continue
 
         amt = float(entry.get('gross_amount') or 0.0)
         bank_pi_total += amt
@@ -400,4 +574,8 @@ def index():
         period_txs=period_txs,
         consolidated_income=consolidated_income,
         bank_pi_total=round(bank_pi_total, 2),
+        passive_prefs=passive_prefs,
+        configurable_categories=configurable_categories,
+        ignored_rule_labels=ignored_rule_labels,
+        search_query=search_query,
     )

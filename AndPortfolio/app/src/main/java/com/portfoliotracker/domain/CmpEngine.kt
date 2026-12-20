@@ -272,8 +272,15 @@ object CmpDataService {
                 conn.disconnect()
 
                 if (captureRawPreview || status != 200) {
-                    val str = String(bytes, Charsets.UTF_8)
-                    lastRawPreview = if (str.length > 4000) str.take(4000) + "\n... (truncated)" else str
+                    val str = String(bytes, Charsets.UTF_8).trim()
+                    val formatted = runCatching {
+                        when {
+                            str.startsWith("{") -> JSONObject(str).toString(2)
+                            str.startsWith("[") -> JSONArray(str).toString(2)
+                            else -> str
+                        }
+                    }.getOrDefault(str)
+                    lastRawPreview = if (formatted.length > 4000) formatted.take(4000) + "\n... (truncated)" else formatted
                 }
 
                 when (status) {
@@ -399,6 +406,14 @@ class BulkCmpProcessor(private val store: SwiftDataSqliteStore) {
     val items: StateFlow<List<BulkCmpItem>> = _items.asStateFlow()
 
     private var cancelled = false
+
+    fun reset() {
+        if (_isRunning.value) return
+        cancelled = false
+        _isFinished.value = false
+        _progress.value = BulkCmpProgress()
+        _items.value = emptyList()
+    }
 
     suspend fun startBulkUpdate(category: CategoryEntity, assetsInCategory: List<AssetEntity>) {
         if (_isRunning.value) return

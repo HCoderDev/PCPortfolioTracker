@@ -1,4 +1,15 @@
+import json
 from app.db import get_db, get_next_pk
+
+DEFAULT_PASSIVE_PREFS = {
+    'include_dividends': True,
+    'include_interest': True,
+    'include_epf_income': True,
+    'include_benefits_and_other': True,
+    'include_bank_savings_interest': True,
+    'include_bank_periodic_fd_interest': True,
+    'include_bank_maturity_fd_interest': True,
+}
 
 class UserRepository:
     @staticmethod
@@ -20,7 +31,8 @@ class UserRepository:
                 'ZEMAIL': 'VARCHAR',
                 'ZAVATARURL': 'VARCHAR',
                 'ZCDRIVETOKEN': 'TEXT',
-                'ZISLOGGEDIN': 'INTEGER'
+                'ZISLOGGEDIN': 'INTEGER',
+                'ZPASSIVEPREFSJSON': 'TEXT',
             }
             for col_name, col_type in user_columns.items():
                 if col_name not in cols:
@@ -40,7 +52,7 @@ class UserRepository:
             tbl_check = db.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='ZUSER';").fetchone()
             if not tbl_check:
                 return None
-            row = db.execute("SELECT * FROM ZUSER LIMIT 1;").fetchone()
+            row = db.execute("SELECT * FROM ZUSER ORDER BY Z_PK ASC LIMIT 1;").fetchone()
             return UserRepository._map_row(row) if row else None
         except Exception:
             return None
@@ -170,6 +182,49 @@ class UserRepository:
             'monthly_sip': d.get('ZFIMONTHLYSIPRAW') if d.get('ZFIMONTHLYSIPRAW') is not None else 50000.0,
             'return_rate': d.get('ZFIRETURNRATERAW') if d.get('ZFIRETURNRATERAW') is not None else 12.0,
             'inflation_rate': d.get('ZFIINFLATIONRATERAW') if d.get('ZFIINFLATIONRATERAW') is not None else 6.0,
-            'swr': d.get('ZFISWRRAW') if d.get('ZFISWRRAW') is not None else 4.0
+            'swr': d.get('ZFISWRRAW') if d.get('ZFISWRRAW') is not None else 4.0,
+            'passive_prefs_json': d.get('ZPASSIVEPREFSJSON') or '',
         }
+
+    @staticmethod
+    def get_passive_prefs() -> dict:
+        user = UserRepository.get_user()
+        prefs = dict(DEFAULT_PASSIVE_PREFS)
+        raw = (user or {}).get('passive_prefs_json') or ''
+        if raw:
+            try:
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict):
+                    for k in DEFAULT_PASSIVE_PREFS:
+                        if k in parsed:
+                            prefs[k] = bool(parsed[k])
+            except Exception:
+                pass
+        return prefs
+
+    @staticmethod
+    def save_passive_prefs(updates: dict) -> dict:
+        UserRepository._ensure_fi_columns()
+        current = UserRepository.get_passive_prefs()
+        for k in DEFAULT_PASSIVE_PREFS:
+            if k in updates:
+                current[k] = bool(updates[k])
+        payload = json.dumps(current)
+        user = UserRepository.get_user()
+        db = get_db()
+        if user:
+            db.execute("UPDATE ZUSER SET ZPASSIVEPREFSJSON = ? WHERE Z_PK = ?;", (payload, user['id']))
+            db.commit()
+        else:
+            new_pk = get_next_pk("User")
+            db.execute(
+                "INSERT INTO ZUSER (Z_PK, Z_ENT, Z_OPT, ZUSERNAME, ZTAXSLABRATERAW, ZPASSIVEPREFSJSON) VALUES (?, 5, 1, 'Portfolio User', 0.30, ?);",
+                (new_pk, payload)
+            )
+            db.commit()
+        return current
+
+    @staticmethod
+    def reset_passive_prefs() -> dict:
+        return UserRepository.save_passive_prefs(DEFAULT_PASSIVE_PREFS)
 

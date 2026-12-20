@@ -523,6 +523,10 @@
                             <i class="fa-solid fa-percent w-4 text-center text-xs"></i>
                             <span>Tax Planner</span>
                         </a>
+                        <a href="{{ url_for('analysis.company_merger') }}" class="flex items-center space-x-3 px-3 py-2 rounded-xl text-sm font-medium transition-all {% if request.endpoint == 'analysis.company_merger' %}bg-indigo-600/90 text-white shadow-sm font-semibold{% else %}text-slate-400 hover:text-slate-200 hover:bg-slate-800/50{% endif %}">
+                            <i class="fa-solid fa-code-merge w-4 text-center text-xs text-purple-400"></i>
+                            <span>Company Merger</span>
+                        </a>
                         <a href="{{ url_for('assets.bulk_update') }}" class="flex items-center space-x-3 px-3 py-2 rounded-xl text-sm font-medium transition-all {% if request.endpoint == 'assets.bulk_update' %}bg-indigo-600/90 text-white shadow-sm font-semibold{% else %}text-slate-400 hover:text-slate-200 hover:bg-slate-800/50{% endif %}">
                             <i class="fa-solid fa-pen-to-square w-4 text-center text-xs"></i>
                             <span>Bulk CMP Update</span>

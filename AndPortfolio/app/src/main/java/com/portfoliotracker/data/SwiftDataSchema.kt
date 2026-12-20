@@ -265,8 +265,25 @@ object SwiftDataSchema {
             entId = 14,
             entityName = "User",
             tableName = "ZUSER",
-            createSql = "CREATE TABLE IF NOT EXISTS ZUSER ( Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, Z_OPT INTEGER, ZPASSWORDHASH VARCHAR, ZUSERNAME VARCHAR, ZTAXSLABRATERAW FLOAT )",
-            requiredColumns = listOf("ZPASSWORDHASH" to "VARCHAR", "ZUSERNAME" to "VARCHAR", "ZTAXSLABRATERAW" to "FLOAT")
+            createSql = """
+                CREATE TABLE IF NOT EXISTS ZUSER (
+                    Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, Z_OPT INTEGER,
+                    ZPASSWORDHASH VARCHAR, ZUSERNAME VARCHAR, ZTAXSLABRATERAW FLOAT,
+                    ZBIRTHDATERAW VARCHAR, ZFIGOALRAW FLOAT, ZFIMONTHLYSIPRAW FLOAT,
+                    ZFIRETURNRATERAW FLOAT, ZFIINFLATIONRATERAW FLOAT, ZFISWRRAW FLOAT
+                )
+            """.trimIndent(),
+            requiredColumns = listOf(
+                "ZPASSWORDHASH" to "VARCHAR",
+                "ZUSERNAME" to "VARCHAR",
+                "ZTAXSLABRATERAW" to "FLOAT",
+                "ZBIRTHDATERAW" to "VARCHAR",
+                "ZFIGOALRAW" to "FLOAT",
+                "ZFIMONTHLYSIPRAW" to "FLOAT",
+                "ZFIRETURNRATERAW" to "FLOAT",
+                "ZFIINFLATIONRATERAW" to "FLOAT",
+                "ZFISWRRAW" to "FLOAT"
+            )
         ),
         EntitySpec(
             entId = 15,

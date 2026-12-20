@@ -101,6 +101,8 @@ def user_settings():
     if request.method == 'POST':
         username = request.form.get('username', 'Portfolio User').strip()
         slab_rate = float(request.form.get('tax_slab_rate', 0.30) or 0.30)
+        if slab_rate > 1.0:
+            slab_rate = slab_rate / 100.0
         birth_date = request.form.get('birth_date', '').strip() or None
         UserRepository.create_or_update(username, slab_rate, birth_date)
         flash("User settings saved.", "success")

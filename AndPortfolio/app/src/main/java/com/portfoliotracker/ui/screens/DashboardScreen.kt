@@ -205,8 +205,8 @@ fun DashboardScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        contentPadding = PaddingValues(20.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         if (driftedCategories.isNotEmpty()) {
             item {
@@ -244,9 +244,10 @@ fun DashboardScreen(
                 Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         "₹${totalValue.formattedCompact(dashboardCurrency)}",
-                        fontSize = 30.sp,
+                        fontSize = 32.sp,
                         fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1
                     )
                     Text(
                         "(₹${totalValue.formattedComma()})",
@@ -330,7 +331,7 @@ fun DashboardScreen(
                     Spacer(Modifier.height(10.dp))
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                     Spacer(Modifier.height(12.dp))
-                    PieChartView(slices = allocations)
+                    PieChartView(slices = allocations, modifier = Modifier.defaultMinSize(minHeight = 200.dp))
                 }
             }
         }

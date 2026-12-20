@@ -6,6 +6,7 @@ import com.portfoliotracker.data.*
 import com.portfoliotracker.data.SwiftDataSqliteStore.Companion.putBool
 import com.portfoliotracker.data.SwiftDataSqliteStore.Companion.putTimestamp
 import com.portfoliotracker.data.SwiftDataSqliteStore.Companion.putUuid
+import com.portfoliotracker.domain.Formatters.formattedPlain
 import java.math.BigDecimal
 import java.util.Locale
 import java.util.UUID
@@ -53,6 +54,35 @@ class PortfolioService(
         }
     }
 
+    fun updateUserFISettings(
+        birthDateIso: String,
+        targetGoal: Double,
+        monthlySIP: Double,
+        returnRate: Double,
+        inflationRate: Double,
+        safeWithdrawalRate: Double
+    ) {
+        val existing = store.state.value.users.firstOrNull()
+        val cv = ContentValues().apply {
+            put("ZBIRTHDATERAW", birthDateIso)
+            put("ZFIGOALRAW", targetGoal)
+            put("ZFIMONTHLYSIPRAW", monthlySIP)
+            put("ZFIRETURNRATERAW", returnRate)
+            put("ZFIINFLATIONRATERAW", inflationRate)
+            put("ZFISWRRAW", safeWithdrawalRate)
+        }
+        store.inTransaction { db ->
+            if (existing != null) {
+                store.updateRow(db, "ZUSER", existing.pk, cv)
+            } else {
+                cv.put("ZUSERNAME", "Portfolio User")
+                cv.put("ZPASSWORDHASH", "dummy")
+                cv.put("ZTAXSLABRATERAW", 0.30)
+                store.insertRow(db, "User", "ZUSER", cv)
+            }
+        }
+    }
+
     // MARK: - Currencies
 
     fun saveCurrency(existingPk: Long?, code: String, exchangeRate: Double, isDefault: Boolean) {
@@ -87,6 +117,14 @@ class PortfolioService(
         store.inTransaction { db ->
             store.deleteRow(db, "ZCURRENCY", currencyPk)
             normalizeDefaultCurrenciesLocked(db)
+        }
+    }
+
+    fun normalizeDefaultCurrencies() {
+        val list = store.state.value.currencies
+        val defaults = list.count { it.isDefault }
+        if (list.isNotEmpty() && defaults != 1) {
+            store.inTransaction { db -> normalizeDefaultCurrenciesLocked(db) }
         }
     }
 
@@ -147,7 +185,7 @@ class PortfolioService(
                 putBool("ZISINDIVIDUALEQUITY", resolvedIsEquity)
                 putBool("ZISBANK", isBank)
                 put("ZLTCGTHRESHOLDMONTHS", ltcgThresholdMonths)
-                put("ZPASSIVETRANSACTIONTYPESRAW", passiveTransactionTypes.joinToString("|||"))
+                put("ZPASSIVETRANSACTIONTYPESRAW", serializePassiveTypes(passiveTransactionTypes))
                 if (existingPk == null) {
                     putBool("ZCONVERTTOINR", true)
                     put("ZTARGETALLOCATION", 0.0)
@@ -178,9 +216,14 @@ class PortfolioService(
     fun updateCategoryPassiveTypes(categoryPk: Long, types: Set<String>) {
         store.inTransaction { db ->
             store.updateRow(db, "ZCATEGORY", categoryPk, ContentValues().apply {
-                put("ZPASSIVETRANSACTIONTYPESRAW", types.joinToString("|||"))
+                put("ZPASSIVETRANSACTIONTYPESRAW", serializePassiveTypes(types))
             })
         }
+    }
+
+    private fun serializePassiveTypes(types: Set<String>): String {
+        val cleaned = types.map { it.trim().uppercase(Locale.US) }.filter { it.isNotEmpty() }.sorted()
+        return if (cleaned.isEmpty()) PortfolioMetrics.EMPTY_PASSIVE_TYPES_SENTINEL else cleaned.joinToString("|||")
     }
 
     fun updateCategoryCmpConfig(categoryPk: Long, config: CategoryCmpConfig) {
@@ -725,6 +768,200 @@ class PortfolioService(
         }
     }
 
+    fun executeCompanyMerger(request: CompanyMergerRequest): CompanyMergerResult {
+        require(request.sourceShares > 0.0 && request.targetShares > 0.0) {
+            "Source and target share counts must both be greater than zero."
+        }
+        val state = store.state.value
+        val src = request.sourceAsset
+        val cat = state.categoryFor(src)
+        val hType = src.holdingType(cat)
+        val cutoff = Formatters.endOfDayMillis(request.mergerDateMillis)
+        val allSourceTxs = state.transactionsForAsset(src.pk)
+        val affectedTxs = allSourceTxs.filter { it.dateMillis <= cutoff }
+        val remainingTxs = allSourceTxs.filter { it.dateMillis > cutoff }
+
+        require(affectedTxs.isNotEmpty()) {
+            "The source company has no transactions on or before the merger date."
+        }
+
+        val ratio = request.targetShares / request.sourceShares
+        val ratioText = "${request.sourceShares.formattedPlain()}:${request.targetShares.formattedPlain()}"
+        val dateText = Formatters.formatDateAbbreviated(request.mergerDateMillis)
+        val sourceUnitsBeforeMerge = kotlin.math.max(0.0, PortfolioMetrics.totalUnits(affectedTxs))
+        val rawTargetUnitsReceived = sourceUnitsBeforeMerge * ratio
+        val wholeTargetUnits = kotlin.math.floor(rawTargetUnitsReceived + 0.0000001)
+        val fractionalRemainder = kotlin.math.max(0.0, rawTargetUnitsReceived - wholeTargetUnits)
+
+        val srcNotes = state.notesForAsset(src.pk)
+        val srcReminders = state.remindersForAsset(src.pk)
+
+        return store.inTransaction { db ->
+            val now = System.currentTimeMillis()
+            val targetPk: Long
+            val targetName: String
+            var targetPrice: Double
+            val existingAliases: List<String>
+
+            when (request.targetMode) {
+                MergerTargetMode.EXISTING -> {
+                    val tgt = request.existingTargetAsset ?: throw IllegalArgumentException("Please select a target company.")
+                    require(tgt.pk != src.pk) { "Source and target companies must be different." }
+                    targetPk = tgt.pk
+                    targetName = tgt.name
+                    targetPrice = tgt.currentPrice
+                    existingAliases = tgt.aliases
+                }
+                MergerTargetMode.CREATE_NEW -> {
+                    val cleanName = request.newTargetName.trim()
+                    require(cleanName.isNotEmpty()) { "Please enter a name for the new merged company." }
+                    val targetCat = request.newTargetCategory ?: cat
+                    targetPrice = kotlin.math.max(0.0, request.newTargetPrice)
+                    targetName = cleanName
+                    existingAliases = emptyList()
+                    targetPk = store.insertRow(db, "Asset", "ZASSET", ContentValues().apply {
+                        put("ZNAME", cleanName)
+                        if (targetCat != null) put("ZCATEGORY", targetCat.pk) else putNull("ZCATEGORY")
+                        if (src.subCategoryPk != null) put("ZSUBCATEGORY", src.subCategoryPk) else putNull("ZSUBCATEGORY")
+                        put("ZHOLDINGTYPERAW", hType.rawValue)
+                        put("ZTICKERRAW", request.newTargetTicker.trim().uppercase(Locale.US))
+                        put("ZEXTERNALCMPSYMBOLRAW", "")
+                        put("ZINSTITUTIONNAMERAW", "")
+                        put("ZCURRENTPRICE", targetPrice)
+                        put("ZTAXCOUNTRYRAW", src.taxCountry(cat).rawValue)
+                        put("ZTAXASSETTYPERAW", src.taxAssetType.rawValue)
+                        put("ZTARGETALLOCATIONRAW", 0.0)
+                        putBool("ZISCOMPLETEDRAW", false)
+                        putTimestamp("ZLASTUPDATEDDATERAW", now)
+                    })
+                }
+            }
+
+            for (tx in affectedTxs) {
+                val cv = ContentValues().apply {
+                    put("ZASSET", targetPk)
+                    if (tx.type != TransactionType.DIVIDEND && tx.config(hType).isUnitBased) {
+                        put("ZUNITS", tx.units * ratio)
+                        put("ZPRICEPERUNIT", tx.pricePerUnit / ratio)
+                    }
+                    if (request.appendAuditNoteToTransactions) {
+                        val tag = "[Merged ${src.name} → $targetName @ $ratioText on $dateText]"
+                        val existingNote = tx.notes?.trim().orEmpty()
+                        val updatedNote = when {
+                            existingNote.isEmpty() -> tag
+                            existingNote.contains(tag) -> existingNote
+                            else -> "$existingNote • $tag"
+                        }
+                        put("ZNOTES", updatedNote)
+                    }
+                }
+                store.updateRow(db, "ZASSETTRANSACTION", tx.pk, cv)
+            }
+
+            var recordedCashInLieu = 0.0
+            if (request.fractionalHandling == FractionalShareHandling.ROUND_DOWN_CASH_IN_LIEU && fractionalRemainder > 0.000001) {
+                val cashTotal = if (request.cashInLieuAmount > 0.0) {
+                    request.cashInLieuAmount
+                } else {
+                    fractionalRemainder * targetPrice
+                }
+                val salePricePerUnit = if (fractionalRemainder > 0.0) cashTotal / fractionalRemainder else targetPrice
+                store.insertRow(db, "AssetTransaction", "ZASSETTRANSACTION", ContentValues().apply {
+                    put("ZTYPE", TransactionType.SELL.rawValue)
+                    put("ZRAWTYPERAW", "SELL")
+                    put("ZUNITS", fractionalRemainder)
+                    put("ZPRICEPERUNIT", salePricePerUnit)
+                    putTimestamp("ZDATE", request.mergerDateMillis)
+                    putTimestamp("ZCREATEDAT", now)
+                    put("ZASSET", targetPk)
+                    put("ZNOTES", "Cash-in-lieu for fractional shares from ${src.name} → $targetName merger ($ratioText)")
+                    putNull("ZBROKER")
+                    putNull("ZINREXCHANGERATE")
+                    putNull("ZISREINVESTED")
+                    putNull("ZREINVESTEDINTOASSETNAME")
+                })
+                recordedCashInLieu = cashTotal
+            }
+
+            var migratedNotesCount = 0
+            var migratedRemindersCount = 0
+            if (request.migrateNotesAndReminders) {
+                for (note in srcNotes) {
+                    store.updateRow(db, "ZASSETNOTE", note.pk, ContentValues().apply { put("ZASSET", targetPk) })
+                    migratedNotesCount++
+                }
+                for (rem in srcReminders) {
+                    store.updateRow(db, "ZASSETREMINDER", rem.pk, ContentValues().apply { put("ZASSET", targetPk) })
+                    migratedRemindersCount++
+                }
+            }
+
+            if (request.addSourceAsAlias) {
+                val mergedAliases = (existingAliases + listOf(src.name, src.tickerRaw) + src.aliases)
+                    .map { it?.trim().orEmpty() }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+                store.updateRow(db, "ZASSET", targetPk, ContentValues().apply {
+                    put("ZALIASESRAW", mergedAliases.joinToString("|||"))
+                    putTimestamp("ZLASTUPDATEDDATERAW", now)
+                })
+            } else {
+                store.updateRow(db, "ZASSET", targetPk, ContentValues().apply {
+                    putTimestamp("ZLASTUPDATEDDATERAW", now)
+                })
+            }
+
+            if (request.createMergerSummaryNote) {
+                val finalUnitsText = if (request.fractionalHandling == FractionalShareHandling.ROUND_DOWN_CASH_IN_LIEU && fractionalRemainder > 0.000001) {
+                    "${String.format(Locale.US, "%.0f", wholeTargetUnits)} whole shares (cash-in-lieu: ${String.format(Locale.US, "%.2f", recordedCashInLieu)} for ${String.format(Locale.US, "%.4f", fractionalRemainder)} fractional)"
+                } else {
+                    "${String.format(Locale.US, "%.4f", rawTargetUnitsReceived)} shares"
+                }
+                val summaryBody = buildString {
+                    appendLine("Merged ${src.name} into $targetName on $dateText.")
+                    appendLine("• Swap Ratio: $ratioText (${String.format(Locale.US, "%.4f", ratio)}x)")
+                    appendLine("• Transactions Moved: ${affectedTxs.size}")
+                    appendLine("• Source Units Merged: ${String.format(Locale.US, "%.4f", sourceUnitsBeforeMerge)}")
+                    appendLine("• Target Units Received: $finalUnitsText")
+                    append("• Migrated Notes: $migratedNotesCount, Reminders: $migratedRemindersCount")
+                }
+                store.insertRow(db, "AssetNote", "ZASSETNOTE", ContentValues().apply {
+                    put("ZTITLE", "Company Merger: ${src.name} → $targetName")
+                    put("ZNOTEDESCRIPTION", summaryBody)
+                    putTimestamp("ZDATE", request.mergerDateMillis)
+                    putTimestamp("ZCREATEDAT", now)
+                    put("ZASSET", targetPk)
+                })
+            }
+
+            var sourceDeleted = false
+            if (request.deleteSourceIfEmpty && remainingTxs.isEmpty()) {
+                deleteAssetCascadeLocked(db, src.pk)
+                sourceDeleted = true
+            } else if (remainingTxs.isEmpty()) {
+                store.updateRow(db, "ZASSET", src.pk, ContentValues().apply {
+                    putBool("ZISCOMPLETEDRAW", true)
+                })
+            }
+
+            val summaryMsg = if (sourceDeleted) {
+                "Merged ${src.name} into $targetName (${affectedTxs.size} txs moved) and removed ${src.name}."
+            } else {
+                "Merged ${src.name} into $targetName (${affectedTxs.size} txs moved)."
+            }
+            CompanyMergerResult(
+                targetAssetPk = targetPk,
+                targetAssetName = targetName,
+                mergedTransactionsCount = affectedTxs.size,
+                migratedNotesCount = migratedNotesCount,
+                migratedRemindersCount = migratedRemindersCount,
+                sourceDeleted = sourceDeleted,
+                cashInLieuRecorded = recordedCashInLieu,
+                summaryMessage = summaryMsg
+            )
+        }
+    }
+
     fun executeAssetMerger(sourcePk: Long, targetPk: Long, mergerDateMillis: Long, ratio: Double, deleteSourceIfEmpty: Boolean) {
         val state = store.state.value
         val source = state.assetsByPk[sourcePk] ?: return
@@ -752,11 +989,12 @@ class PortfolioService(
 
     // MARK: - Portfolio Snapshots
 
-    fun takePortfolioSnapshot(dateMillis: Long, note: String?) {
-        val state = store.state.value
-        data class AssetSnapDraft(val name: String, val units: Double, val price: Double, val inv: Double, val curr: Double, val invInr: Double, val currInr: Double)
-        data class CatSnapDraft(val name: String, val currencyCode: String, val inv: Double, val curr: Double, val rate: Double, val invInr: Double, val currInr: Double, val assets: List<AssetSnapDraft>)
+    private data class AssetSnapDraft(val name: String, val units: Double, val price: Double, val inv: Double, val curr: Double, val invInr: Double, val currInr: Double)
+    private data class CatSnapDraft(val name: String, val currencyCode: String, val inv: Double, val curr: Double, val rate: Double, val invInr: Double, val currInr: Double, val assets: List<AssetSnapDraft>)
 
+    private fun buildSnapshotDrafts(dateMillis: Long): Triple<Double, Double, List<CatSnapDraft>> {
+        val state = store.state.value
+        val cutoff = Formatters.endOfDayMillis(dateMillis)
         val catDrafts = mutableListOf<CatSnapDraft>()
         var totalValInr = 0.0
         var totalInvInr = 0.0
@@ -767,30 +1005,39 @@ class PortfolioService(
             var cInv = 0.0; var cCurr = 0.0; var cInvInr = 0.0; var cCurrInr = 0.0
             val aDrafts = mutableListOf<AssetSnapDraft>()
             for (asset in assetsInCat) {
-                val txs = state.transactionsForAsset(asset.pk)
+                val txs = state.transactionsForAsset(asset.pk).filter { it.dateMillis <= cutoff }
                 if (PortfolioMetrics.isSoldOff(asset, cat, txs)) continue
+                val hType = asset.holdingType(cat)
                 val units = PortfolioMetrics.totalUnits(asset, cat, txs)
                 if (units <= 0) continue
                 val inv = PortfolioMetrics.investedValue(asset, cat, txs)
                 val curr = PortfolioMetrics.currentValue(asset, cat, txs)
                 val invInr = PortfolioMetrics.investedValueInINR(asset, cat, txs, rate)
                 val currInr = PortfolioMetrics.currentValueInINR(asset, cat, txs, rate)
+                val snapPrice = if (hType.isNonUnitized) curr else asset.currentPrice
                 cInv += inv; cCurr += curr; cInvInr += invInr; cCurrInr += currInr
-                aDrafts.add(AssetSnapDraft(asset.name, units, asset.currentPrice, inv, curr, invInr, currInr))
+                aDrafts.add(AssetSnapDraft(asset.name, units, snapPrice, inv, curr, invInr, currInr))
             }
             if (cat.isBankCategory) {
-                for (bank in state.bankAccountsForCategory(cat.pk).filter { it.status != BankAccountStatus.ARCHIVED }) {
-                    val bal = BankingCalculator.accountBalance(bank, state.transactionsForBankAccount(bank.pk)).toDouble()
-                    val fds = state.fixedDepositsForAccount(bank.pk).filter { it.status.isOpen }
-                    val fdVal = fds.sumOf { BankingCalculator.currentFDValue(it, state.interestTransactionsForFD(it.pk)).toDouble() }
-                    val fdPrin = fds.sumOf { it.principalAmount.toDouble() }
+                val bankAssets = mutableListOf<AssetSnapDraft>()
+                for (bank in state.bankAccountsForCategory(cat.pk).filter { it.status != BankAccountStatus.ARCHIVED && it.openingBalanceDateMillis <= cutoff }) {
+                    val bal = BankingCalculator.accountBalance(bank, state.transactionsForBankAccount(bank.pk), cutoff).toDouble()
                     val ccOut = state.creditCardsForAccount(bank.pk).filter { it.status != CreditCardStatus.CLOSED }
-                        .sumOf { BankingCalculator.outstandingBalance(it, state.transactionsForCreditCard(it.pk)).toDouble() }
-                    val inv = bal + fdPrin - ccOut
-                    val curr = bal + fdVal - ccOut
-                    cInv += inv; cCurr += curr; cInvInr += inv; cCurrInr += curr
-                    aDrafts.add(AssetSnapDraft(state.displayTitleFor(bank), 1.0, curr, inv, curr, inv, curr))
+                        .sumOf { BankingCalculator.outstandingBalance(it, state.transactionsForCreditCard(it.pk), cutoff).toDouble() }
+                    val netBank = bal - ccOut
+                    cInv += netBank; cCurr += netBank; cInvInr += netBank; cCurrInr += netBank
+                    bankAssets.add(AssetSnapDraft(state.displayTitleFor(bank), 1.0, netBank, netBank, netBank, netBank, netBank))
+                    val fds = state.fixedDepositsForAccount(bank.pk).filter { fd ->
+                        fd.bookingDateMillis <= cutoff && (fd.status.isOpen || (fd.closedAtMillis != null && fd.closedAtMillis > cutoff))
+                    }
+                    for (fd in fds) {
+                        val fdVal = BankingCalculator.currentFDValue(fd, state.interestTransactionsForFD(fd.pk), cutoff).toDouble()
+                        val fdPrin = fd.principalAmount.toDouble()
+                        cInv += fdPrin; cCurr += fdVal; cInvInr += fdPrin; cCurrInr += fdVal
+                        bankAssets.add(AssetSnapDraft("${state.bankNameFor(bank)} FD (${fd.fdNumber ?: fd.fdName.takeIf { it.isNotBlank() } ?: "FD"})", 1.0, fdVal, fdPrin, fdVal, fdPrin, fdVal))
+                    }
                 }
+                aDrafts.addAll(bankAssets)
             }
             if (aDrafts.isNotEmpty() || cCurrInr > 0) {
                 totalValInr += cCurrInr; totalInvInr += cInvInr
@@ -798,16 +1045,16 @@ class PortfolioService(
             }
         }
 
-        // Uncategorized assets
         val uncatAssets = state.assets.filter { it.categoryPk == null }
         val uncatDrafts = uncatAssets.mapNotNull { asset ->
-            val txs = state.transactionsForAsset(asset.pk)
+            val txs = state.transactionsForAsset(asset.pk).filter { it.dateMillis <= cutoff }
             if (PortfolioMetrics.isSoldOff(asset, null, txs)) return@mapNotNull null
             val units = PortfolioMetrics.totalUnits(asset, null, txs)
             if (units <= 0) return@mapNotNull null
             val inv = PortfolioMetrics.investedValue(asset, null, txs)
             val curr = PortfolioMetrics.currentValue(asset, null, txs)
-            AssetSnapDraft(asset.name, units, asset.currentPrice, inv, curr, inv, curr)
+            val snapPrice = if (asset.holdingType(null).isNonUnitized) curr else asset.currentPrice
+            AssetSnapDraft(asset.name, units, snapPrice, inv, curr, inv, curr)
         }
         if (uncatDrafts.isNotEmpty()) {
             val inv = uncatDrafts.sumOf { it.inv }
@@ -816,26 +1063,49 @@ class PortfolioService(
             catDrafts.add(CatSnapDraft("Uncategorized", "INR", inv, curr, 1.0, inv, curr, uncatDrafts))
         }
 
-        // Standalone bank accounts not linked to a bank category
         val linkedBankCatPks = state.categories.filter { it.isBankCategory }.map { it.pk }.toSet()
-        val standaloneBanks = state.bankAccounts.filter { it.status != BankAccountStatus.ARCHIVED && (it.categoryPk == null || !linkedBankCatPks.contains(it.categoryPk)) }
+        val standaloneBanks = state.bankAccounts.filter {
+            it.status != BankAccountStatus.ARCHIVED && it.openingBalanceDateMillis <= cutoff &&
+                (it.categoryPk == null || !linkedBankCatPks.contains(it.categoryPk))
+        }
         if (standaloneBanks.isNotEmpty()) {
             val bankDrafts = standaloneBanks.map { bank ->
-                val bal = BankingCalculator.accountBalance(bank, state.transactionsForBankAccount(bank.pk)).toDouble()
-                val fds = state.fixedDepositsForAccount(bank.pk).filter { it.status.isOpen }
-                val fdVal = fds.sumOf { BankingCalculator.currentFDValue(it, state.interestTransactionsForFD(it.pk)).toDouble() }
-                val fdPrin = fds.sumOf { it.principalAmount.toDouble() }
+                val bal = BankingCalculator.accountBalance(bank, state.transactionsForBankAccount(bank.pk), cutoff).toDouble()
                 val ccOut = state.creditCardsForAccount(bank.pk).filter { it.status != CreditCardStatus.CLOSED }
-                    .sumOf { BankingCalculator.outstandingBalance(it, state.transactionsForCreditCard(it.pk)).toDouble() }
-                val inv = bal + fdPrin - ccOut
-                val curr = bal + fdVal - ccOut
-                AssetSnapDraft(state.displayTitleFor(bank), 1.0, curr, inv, curr, inv, curr)
+                    .sumOf { BankingCalculator.outstandingBalance(it, state.transactionsForCreditCard(it.pk), cutoff).toDouble() }
+                val net = bal - ccOut
+                AssetSnapDraft(state.displayTitleFor(bank), 1.0, net, net, net, net, net)
             }
             val inv = bankDrafts.sumOf { it.inv }
             val curr = bankDrafts.sumOf { it.curr }
             totalValInr += curr; totalInvInr += inv
-            catDrafts.add(CatSnapDraft("Banking & Deposits", "INR", inv, curr, 1.0, inv, curr, bankDrafts))
+            catDrafts.add(CatSnapDraft("Bank Accounts", "INR", inv, curr, 1.0, inv, curr, bankDrafts))
+
+            val fdDrafts = mutableListOf<AssetSnapDraft>()
+            for (bank in standaloneBanks) {
+                val fds = state.fixedDepositsForAccount(bank.pk).filter { fd ->
+                    fd.bookingDateMillis <= cutoff && (fd.status.isOpen || (fd.closedAtMillis != null && fd.closedAtMillis > cutoff))
+                }
+                for (fd in fds) {
+                    val fdVal = BankingCalculator.currentFDValue(fd, state.interestTransactionsForFD(fd.pk), cutoff).toDouble()
+                    val fdPrin = fd.principalAmount.toDouble()
+                    fdDrafts.add(AssetSnapDraft("${state.bankNameFor(bank)} - ${fd.fdName.takeIf { it.isNotBlank() } ?: fd.fdNumber ?: "FD"}", 1.0, fdVal, fdPrin, fdVal, fdPrin, fdVal))
+                }
+            }
+            if (fdDrafts.isNotEmpty()) {
+                val fdInv = fdDrafts.sumOf { it.inv }
+                val fdCurr = fdDrafts.sumOf { it.curr }
+                totalValInr += fdCurr; totalInvInr += fdInv
+                catDrafts.add(CatSnapDraft("Fixed Deposits", "INR", fdInv, fdCurr, 1.0, fdInv, fdCurr, fdDrafts))
+            }
         }
+        return Triple(totalValInr, totalInvInr, catDrafts)
+    }
+
+    fun previewSnapshotValueINR(dateMillis: Long): Double = buildSnapshotDrafts(dateMillis).first
+
+    fun takePortfolioSnapshot(dateMillis: Long, note: String?) {
+        val (totalValInr, totalInvInr, catDrafts) = buildSnapshotDrafts(dateMillis)
 
         store.inTransaction { db ->
             val pPk = store.insertRow(db, "PortfolioSnapshot", "ZPORTFOLIOSNAPSHOT", ContentValues().apply {

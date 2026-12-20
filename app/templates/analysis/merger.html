@@ -1,0 +1,261 @@
+{% extends "base.html" %}
+{% block title %}Company Merger – Portfolio Tracker{% endblock %}
+
+{% block content %}
+<div class="max-w-4xl mx-auto space-y-6">
+    <div>
+        <span class="text-xs font-bold uppercase tracking-wider text-purple-400">Corporate Actions</span>
+        <h1 class="text-2xl font-bold text-white mt-0.5">Company Merger</h1>
+        <p class="text-sm text-slate-400 mt-1">Merge one company into another (e.g. REC → PFC) with swap ratio, notes, &amp; cash-in-lieu while preserving buy dates and cost basis.</p>
+    </div>
+
+    <form method="POST" action="{{ url_for('analysis.company_merger') }}" id="mergerForm" class="space-y-5" onsubmit="return confirmMergerSubmit()">
+        <!-- Flow Banner -->
+        <div class="bg-slate-800/70 border border-slate-700/60 rounded-2xl p-4 flex items-center justify-between gap-4">
+            <div class="flex-1 text-center">
+                <div id="bannerSourceName" class="text-sm font-bold text-white">Source (e.g. REC)</div>
+                <div id="bannerSourceSub" class="text-xs text-slate-400">Merging out</div>
+            </div>
+            <div class="w-10 h-10 rounded-full bg-indigo-600/20 border border-indigo-500/40 flex items-center justify-center text-indigo-400">
+                <i class="fa-solid fa-arrow-right"></i>
+            </div>
+            <div class="flex-1 text-center">
+                <div id="bannerTargetName" class="text-sm font-bold text-indigo-400">Target (e.g. PFC)</div>
+                <div id="bannerTargetSub" class="text-xs text-slate-400">Surviving company</div>
+            </div>
+        </div>
+
+        <!-- Companies Card -->
+        <div class="bg-slate-800/60 border border-slate-700/60 rounded-2xl p-5 space-y-4">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400">Companies</h2>
+            <div>
+                <label class="block text-xs font-semibold text-slate-300 mb-1.5">Source Company (Merging Out)</label>
+                <select name="source_asset_id" id="sourceAssetSelect" required class="w-full px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                    <option value="">Select Source Company...</option>
+                    {% for a in assets %}
+                    <option value="{{ a.id }}" data-name="{{ a.name }}" data-cat="{{ a.category_id or '' }}">{{ a.name }}{% if a.ticker %} ({{ a.ticker }}){% endif %}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2 p-1 bg-slate-900 rounded-xl border border-slate-700/60">
+                <button type="button" id="modeExistingBtn" onclick="setTargetMode('existing')" class="py-2 rounded-lg text-xs font-bold bg-indigo-600 text-white">Existing Asset</button>
+                <button type="button" id="modeCreateBtn" onclick="setTargetMode('createNew')" class="py-2 rounded-lg text-xs font-bold text-slate-400 hover:text-white">New Company</button>
+                <input type="hidden" name="target_mode" id="targetModeInput" value="existing">
+            </div>
+
+            <div id="existingTargetSection">
+                <label class="block text-xs font-semibold text-slate-300 mb-1.5">Target Company (Surviving)</label>
+                <select name="target_asset_id" id="targetAssetSelect" class="w-full px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                    <option value="">Select Target Company...</option>
+                    {% for a in assets %}
+                    <option value="{{ a.id }}" data-name="{{ a.name }}">{{ a.name }}{% if a.ticker %} ({{ a.ticker }}){% endif %}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div id="createTargetSection" class="hidden space-y-3">
+                <input type="text" name="new_target_name" id="newTargetName" placeholder="New Company Name (e.g. PFC)" class="w-full px-3 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                <div class="grid grid-cols-2 gap-3">
+                    <input type="text" name="new_target_ticker" id="newTargetTicker" placeholder="Ticker (Optional)" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white uppercase">
+                    <input type="number" step="0.01" name="new_target_price" id="newTargetPrice" placeholder="CMP (Optional)" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-300 mb-1">Category</label>
+                    <select name="new_target_category_id" id="newTargetCategoryId" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                        <option value="">Same as Source</option>
+                        {% for c in categories %}
+                        <option value="{{ c.id }}">{{ c.name }} ({{ c.currency_code }})</option>
+                        {% endfor %}
+                    </select>
+                </div>
+            </div>
+        </div>
+
+        <!-- Swap Ratio & Date -->
+        <div class="bg-slate-800/60 border border-slate-700/60 rounded-2xl p-5 space-y-4">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400">Swap Ratio &amp; Date</h2>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div>
+                    <label class="block text-xs font-semibold text-slate-300 mb-1">Effective Merger Date</label>
+                    <input type="date" name="merger_date" id="mergerDate" value="{{ today_iso }}" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-300 mb-1">Source Shares</label>
+                    <input type="number" step="any" min="0.0001" name="source_shares" id="sourceShares" value="1" required class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+                <div>
+                    <label class="block text-xs font-semibold text-slate-300 mb-1">Target Shares</label>
+                    <input type="number" step="any" min="0.0001" name="target_shares" id="targetShares" value="1" required class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+            </div>
+            <div class="flex flex-wrap gap-2">
+                <button type="button" onclick="applyRatioPreset('1', '1')" class="px-3 py-1 rounded-full bg-slate-900 border border-slate-700 text-xs font-bold text-slate-300 hover:border-indigo-500">1 : 1</button>
+                <button type="button" onclick="applyRatioPreset('1', '0.5')" class="px-3 py-1 rounded-full bg-slate-900 border border-slate-700 text-xs font-bold text-slate-300 hover:border-indigo-500">1 : 0.5</button>
+                <button type="button" onclick="applyRatioPreset('10', '6')" class="px-3 py-1 rounded-full bg-slate-900 border border-slate-700 text-xs font-bold text-slate-300 hover:border-indigo-500">10 : 6</button>
+                <button type="button" onclick="applyRatioPreset('1', '1.68')" class="px-3 py-1 rounded-full bg-slate-900 border border-slate-700 text-xs font-bold text-slate-300 hover:border-indigo-500">1 : 1.68</button>
+            </div>
+            <div class="pt-2 border-t border-slate-700/60 space-y-2">
+                <label class="block text-xs font-semibold text-slate-300">Fractional Share Handling</label>
+                <select name="fractional_handling" id="fractionalHandling" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                    <option value="keepExact">Keep Exact</option>
+                    <option value="roundDownCashInLieu">Round Down + Cash</option>
+                </select>
+                <div id="cashInLieuRow" class="hidden">
+                    <input type="number" step="0.01" name="cash_in_lieu_amount" id="cashInLieuAmount" placeholder="Cash-in-lieu received (optional, defaults to CMP)" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                </div>
+            </div>
+        </div>
+
+        <!-- Migration & Cleanup -->
+        <div class="bg-slate-800/60 border border-slate-700/60 rounded-2xl p-5 space-y-2.5 text-sm">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400">Migration &amp; Cleanup</h2>
+            <label class="flex items-center justify-between py-1">
+                <span class="text-slate-200">Migrate Notes &amp; Reminders</span>
+                <input type="checkbox" name="migrate_notes_and_reminders" id="optMigrateNotes" checked class="w-4 h-4 accent-indigo-600">
+            </label>
+            <label class="flex items-center justify-between py-1">
+                <span class="text-slate-200">Save Source Name as Import Alias</span>
+                <input type="checkbox" name="add_source_as_alias" id="optAlias" checked class="w-4 h-4 accent-indigo-600">
+            </label>
+            <label class="flex items-center justify-between py-1">
+                <span class="text-slate-200">Tag Transactions with Merger Audit Note</span>
+                <input type="checkbox" name="append_audit_note_to_transactions" id="optAuditTag" checked class="w-4 h-4 accent-indigo-600">
+            </label>
+            <label class="flex items-center justify-between py-1">
+                <span class="text-slate-200">Create Summary Note on Target</span>
+                <input type="checkbox" name="create_merger_summary_note" id="optSummaryNote" checked class="w-4 h-4 accent-indigo-600">
+            </label>
+            <label class="flex items-center justify-between py-1">
+                <div>
+                    <div class="text-slate-200">Delete Source Asset if Empty</div>
+                    <div class="text-xs text-slate-400">Otherwise marks source as completed/archived.</div>
+                </div>
+                <input type="checkbox" name="delete_source_if_empty" id="optDeleteSrc" checked class="w-4 h-4 accent-indigo-600">
+            </label>
+        </div>
+
+        <!-- Live Preview -->
+        <div id="previewCard" class="hidden bg-slate-900 border border-indigo-500/30 rounded-2xl p-5 space-y-3">
+            <div class="flex items-center justify-between">
+                <h3 class="text-sm font-bold text-white"><i class="fa-solid fa-eye text-purple-400 mr-2"></i>Merger Preview</h3>
+                <span id="prevRatioBadge" class="px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 text-xs font-bold">1x</span>
+            </div>
+            <div id="prevMismatchAlert" class="hidden p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs"></div>
+            <div id="prevEmptyWarning" class="hidden text-xs text-amber-400 font-semibold">No transactions found on or before selected merger date.</div>
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                <div><span class="text-slate-400 block">TXS TO MOVE</span><strong id="prevTxs" class="text-white text-sm">0</strong></div>
+                <div><span class="text-slate-400 block">SOURCE UNITS</span><strong id="prevSrcUnits" class="text-white text-sm">0</strong></div>
+                <div><span class="text-slate-400 block">UNITS GAINED</span><strong id="prevGainUnits" class="text-emerald-400 text-sm">0</strong></div>
+                <div><span class="text-slate-400 block">COMBINED AVG</span><strong id="prevCombAvg" class="text-white text-sm">0</strong></div>
+            </div>
+            <div class="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs pt-2 border-t border-slate-800">
+                <div><span class="text-slate-400 block">COST BASIS MOVED</span><strong id="prevCost" class="text-white">0</strong></div>
+                <div><span class="text-slate-400 block">COMBINED UNITS</span><strong id="prevCombUnits" class="text-white">0</strong></div>
+                <div><span class="text-slate-400 block">CASH-IN-LIEU</span><strong id="prevCashLieu" class="text-emerald-400">0</strong></div>
+                <div><span class="text-slate-400 block">NOTES / REMINDERS</span><strong id="prevNotesRem" class="text-white">0 / 0</strong></div>
+            </div>
+        </div>
+
+        <button type="submit" id="executeBtn" disabled class="w-full py-3 rounded-xl bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 disabled:opacity-40 text-white font-bold text-sm shadow-lg transition">
+            Execute Company Merger
+        </button>
+    </form>
+</div>
+
+<script>
+function setTargetMode(mode) {
+    document.getElementById('targetModeInput').value = mode;
+    const isExisting = mode === 'existing';
+    document.getElementById('existingTargetSection').classList.toggle('hidden', !isExisting);
+    document.getElementById('createTargetSection').classList.toggle('hidden', isExisting);
+    document.getElementById('modeExistingBtn').className = isExisting ? 'py-2 rounded-lg text-xs font-bold bg-indigo-600 text-white' : 'py-2 rounded-lg text-xs font-bold text-slate-400 hover:text-white';
+    document.getElementById('modeCreateBtn').className = !isExisting ? 'py-2 rounded-lg text-xs font-bold bg-indigo-600 text-white' : 'py-2 rounded-lg text-xs font-bold text-slate-400 hover:text-white';
+    refreshMergerPreview();
+}
+
+function applyRatioPreset(src, tgt) {
+    document.getElementById('sourceShares').value = src;
+    document.getElementById('targetShares').value = tgt;
+    refreshMergerPreview();
+}
+
+async function refreshMergerPreview() {
+    const srcSel = document.getElementById('sourceAssetSelect');
+    const tgtSel = document.getElementById('targetAssetSelect');
+    const mode = document.getElementById('targetModeInput').value;
+    const srcOpt = srcSel.options[srcSel.selectedIndex];
+    const tgtOpt = tgtSel.options[tgtSel.selectedIndex];
+    document.getElementById('bannerSourceName').textContent = (srcOpt && srcOpt.dataset.name) ? srcOpt.dataset.name : 'Source (e.g. REC)';
+    document.getElementById('bannerTargetName').textContent = mode === 'existing'
+        ? ((tgtOpt && tgtOpt.dataset.name) ? tgtOpt.dataset.name : 'Target (e.g. PFC)')
+        : (document.getElementById('newTargetName').value.trim() || 'New Company');
+    document.getElementById('bannerTargetSub').textContent = mode === 'createNew' ? 'Will be created' : 'Surviving company';
+
+    const fracMode = document.getElementById('fractionalHandling').value;
+    document.getElementById('cashInLieuRow').classList.toggle('hidden', fracMode !== 'roundDownCashInLieu');
+
+    const payload = {
+        source_asset_id: srcSel.value,
+        target_mode: mode,
+        target_asset_id: tgtSel.value,
+        new_target_name: document.getElementById('newTargetName').value,
+        new_target_ticker: document.getElementById('newTargetTicker').value,
+        new_target_price: document.getElementById('newTargetPrice').value || 0,
+        new_target_category_id: document.getElementById('newTargetCategoryId').value || 0,
+        merger_date: document.getElementById('mergerDate').value,
+        source_shares: document.getElementById('sourceShares').value || 0,
+        target_shares: document.getElementById('targetShares').value || 0,
+        fractional_handling: fracMode,
+        cash_in_lieu_amount: document.getElementById('cashInLieuAmount').value || 0,
+        migrate_notes_and_reminders: document.getElementById('optMigrateNotes').checked
+    };
+    const res = await fetch('{{ url_for("analysis.company_merger_preview") }}', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    const p = data.preview;
+    const card = document.getElementById('previewCard');
+    const btn = document.getElementById('executeBtn');
+    if (!p) {
+        card.classList.add('hidden');
+        btn.disabled = true;
+        return;
+    }
+    card.classList.remove('hidden');
+    btn.disabled = !(p.affected_transactions_count > 0 && p.ratio > 0);
+    document.getElementById('prevRatioBadge').textContent = `${Number(p.ratio).toFixed(4)}x`;
+    document.getElementById('prevTxs').textContent = p.affected_transactions_count;
+    document.getElementById('prevSrcUnits').textContent = Number(p.source_units_to_merge).toFixed(4);
+    const gained = fracMode === 'roundDownCashInLieu' ? p.whole_target_units_received : p.raw_target_units_received;
+    document.getElementById('prevGainUnits').textContent = Number(gained).toFixed(4);
+    document.getElementById('prevCombAvg').textContent = `${p.target_currency_code} ${Number(p.combined_avg_buy_price).toFixed(2)}`;
+    document.getElementById('prevCost').textContent = `${p.source_currency_code} ${Number(p.source_cost_basis_to_merge).toFixed(2)}`;
+    document.getElementById('prevCombUnits').textContent = Number(p.combined_target_units).toFixed(4);
+    document.getElementById('prevCashLieu').textContent = `${p.target_currency_code} ${Number(p.estimated_cash_in_lieu).toFixed(2)}`;
+    document.getElementById('prevNotesRem').textContent = `${p.notes_to_migrate_count} / ${p.reminders_to_migrate_count}`;
+    const mm = document.getElementById('prevMismatchAlert');
+    if (p.has_currency_mismatch) {
+        mm.textContent = `Currency mismatch (${p.source_currency_code} → ${p.target_currency_code}). Verify the swap ratio accounts for FX conversion.`;
+        mm.classList.remove('hidden');
+    } else {
+        mm.classList.add('hidden');
+    }
+    document.getElementById('prevEmptyWarning').classList.toggle('hidden', p.affected_transactions_count > 0);
+}
+
+function confirmMergerSubmit() {
+    const srcName = document.getElementById('bannerSourceName').textContent;
+    const tgtName = document.getElementById('bannerTargetName').textContent;
+    return confirm(`Merge ${srcName} into ${tgtName}? Original purchase dates and cost basis will be preserved.`);
+}
+
+['sourceAssetSelect', 'targetAssetSelect', 'newTargetName', 'newTargetPrice', 'newTargetCategoryId', 'mergerDate', 'sourceShares', 'targetShares', 'fractionalHandling', 'cashInLieuAmount', 'optMigrateNotes'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('input', refreshMergerPreview);
+    if (el) el.addEventListener('change', refreshMergerPreview);
+});
+</script>
+{% endblock %}

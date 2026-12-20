@@ -1,7 +1,7 @@
 from flask import Blueprint, render_template, Response, current_app, send_file, request, flash, redirect, url_for
 from app.repositories.transaction_repository import TransactionRepository
 from app.repositories.asset_repository import AssetRepository
-from app.db import close_db, _MIGRATED_SIGNATURES
+from app.db import close_db, get_db, _MIGRATED_SIGNATURES
 import csv
 import io
 import os
@@ -47,6 +47,10 @@ def download_db():
     if not db_path or not os.path.exists(db_path):
         flash("Database file does not exist to export.", "danger")
         return redirect(url_for('export.index'))
+    try:
+        get_db().execute("PRAGMA wal_checkpoint(FULL);")
+    except Exception:
+        pass
     
     filename = os.path.basename(db_path) or "PortfolioTrackerBackup.db"
     return send_file(db_path, as_attachment=True, download_name=filename)
@@ -81,7 +85,11 @@ def import_db():
 
         # Ensure directory exists
         os.makedirs(os.path.dirname(db_path), exist_ok=True)
-        
+        for suffix in ("-wal", "-shm"):
+            sidecar = f"{db_path}{suffix}"
+            if os.path.exists(sidecar):
+                os.remove(sidecar)
+
         # Blindly replace database file contents
         with open(db_path, 'wb') as f:
             f.write(file_bytes)

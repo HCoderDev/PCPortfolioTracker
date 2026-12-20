@@ -461,9 +461,7 @@ object PortfolioMetrics {
             }
         }
 
-        val rebalancedVol = if (reinvestedSellVol > 0) {
-            if (buyVol > 0) min(buyVol, reinvestedSellVol) else reinvestedSellVol
-        } else 0.0
+        val rebalancedVol = reinvestedSellVol
         val newInflow = max(0.0, buyVol - reinvestedSellVol)
         val netCashFlow = newInflow - cashedOutSellVol
 
@@ -548,7 +546,7 @@ object PortfolioMetrics {
         transactions: List<AssetTransactionEntity>
     ): Int? {
         val last = lastInvestedTransaction(asset, category, transactions) ?: return null
-        return ((System.currentTimeMillis() - last.dateMillis) / 86_400_000L).toInt()
+        return Formatters.calendarDaysBetween(last.dateMillis, System.currentTimeMillis())
     }
 
     fun lastInvestedFormattedText(
@@ -661,7 +659,17 @@ object PortfolioMetrics {
         }
     }
 
-    fun allowedPassiveTransactionTypes(category: CategoryEntity, assets: List<AssetEntity>, transactions: List<AssetTransactionEntity>): List<Triple<String, String, String>> {
+    const val EMPTY_PASSIVE_TYPES_SENTINEL = "__NONE__"
+    private val KNOWN_DISTINCT_PASSIVE_TYPE_IDS = setOf(
+        "DIVIDEND", "INTEREST", "INTEREST_PAYOUT", "SURVIVAL_BENEFIT", "BONUS", "COUPON", "RENT", "ROYALTY"
+    )
+
+    fun allowedPassiveTransactionTypes(
+        category: CategoryEntity,
+        assets: List<AssetEntity>,
+        transactions: List<AssetTransactionEntity> = emptyList(),
+        includeExistingTransactions: Boolean = true
+    ): List<Triple<String, String, String>> {
         val holdingTypes = assets.map { it.holdingType(category) }.toMutableSet()
         if (holdingTypes.isEmpty()) {
             val lower = category.name.lowercase(Locale.US)
@@ -685,32 +693,59 @@ object PortfolioMetrics {
                 }
             }
         }
-        for (tx in transactions) {
-            val raw = tx.rawType.uppercase(Locale.US)
-            if (raw.contains("EMPLOYER") || raw.contains("EMPLOYEE") || raw in setOf("BUY", "SELL", "CONTRIBUTION", "DEPOSIT", "MATURITY", "PREMIUM")) continue
-            if ((raw.contains("DIVIDEND") || raw.contains("INTEREST") || raw.contains("BONUS") || raw.contains("SURVIVAL") || raw.contains("COUPON") || raw.contains("RENT") || raw.contains("ROYALTY")) && result.none { it.first == raw }) {
-                result.add(Triple(raw, raw.lowercase(Locale.US).replaceFirstChar { it.titlecase(Locale.US) }, "tag.fill"))
+        if (includeExistingTransactions) {
+            for (tx in transactions) {
+                val raw = tx.rawType.uppercase(Locale.US)
+                if (raw.contains("EMPLOYER") || raw.contains("EMPLOYEE") || raw in setOf("BUY", "SELL", "CONTRIBUTION", "DEPOSIT", "MATURITY", "PREMIUM")) continue
+                if ((raw.contains("DIVIDEND") || raw.contains("INTEREST") || raw.contains("BONUS") || raw.contains("SURVIVAL") || raw.contains("COUPON") || raw.contains("RENT") || raw.contains("ROYALTY")) && result.none { it.first == raw }) {
+                    result.add(Triple(raw, raw.lowercase(Locale.US).replaceFirstChar { it.titlecase(Locale.US) }, "tag.fill"))
+                }
             }
         }
         if (result.isEmpty()) result.add(Triple("DIVIDEND", "Dividend Received", "gift.fill"))
         return result
     }
 
-    fun passiveTransactionTypes(category: CategoryEntity, assets: List<AssetEntity>, transactions: List<AssetTransactionEntity>): Set<String> {
+    fun passiveTransactionTypes(
+        category: CategoryEntity,
+        assets: List<AssetEntity>,
+        transactions: List<AssetTransactionEntity> = emptyList()
+    ): Set<String> {
         val raw = category.passiveTransactionTypesRaw
-        if (!raw.isNullOrEmpty()) {
-            return raw.split("|||").map { it.trim().uppercase(Locale.US) }.filter { it.isNotEmpty() }.toSet()
+            ?: return allowedPassiveTransactionTypes(category, assets, emptyList(), includeExistingTransactions = false)
+                .map { it.first }.toSet()
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed == EMPTY_PASSIVE_TYPES_SENTINEL) {
+            return emptySet()
         }
-        return allowedPassiveTransactionTypes(category, assets, transactions).map { it.first }.toSet()
+        return trimmed.split("|||")
+            .map { it.trim().uppercase(Locale.US) }
+            .filter { it.isNotEmpty() }
+            .toSet()
     }
 
-    fun isPassiveTransactionType(category: CategoryEntity, type: String, assets: List<AssetEntity>, transactions: List<AssetTransactionEntity>): Boolean {
+    fun isPassiveTransactionType(
+        category: CategoryEntity,
+        type: String,
+        assets: List<AssetEntity> = emptyList(),
+        transactions: List<AssetTransactionEntity> = emptyList(),
+        precomputedActiveTypes: Set<String>? = null
+    ): Boolean {
         val clean = type.trim().uppercase(Locale.US)
         if (clean.contains("EMPLOYER") || clean.contains("EMPLOYEE") || clean.contains("CONTRIBUTION") ||
             clean in setOf("BUY", "SELL", "DEPOSIT", "WITHDRAWAL", "MATURITY", "SURRENDER", "PREMIUM")
         ) return false
-        val active = passiveTransactionTypes(category, assets, transactions)
-        return active.contains(clean) || active.any { clean.contains(it) }
+        val rawRule = category.passiveTransactionTypesRaw
+        if (rawRule == null) {
+            return KNOWN_DISTINCT_PASSIVE_TYPE_IDS.contains(clean) ||
+                clean.contains("DIVIDEND") || clean.contains("INTEREST") || clean.contains("BONUS") ||
+                clean.contains("SURVIVAL") || clean.contains("COUPON") || clean.contains("RENT") || clean.contains("ROYALTY")
+        }
+        val active = precomputedActiveTypes ?: passiveTransactionTypes(category, assets, transactions)
+        if (active.isEmpty()) return false
+        if (active.contains(clean)) return true
+        if (KNOWN_DISTINCT_PASSIVE_TYPE_IDS.contains(clean)) return false
+        return active.any { clean.contains(it) }
     }
 
     fun totalPortfolioNetworthINR(state: PortfolioState): Double {

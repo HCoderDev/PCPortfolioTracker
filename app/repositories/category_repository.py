@@ -4,6 +4,16 @@ from app.services.transaction_type_registry import TransactionTypeRegistry
 
 
 class CategoryRepository:
+    EMPTY_PASSIVE_TYPES_SENTINEL = "__NONE__"
+    KNOWN_DISTINCT_PASSIVE_TYPE_IDS = {
+        'DIVIDEND', 'INTEREST', 'INTEREST_PAYOUT', 'SURVIVAL_BENEFIT',
+        'BONUS', 'COUPON', 'RENT', 'ROYALTY'
+    }
+
+    @staticmethod
+    def serialize_passive_types(selected_types) -> str:
+        cleaned = sorted({str(p).strip().upper() for p in (selected_types or []) if str(p).strip()})
+        return CategoryRepository.EMPTY_PASSIVE_TYPES_SENTINEL if not cleaned else '|||'.join(cleaned)
     @staticmethod
     def get_all():
         db = get_db()
@@ -59,7 +69,7 @@ class CategoryRepository:
             1 if is_bank else 0,
             data.get('target_allocation', 0.0),
             data.get('ltcg_threshold_months', 12),
-            data.get('passive_transaction_types_raw', ''),
+            data.get('passive_transaction_types_raw'),
             last_updated_ts,
             1 if cmp_cfg.get('is_enabled') else 0,
             cmp_cfg.get('provider_name', ''),
@@ -99,7 +109,7 @@ class CategoryRepository:
             1 if is_bank else 0,
             data.get('target_allocation', 0.0),
             data.get('ltcg_threshold_months', 12),
-            data.get('passive_transaction_types_raw', ''),
+            data.get('passive_transaction_types_raw'),
             last_updated_ts,
             cat_id
         ))
@@ -183,10 +193,19 @@ class CategoryRepository:
         db.commit()
 
     @staticmethod
-    def allowed_passive_transaction_types(cat_id: int, cat_name: str = '') -> list:
-        db = get_db()
-        rows = db.execute("SELECT ZHOLDINGTYPERAW FROM ZASSET WHERE ZCATEGORY = ?;", (cat_id,)).fetchall()
-        holding_types = set([r['ZHOLDINGTYPERAW'] for r in rows if r['ZHOLDINGTYPERAW']])
+    def allowed_passive_transaction_types(
+        cat_id: int,
+        cat_name: str = '',
+        include_existing_transactions: bool = True,
+        holding_types_override: set = None,
+        extra_tx_raws_override: list = None,
+    ) -> list:
+        if holding_types_override is not None:
+            holding_types = set(holding_types_override)
+        else:
+            db = get_db()
+            rows = db.execute("SELECT ZHOLDINGTYPERAW FROM ZASSET WHERE ZCATEGORY = ?;", (cat_id,)).fetchall()
+            holding_types = set([r['ZHOLDINGTYPERAW'] for r in rows if r['ZHOLDINGTYPERAW']])
 
         if not holding_types:
             lower_name = (cat_name or '').lower()
@@ -212,19 +231,23 @@ class CategoryRepository:
                     if not any(r['id'] == raw for r in result):
                         result.append({'id': raw, 'name': tx_cfg['display_name'], 'icon': tx_cfg['icon_name']})
 
-        # Also check existing transactions in this category for extra types
-        tx_rows = db.execute("""
-            SELECT DISTINCT ZTYPE, ZRAWTYPERAW FROM ZASSETTRANSACTION 
-            JOIN ZASSET ON ZASSETTRANSACTION.ZASSET = ZASSET.Z_PK 
-            WHERE ZASSET.ZCATEGORY = ?;
-        """, (cat_id,)).fetchall()
+        if include_existing_transactions:
+            if extra_tx_raws_override is not None:
+                tx_raws = extra_tx_raws_override
+            else:
+                db = get_db()
+                tx_rows = db.execute("""
+                    SELECT DISTINCT ZTYPE, ZRAWTYPERAW FROM ZASSETTRANSACTION
+                    JOIN ZASSET ON ZASSETTRANSACTION.ZASSET = ZASSET.Z_PK
+                    WHERE ZASSET.ZCATEGORY = ?;
+                """, (cat_id,)).fetchall()
+                tx_raws = [(r['ZRAWTYPERAW'] or r['ZTYPE'] or '').upper() for r in tx_rows]
 
-        for r in tx_rows:
-            raw = (r['ZRAWTYPERAW'] or r['ZTYPE'] or '').upper()
-            if any(k in raw for k in ['EMPLOYER', 'EMPLOYEE', 'BUY', 'SELL', 'CONTRIBUTION', 'DEPOSIT', 'MATURITY', 'PREMIUM']):
-                continue
-            if any(k in raw for k in ['DIVIDEND', 'INTEREST', 'BONUS', 'SURVIVAL', 'COUPON', 'RENT', 'ROYALTY']) and not any(res['id'] == raw for res in result):
-                result.append({'id': raw, 'name': raw.title(), 'icon': 'fa-solid fa-tag'})
+            for raw in tx_raws:
+                if any(k in raw for k in ['EMPLOYER', 'EMPLOYEE', 'BUY', 'SELL', 'CONTRIBUTION', 'DEPOSIT', 'MATURITY', 'PREMIUM']):
+                    continue
+                if any(k in raw for k in ['DIVIDEND', 'INTEREST', 'BONUS', 'SURVIVAL', 'COUPON', 'RENT', 'ROYALTY']) and not any(res['id'] == raw for res in result):
+                    result.append({'id': raw, 'name': raw.title(), 'icon': 'fa-solid fa-tag'})
 
         if not result:
             result.append({'id': 'DIVIDEND', 'name': 'Dividend Received', 'icon': 'fa-solid fa-gift'})
@@ -232,11 +255,90 @@ class CategoryRepository:
         return result
 
     @staticmethod
+    def batch_allowed_passive_types(categories: list, include_existing_transactions: bool = True) -> dict:
+        """Preload holding types and existing tx types across all categories in 2 queries (avoids N+1)."""
+        db = get_db()
+        holding_by_cat = {}
+        for r in db.execute("SELECT ZCATEGORY, ZHOLDINGTYPERAW FROM ZASSET WHERE ZCATEGORY IS NOT NULL;").fetchall():
+            if r['ZHOLDINGTYPERAW']:
+                holding_by_cat.setdefault(r['ZCATEGORY'], set()).add(r['ZHOLDINGTYPERAW'])
+
+        tx_raws_by_cat = {}
+        if include_existing_transactions:
+            for r in db.execute("""
+                SELECT DISTINCT a.ZCATEGORY AS cat_id, t.ZTYPE, t.ZRAWTYPERAW
+                FROM ZASSETTRANSACTION t
+                JOIN ZASSET a ON t.ZASSET = a.Z_PK
+                WHERE a.ZCATEGORY IS NOT NULL;
+            """).fetchall():
+                raw = (r['ZRAWTYPERAW'] or r['ZTYPE'] or '').upper()
+                if raw:
+                    tx_raws_by_cat.setdefault(r['cat_id'], []).append(raw)
+
+        out = {}
+        for cat in categories:
+            cid = cat['id']
+            out[cid] = CategoryRepository.allowed_passive_transaction_types(
+                cid,
+                cat['name'],
+                include_existing_transactions=include_existing_transactions,
+                holding_types_override=holding_by_cat.get(cid, set()),
+                extra_tx_raws_override=tx_raws_by_cat.get(cid, []),
+            )
+        return out
+
+    @staticmethod
+    def resolve_passive_types(category: dict, default_allowed_ids: set = None) -> set:
+        raw = category.get('passive_transaction_types_raw')
+        if raw is None:
+            if default_allowed_ids is not None:
+                return set(default_allowed_ids)
+            return {
+                item['id']
+                for item in CategoryRepository.allowed_passive_transaction_types(
+                    category['id'], category.get('name', ''), include_existing_transactions=False
+                )
+            }
+        trimmed = raw.strip()
+        if not trimmed or trimmed == CategoryRepository.EMPTY_PASSIVE_TYPES_SENTINEL:
+            return set()
+        return {p.strip().upper() for p in trimmed.split('|||') if p.strip()}
+
+    @staticmethod
+    def is_passive_transaction_type(category: dict, raw_type: str, precomputed_active: set = None) -> bool:
+        clean = (raw_type or '').strip().upper()
+        if any(k in clean for k in ('EMPLOYER', 'EMPLOYEE', 'CONTRIBUTION')) or clean in (
+            'BUY', 'SELL', 'DEPOSIT', 'WITHDRAWAL', 'MATURITY', 'SURRENDER', 'PREMIUM'
+        ):
+            return False
+        raw_rule = category.get('passive_transaction_types_raw') if category else None
+        if raw_rule is None:
+            return (
+                clean in CategoryRepository.KNOWN_DISTINCT_PASSIVE_TYPE_IDS
+                or any(k in clean for k in ('DIVIDEND', 'INTEREST', 'BONUS', 'SURVIVAL', 'COUPON', 'RENT', 'ROYALTY'))
+            )
+        active = precomputed_active if precomputed_active is not None else CategoryRepository.resolve_passive_types(category)
+        if not active:
+            return False
+        if clean in active:
+            return True
+        if clean in CategoryRepository.KNOWN_DISTINCT_PASSIVE_TYPE_IDS:
+            return False
+        return any(r in clean for r in active)
+
+    @staticmethod
     def _map_row(r):
         if not r: return None
         d = dict(r)
-        passive_types_raw = d.get('ZPASSIVETRANSACTIONTYPESRAW') or ''
-        passive_types = set([p.strip().upper() for p in passive_types_raw.split('|||') if p.strip()]) if passive_types_raw else set()
+        passive_types_raw = d.get('ZPASSIVETRANSACTIONTYPESRAW')
+        if passive_types_raw is None:
+            passive_types = set()
+        else:
+            trimmed_pt = passive_types_raw.strip()
+            if not trimmed_pt or trimmed_pt == CategoryRepository.EMPTY_PASSIVE_TYPES_SENTINEL:
+                passive_types = set()
+            else:
+                passive_types = {p.strip().upper() for p in trimmed_pt.split('|||') if p.strip()}
 
         last_updated_date = core_data_timestamp_to_datetime(d.get('ZLASTUPDATEDDATE')) if d.get('ZLASTUPDATEDDATE') is not None else None
         is_bank = bool(d.get('ZISBANK', 0))

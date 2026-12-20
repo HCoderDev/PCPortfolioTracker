@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -40,6 +41,7 @@ import com.portfoliotracker.domain.Formatters.formatted2
 import com.portfoliotracker.domain.Formatters.formattedComma
 import com.portfoliotracker.domain.Formatters.formattedCompact
 import com.portfoliotracker.domain.Formatters.formattedIndianRupees
+import com.portfoliotracker.domain.Formatters.formattedPlain
 import com.portfoliotracker.ui.components.*
 import com.portfoliotracker.ui.theme.*
 import java.io.File
@@ -128,11 +130,19 @@ fun MarketAssetDetailView(
     val xirr = if (useInr) PortfolioMetrics.xirrInINR(asset, category, transactions, rate, xirrMode)
     else PortfolioMetrics.xirr(asset, category, transactions, xirrMode)
 
+    val hType = asset.holdingType(category)
+    val fifoRes = remember(transactions, useInr, rate, hType) {
+        if (useInr) null else FifoCalculator.calculate(transactions, hType)
+    }
+    val fifoResInr = remember(transactions, useInr, rate, hType) {
+        if (useInr) FifoCalculator.calculateInINR(transactions, rate, hType) else null
+    }
     val lifeInv = if (useInr) PortfolioMetrics.lifetimeInvestedInINR(asset, category, transactions, rate) else PortfolioMetrics.lifetimeInvested(asset, category, transactions)
     val lifeRet = if (useInr) PortfolioMetrics.lifetimeRetrievedInINR(asset, category, transactions, rate) else PortfolioMetrics.lifetimeRetrieved(asset, category, transactions)
     val lifeDiv = if (useInr) PortfolioMetrics.lifetimeDividendInINR(asset, category, transactions, rate) else PortfolioMetrics.lifetimeDividend(asset, category, transactions)
-    val realizedPL = lifeRet - (lifeInv - investedVal)
-    val overallPL = (lifeRet + currentVal) - lifeInv
+    val realizedPL = if (useInr) (fifoResInr?.realizedProfitLoss ?: 0.0) else (fifoRes?.realizedProfitLoss ?: 0.0)
+    val overallPL = realizedPL + unrealizedGL
+    val overallGLPercent = if (lifeInv > 0) (overallPL / lifeInv) * 100.0 else 0.0
 
     val fifoMap = remember(asset, category, transactions, state.currencies) {
         FifoCalculator.detailedFifoBreakdown(asset, category, transactions, state.currencies)
@@ -216,11 +226,12 @@ fun MarketAssetDetailView(
                 AppCard(modifier = Modifier.weight(1f)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("Current Price", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        IconButton(onClick = { priceInput = asset.currentPrice.formatted2(); showUpdatePriceAlert = true }, modifier = Modifier.size(22.dp)) {
+                        IconButton(onClick = { priceInput = asset.currentPrice.formattedPlain(); showUpdatePriceAlert = true }, modifier = Modifier.size(22.dp)) {
                             Icon(Icons.Default.Edit, contentDescription = "Edit Price", tint = AppTheme.Accent, modifier = Modifier.size(16.dp))
                         }
                     }
-                    Text("${Formatters.currencySymbol(catCode)}${asset.currentPrice.formatted2()}", fontSize = 17.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                    val displayCmp = if (useInr) asset.currentPrice * rate else asset.currentPrice
+                    Text("$sym${displayCmp.formatted2()}", fontSize = 17.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
                     Spacer(Modifier.height(6.dp))
                     OutlinedButton(
                         onClick = {
@@ -305,11 +316,17 @@ fun MarketAssetDetailView(
                 }
                 item {
                     val taxRes = FifoCalculator.calculateTax(asset, category, transactions, state.currencies, state.users.firstOrNull()?.taxSlabRate ?: 0.30)
-                    val ltcgVal = taxRes.activeLots.filter { it.taxCategory == TaxClassification.LTCG }.sumOf { it.remainingUnits * it.currentPriceINR }
-                    val stcgVal = taxRes.activeLots.filter { it.taxCategory == TaxClassification.STCG }.sumOf { it.remainingUnits * it.currentPriceINR }
-                    val totTaxVal = ltcgVal + stcgVal
-                    val ltcgPct = if (totTaxVal > 0) (ltcgVal / totTaxVal) * 100.0 else 0.0
-                    val stcgPct = if (totTaxVal > 0) (stcgVal / totTaxVal) * 100.0 else 0.0
+                    val ltcgLots = taxRes.activeLots.filter { it.taxCategory == TaxClassification.LTCG }
+                    val stcgLots = taxRes.activeLots.filter { it.taxCategory == TaxClassification.STCG || it.taxCategory == TaxClassification.SLAB }
+                    val ltcgUnits = ltcgLots.sumOf { it.remainingUnits }
+                    val stcgUnits = stcgLots.sumOf { it.remainingUnits }
+                    val ltcgGainInr = ltcgLots.sumOf { it.remainingUnits * (it.currentPriceINR - it.buyPriceINR) }
+                    val stcgGainInr = stcgLots.sumOf { it.remainingUnits * (it.currentPriceINR - it.buyPriceINR) }
+                    val totActiveUnits = ltcgUnits + stcgUnits
+                    val ltcgUnitPct = if (totActiveUnits > 0) (ltcgUnits / totActiveUnits) * 100.0 else 0.0
+                    val stcgUnitPct = if (totActiveUnits > 0) (stcgUnits / totActiveUnits) * 100.0 else 0.0
+                    val yrs = (category?.ltcgMonths ?: 12) / 12.0
+                    val yrStr = if (yrs == yrs.toInt().toDouble()) "${yrs.toInt()} yr" else "${yrs.formatted1()} yr"
 
                     AppCard {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -319,42 +336,63 @@ fun MarketAssetDetailView(
                         Spacer(Modifier.height(8.dp))
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Column {
-                                Text("LTCG HOLDINGS (12.5%)", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("₹${ltcgVal.formattedCompact("INR")} (${ltcgPct.formatted1()}%)", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AppTheme.Profit)
+                                Text("HOLDINGS (> $yrStr)", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("${ltcgUnits.formatted2()} units (${ltcgUnitPct.formatted1()}%)", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AppTheme.Profit)
+                                Text("Gain: ₹${ltcgGainInr.formattedComma()}", fontSize = 11.sp, color = if (ltcgGainInr >= 0) AppTheme.Profit else AppTheme.Loss)
                             }
                             Column(horizontalAlignment = Alignment.End) {
-                                Text("STCG HOLDINGS (20%)", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("₹${stcgVal.formattedCompact("INR")} (${stcgPct.formatted1()}%)", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AppTheme.Warning)
+                                Text("HOLDINGS (<= $yrStr)", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("${stcgUnits.formatted2()} units (${stcgUnitPct.formatted1()}%)", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AppTheme.Warning)
+                                Text("Gain: ₹${stcgGainInr.formattedComma()}", fontSize = 11.sp, color = if (stcgGainInr >= 0) AppTheme.Profit else AppTheme.Loss)
                             }
                         }
-                        if (totTaxVal > 0) {
+                        if (totActiveUnits > 0) {
                             Spacer(Modifier.height(8.dp))
                             Row(modifier = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape)) {
-                                if (ltcgPct > 0) Box(Modifier.weight(ltcgPct.toFloat()).fillMaxHeight().background(AppTheme.Profit))
-                                if (stcgPct > 0) Box(Modifier.weight(stcgPct.toFloat()).fillMaxHeight().background(AppTheme.Warning))
+                                if (ltcgUnitPct > 0) Box(Modifier.weight(ltcgUnitPct.toFloat()).fillMaxHeight().background(AppTheme.Profit))
+                                if (stcgUnitPct > 0) Box(Modifier.weight(stcgUnitPct.toFloat()).fillMaxHeight().background(AppTheme.Warning))
                             }
                         }
                     }
                 }
                 item {
-                    HoldingAgeDistributionCard(assets = listOf(asset), state = state, displayInINR = useInr || !isForeign)
+                    HoldingAgeDistributionCard(assets = listOf(asset), state = state, displayInINR = useInr || !isForeign, currencyCode = catCode)
                 }
                 item {
                     val counts = PortfolioMetrics.transactionCounts(transactions, state)
+                    val recStatus = PortfolioMetrics.recencyStatus(asset, category, transactions)
+                    val recColor = when (recStatus) {
+                        PortfolioMetrics.InvestmentRecencyStatus.ACTIVE -> AppTheme.Profit
+                        PortfolioMetrics.InvestmentRecencyStatus.MODERATE -> AppTheme.Warning
+                        PortfolioMetrics.InvestmentRecencyStatus.DORMANT -> AppTheme.Loss
+                        PortfolioMetrics.InvestmentRecencyStatus.NEVER -> Color.Gray
+                    }
                     val firstTx = PortfolioMetrics.orderedTransactions(transactions).firstOrNull()
                     AppCard {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text("Investment History & Recency", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            Button(onClick = { showAddTx = true }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp), modifier = Modifier.height(30.dp)) {
-                                Text("Add Trade", fontSize = 11.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                PillBadge(recStatus.rawValue, recColor)
+                                Button(onClick = { showAddTx = true }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp), modifier = Modifier.height(30.dp)) {
+                                    Text("Add Trade", fontSize = 11.sp)
+                                }
                             }
                         }
                         Spacer(Modifier.height(8.dp))
                         Text("Last Invested Date: ${PortfolioMetrics.lastInvestedFormattedText(asset, category, transactions)}", fontSize = 12.sp)
                         Text("First Investment Date: ${firstTx?.let { Formatters.formatDateAbbreviated(it.dateMillis) } ?: "N/A"}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text("Trading Activity: ${counts.buyCount} Buys / ${counts.sellCount} Sells", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val rebalTxt = if (counts.rebalancedSellCount > 0) " (${counts.rebalancedSellCount} Rebalanced)" else ""
+                        Text("Trading Activity: ${counts.buyCount} Buys · ${counts.sellCount} Sells$rebalTxt", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(6.dp))
-                        PillBadge(counts.disciplineRatioText, AppTheme.Accent)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("Hold Discipline: ${counts.disciplineRatioText}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            Text("${counts.buyPercentage.formatted1()}% Buy", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = AppTheme.Profit)
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        val buyFrac = (counts.buyPercentage / 100.0).coerceIn(0.0, 1.0).toFloat()
+                        Box(modifier = Modifier.fillMaxWidth().height(7.dp).clip(CircleShape).background(AppTheme.Warning.copy(alpha = 0.25f))) {
+                            Box(modifier = Modifier.fillMaxWidth(buyFrac).fillMaxHeight().clip(CircleShape).background(AppTheme.Profit))
+                        }
                     }
                 }
                 item {
@@ -369,10 +407,11 @@ fun MarketAssetDetailView(
                         Spacer(Modifier.height(8.dp))
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                         Spacer(Modifier.height(8.dp))
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Overall Gain / Loss", fontSize = 12.sp)
-                            Text("$sym${overallPL.formattedComma()}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = if (overallPL >= 0) AppTheme.Profit else AppTheme.Loss)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("Overall Gain / Loss", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            GainLossBadge(overallPL, if (lifeInv > 0) overallGLPercent else null, isCompact = true, currencyCode = activeCode)
                         }
+                        Spacer(Modifier.height(4.dp))
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("Realized Gain/Loss", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text("$sym${realizedPL.formattedComma()}", fontSize = 12.sp, color = if (realizedPL >= 0) AppTheme.Profit else AppTheme.Loss)
@@ -380,6 +419,10 @@ fun MarketAssetDetailView(
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("Unrealized Gain/Loss", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text("$sym${unrealizedGL.formattedComma()}", fontSize = 12.sp, color = if (unrealizedGL >= 0) AppTheme.Profit else AppTheme.Loss)
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("${xirrMode.shortTitle} XIRR", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(xirr?.let { "${it.formatted2()}%" } ?: "N/A", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if ((xirr ?: 0.0) >= 0) AppTheme.Profit else AppTheme.Loss)
                         }
                     }
                 }
@@ -398,6 +441,7 @@ fun MarketAssetDetailView(
                 val safePage = txPage.coerceIn(1, totalPages)
                 val pageItems = ordered.drop((safePage - 1) * itemsPerPage).take(itemsPerPage)
 
+                val soldUnitsTotal = transactions.filter { it.type == TransactionType.SELL }.sumOf { it.units }
                 item {
                     AppCard {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -407,10 +451,22 @@ fun MarketAssetDetailView(
                             }
                         }
                         if (ordered.isNotEmpty()) {
-                            Spacer(Modifier.height(6.dp))
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("ACTIVE HOLDINGS: ${units.formatted2()}u", fontSize = 11.sp, color = AppTheme.Accent, fontWeight = FontWeight.SemiBold)
-                                Text("REALIZED: $sym${realizedPL.formattedCompact(activeCode)}", fontSize = 11.sp, color = if (realizedPL >= 0) AppTheme.Profit else AppTheme.Loss, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.height(10.dp))
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Surface(shape = RoundedCornerShape(10.dp), color = AppTheme.Accent.copy(alpha = 0.08f), modifier = Modifier.weight(1f)) {
+                                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text("ACTIVE HOLDINGS", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = AppTheme.Accent)
+                                        Text("${units.formatted2()} units", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                        Text("$sym${currentVal.formattedCompact(activeCode)}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                                Surface(shape = RoundedCornerShape(10.dp), color = (if (realizedPL >= 0) AppTheme.Profit else AppTheme.Loss).copy(alpha = 0.08f), modifier = Modifier.weight(1f)) {
+                                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text("REALIZED SALES", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = if (realizedPL >= 0) AppTheme.Profit else AppTheme.Loss)
+                                        Text("${soldUnitsTotal.formatted2()} sold", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                        Text("$sym${realizedPL.formattedCompact(activeCode)}", fontSize = 11.sp, color = if (realizedPL >= 0) AppTheme.Profit else AppTheme.Loss)
+                                    }
+                                }
                             }
                         }
                     }
@@ -420,48 +476,76 @@ fun MarketAssetDetailView(
                 } else {
                     items(pageItems, key = { it.pk }) { tx ->
                         val fifo = fifoMap[tx.pk]
-                        val hType = asset.holdingType(category)
                         val txRate = tx.inrExchangeRate ?: rate
                         val dispAmt = tx.amount(hType) * (if (useInr) txRate else 1.0)
                         val taxBadge = PortfolioMetrics.taxBadgeInfo(tx, asset, category, fifo)
                         val isExpanded = expandedFifoPks[tx.pk] == true
                         val isSell = tx.type == TransactionType.SELL || tx.isSellOrWithdrawal(hType)
+                        val sellGain = if (useInr) (fifo?.realizedGLForSellTxINR ?: 0.0) else (fifo?.realizedGLForSellTx ?: 0.0)
+                        val txIcon = when {
+                            tx.type == TransactionType.BUY -> Icons.Default.ArrowDownward
+                            isSell -> Icons.Default.ArrowUpward
+                            tx.type == TransactionType.DIVIDEND -> Icons.Default.Payments
+                            else -> Icons.Default.SwapHoriz
+                        }
+                        val txIconTint = when {
+                            tx.type == TransactionType.BUY -> AppTheme.Profit
+                            isSell -> AppTheme.Warning
+                            tx.type == TransactionType.DIVIDEND -> AppTheme.AccentSecondary
+                            else -> AppTheme.Accent
+                        }
                         var menuOpen by remember { mutableStateOf(false) }
 
                         AppCard(modifier = Modifier.clickable { txToEdit = tx }) {
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Text(tx.config(hType).displayName, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                        if (tx.type == TransactionType.BUY && fifo?.buyStatus != null) {
-                                            val (bTxt, bCol) = when (fifo.buyStatus) {
-                                                BuyLotStatus.FULLY_HELD -> "100% HELD" to AppTheme.Profit
-                                                BuyLotStatus.PARTIALLY_SOLD -> {
-                                                    val pct = if (tx.units > 0) (fifo.remainingUnits / tx.units) * 100.0 else 0.0
-                                                    "PARTIALLY SOLD (${pct.formatted1()}% Held)" to AppTheme.Warning
+                                Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+                                    Box(
+                                        modifier = Modifier.size(30.dp).clip(CircleShape).background(txIconTint.copy(alpha = 0.14f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(txIcon, contentDescription = null, tint = txIconTint, modifier = Modifier.size(16.dp))
+                                    }
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(tx.config(hType).displayName, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                            if (tx.type == TransactionType.BUY && fifo?.buyStatus != null) {
+                                                val (bTxt, bCol) = when (fifo.buyStatus) {
+                                                    BuyLotStatus.FULLY_HELD -> "100% HELD" to AppTheme.Profit
+                                                    BuyLotStatus.PARTIALLY_SOLD -> {
+                                                        val pct = if (tx.units > 0) (fifo.remainingUnits / tx.units) * 100.0 else 0.0
+                                                        "PARTIALLY SOLD (${pct.formatted1()}% Held)" to AppTheme.Warning
+                                                    }
+                                                    BuyLotStatus.FULLY_SOLD -> "SOLD OUT (0 Units)" to AppTheme.Loss
                                                 }
-                                                BuyLotStatus.FULLY_SOLD -> "SOLD OUT (0 Units)" to Color.Gray
-                                            }
-                                            PillBadge(bTxt, bCol)
-                                        } else if (isSell) {
-                                            if (tx.isReinvested == null) {
-                                                OutlinedButton(
-                                                    onClick = { portfolioService.setTransactionReinvested(tx.pk, true) },
-                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                                    modifier = Modifier.height(22.dp)
-                                                ) { Text("Reinvest?", fontSize = 10.sp) }
-                                            } else {
-                                                PillBadge(if (tx.isReinvested) "REBALANCED" else "REALIZED SALE", if (tx.isReinvested) AppTheme.AccentSecondary else AppTheme.Loss)
+                                                PillBadge(bTxt, bCol)
+                                            } else if (isSell) {
+                                                if (tx.isReinvested == null) {
+                                                    OutlinedButton(
+                                                        onClick = { portfolioService.setTransactionReinvested(tx.pk, true) },
+                                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                                        modifier = Modifier.height(22.dp)
+                                                    ) { Text("Reinvest?", fontSize = 10.sp) }
+                                                } else {
+                                                    PillBadge(
+                                                        if (tx.isReinvested) "REBALANCED" else "REALIZED SALE",
+                                                        if (tx.isReinvested) AppTheme.AccentSecondary else if (sellGain >= 0) AppTheme.Profit else AppTheme.Loss
+                                                    )
+                                                }
                                             }
                                         }
-                                    }
-                                    Text(
-                                        "${Formatters.formatDateAbbreviated(tx.dateMillis)} · ${tx.units.formatted2()}u @ ${Formatters.currencySymbol(catCode)}${tx.pricePerUnit.formatted2()}",
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    if (taxBadge != null) {
-                                        Text("${taxBadge.fullLabel} (${FifoCalculator.formattedHoldingDuration(taxBadge.daysHeld)})", fontSize = 10.sp, color = if (taxBadge.isLTCG) AppTheme.Profit else AppTheme.Warning)
+                                        Text(
+                                            "${Formatters.formatDateAbbreviated(tx.dateMillis)} · ${tx.units.formatted2()}u @ ${Formatters.currencySymbol(catCode)}${tx.pricePerUnit.formatted2()}",
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        if (taxBadge != null) {
+                                            Text("${taxBadge.fullLabel} (Held ${FifoCalculator.formattedHoldingDuration(taxBadge.daysHeld)})", fontSize = 10.sp, color = if (taxBadge.isLTCG) AppTheme.Profit else AppTheme.Warning)
+                                        } else {
+                                            val heldDays = Formatters.calendarDaysBetween(tx.dateMillis, System.currentTimeMillis())
+                                            if (tx.type == TransactionType.BUY) {
+                                                Text("Held ${FifoCalculator.formattedHoldingDuration(heldDays)}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
                                     }
                                 }
                                 Column(horizontalAlignment = Alignment.End) {
@@ -505,7 +589,8 @@ fun MarketAssetDetailView(
                                     }
                                     if (fifo.soldUnits > 0) {
                                         val rgl = if (useInr) fifo.realizedGLForSoldUnitsINR ?: 0.0 else fifo.realizedGLForSoldUnits ?: 0.0
-                                        Text("Sold: ${fifo.soldUnits.formatted2()}u · Realized G/L: $sym${rgl.formattedComma()} · ${fifo.soldHoldingDurationText ?: ""}", fontSize = 11.sp, color = if (rgl >= 0) AppTheme.Profit else AppTheme.Loss)
+                                        val rPct = fifo.realizedGLPercentForSoldUnits?.let { " (${it.formatted2()}%)" } ?: ""
+                                        Text("Sold: ${fifo.soldUnits.formatted2()}u · Realized G/L: $sym${rgl.formattedComma()}$rPct · ${fifo.soldHoldingDurationText ?: ""}", fontSize = 11.sp, color = if (rgl >= 0) AppTheme.Profit else AppTheme.Loss)
                                     }
                                 } else if (tx.type == TransactionType.SELL) {
                                     val rgl = if (useInr) fifo.realizedGLForSellTxINR ?: 0.0 else fifo.realizedGLForSellTx ?: 0.0
@@ -542,10 +627,11 @@ fun MarketAssetDetailView(
                         // 1. Stock Value Analysis
                         AppCard {
                             if (valueAnalysis != null) {
+                                val ivDisp = valueAnalysis.intrinsicValue * (if (useInr) rate else 1.0)
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Column {
                                         Text("Stock Value Analysis", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                        Text("Intrinsic Value: ₹${valueAnalysis.intrinsicValue.formatted2()}", fontSize = 13.sp, color = AppTheme.Accent)
+                                        Text("Intrinsic Value: $sym${ivDisp.formatted2()}", fontSize = 13.sp, color = AppTheme.Accent)
                                         Text("Margin of Safety: ${(valueAnalysis.valuationMarginPercent * 100.0).formatted1()}%", fontSize = 11.sp, color = if (valueAnalysis.isUndervalued) AppTheme.Profit else AppTheme.Loss)
                                     }
                                     PillBadge(if (valueAnalysis.isUndervalued) "UNDERVALUED" else "OVERVALUED", if (valueAnalysis.isUndervalued) AppTheme.Profit else AppTheme.Loss)
@@ -565,10 +651,11 @@ fun MarketAssetDetailView(
                         // 2. DCF Valuation
                         AppCard {
                             if (dcfAnalysis != null) {
+                                val dcfDisp = dcfAnalysis.intrinsicValuePerShare * (if (useInr) rate else 1.0)
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Column {
                                         Text("DCF Intrinsic Valuation", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                                        Text("Intrinsic Price: ₹${dcfAnalysis.intrinsicValuePerShare.formatted2()}", fontSize = 13.sp, color = AppTheme.Accent)
+                                        Text("Intrinsic Price: $sym${dcfDisp.formatted2()}", fontSize = 13.sp, color = AppTheme.Accent)
                                         Text("Margin of Safety: ${(dcfAnalysis.valuationMarginPercent * 100.0).formatted1()}%", fontSize = 11.sp, color = if (dcfAnalysis.isUndervalued) AppTheme.Profit else AppTheme.Loss)
                                     }
                                     PillBadge(if (dcfAnalysis.isUndervalued) "UNDERVALUED" else "OVERVALUED", if (dcfAnalysis.isUndervalued) AppTheme.Profit else AppTheme.Loss)
@@ -586,22 +673,29 @@ fun MarketAssetDetailView(
                         AppCard {
                             if (buyHelper != null) {
                                 val rating = buyHelper.currentRating(asset.currentPrice)
+                                val rColor = ratingColor(rating)
                                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Column {
                                         Text("Buy Decision Helper", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                                         Text("TARGET THRESHOLDS ($catCode)", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                    PillBadge(rating.rawValue, ratingColor(rating))
+                                    Surface(shape = RoundedCornerShape(8.dp), color = rColor.copy(alpha = 0.14f)) {
+                                        Row(modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Icon(ratingIcon(rating), contentDescription = null, tint = rColor, modifier = Modifier.size(14.dp))
+                                            Text(rating.rawValue, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = rColor)
+                                        }
+                                    }
                                 }
                                 Spacer(Modifier.height(8.dp))
                                 val symLocal = Formatters.currencySymbol(catCode)
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Strong Buy ≤ $symLocal${buyHelper.strongBuyPrice.formatted2()}", fontSize = 11.sp)
-                                    Text("Buy ≤ $symLocal${buyHelper.buyPrice.formatted2()}", fontSize = 11.sp)
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    DecisionBandBox("Strong Buy", buyHelper.strongBuyPrice, symLocal, rating == BuyDecisionRating.STRONG_BUY, Color(0xFF28CD41), Modifier.weight(1f))
+                                    DecisionBandBox("Buy", buyHelper.buyPrice, symLocal, rating == BuyDecisionRating.BUY, AppTheme.Gain, Modifier.weight(1f))
                                 }
-                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Accumulate ≤ $symLocal${buyHelper.accumulatePrice.formatted2()}", fontSize = 11.sp)
-                                    Text("Hold ≤ $symLocal${buyHelper.holdPrice.formatted2()}", fontSize = 11.sp)
+                                Spacer(Modifier.height(6.dp))
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    DecisionBandBox("Accumulate", buyHelper.accumulatePrice, symLocal, rating == BuyDecisionRating.ACCUMULATE, AppTheme.Accent, Modifier.weight(1f))
+                                    DecisionBandBox("Hold", buyHelper.holdPrice, symLocal, rating == BuyDecisionRating.HOLD, AppTheme.Warning, Modifier.weight(1f))
                                 }
                                 Spacer(Modifier.height(8.dp))
                                 OutlinedButton(onClick = { showBuyHelperForm = true }) { Text("Edit Bands", fontSize = 12.sp) }
@@ -797,7 +891,22 @@ fun ContractAssetDetailView(
                         Text("$sym${currentVal.formattedComma()}", fontSize = 24.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
                     }
                     Column(horizontalAlignment = Alignment.End) {
-                        Text("${xirrMode.shortTitle} XIRR", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        var xMenu by remember { mutableStateOf(false) }
+                        Box {
+                            Row(
+                                modifier = Modifier.clickable { xMenu = true },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text("${xirrMode.shortTitle} XIRR", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            DropdownMenu(expanded = xMenu, onDismissRequest = { xMenu = false }) {
+                                XirrMode.values().forEach { m ->
+                                    DropdownMenuItem(text = { Text(m.title) }, onClick = { xirrMode = m; xMenu = false })
+                                }
+                            }
+                        }
                         Text(xirr?.let { "${it.formatted2()}%" } ?: "N/A", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = if ((xirr ?: 0.0) >= 0) AppTheme.Profit else AppTheme.Loss)
                     }
                 }
@@ -814,17 +923,63 @@ fun ContractAssetDetailView(
             AppCard {
                 Text("Contract Details", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Interest Rate: ${if (asset.interestRate > 0) "${asset.interestRate.formatted2()}%" else "N/A"}", fontSize = 12.sp)
-                        Text("Maturity Date: ${asset.maturityDateRawMillis?.let { Formatters.formatDateAbbreviated(it) } ?: "N/A"}", fontSize = 12.sp)
-                        Text("Payout Mode: ${asset.payoutFrequency.replaceFirstChar { it.uppercase() }}", fontSize = 12.sp)
+                val remDays = asset.maturityDateRawMillis?.let { Formatters.calendarDaysBetween(System.currentTimeMillis(), it) }
+                val matTimeText = when {
+                    remDays == null -> null
+                    remDays < 0 -> "Matured"
+                    remDays >= 365 -> "${remDays / 365} yr, ${remDays % 365} days"
+                    else -> "$remDays days"
+                }
+                val premDisp = asset.premiumAmount * (if (useInr) rate else 1.0)
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    if (asset.interestRate > 0) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Interest Rate", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${asset.interestRate.formatted2()}% p.a.", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        val remDays = asset.maturityDateRawMillis?.let { BankingCalculator.daysBetween(System.currentTimeMillis(), it) }
-                        Text("Time to Maturity: ${remDays?.let { if (it <= 0) "Matured" else FifoCalculator.formattedHoldingDuration(it) } ?: "N/A"}", fontSize = 12.sp)
-                        Text("Policy / Ref #: ${asset.policyNumber.ifEmpty { "N/A" }}", fontSize = 12.sp)
-                        Text("Regular Premium: ${if (asset.premiumAmount > 0) "$sym${asset.premiumAmount.formattedComma()}" else "N/A"}", fontSize = 12.sp)
+                    if (asset.principalAmount > 0) {
+                        val prinDisp = asset.principalAmount * (if (useInr) rate else 1.0)
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Principal", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("$sym${prinDisp.formattedComma()}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    if (asset.payoutFrequency.isNotEmpty()) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Payout Mode", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(asset.payoutFrequency.replaceFirstChar { it.uppercase() }, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    asset.maturityDateRawMillis?.let { mMillis ->
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Maturity Date", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(Formatters.formatDateAbbreviated(mMillis), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    if (matTimeText != null) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Time to Maturity", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(matTimeText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AppTheme.Accent)
+                        }
+                    }
+                    if (asset.policyNumber.isNotEmpty()) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Policy / Ref #", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(asset.policyNumber, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    if (asset.premiumAmount > 0) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Regular Premium", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("$sym${premDisp.formattedComma()}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    if (asset.premiumTermYears > 0) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Payment Term", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${asset.premiumTermYears} Years", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }
@@ -843,22 +998,67 @@ fun ContractAssetDetailView(
         when (selectedTab) {
             ContractTab.OVERVIEW -> {
                 item {
+                    val totalCatVal = category?.let { c ->
+                        state.assetsForCategory(c.pk).sumOf { PortfolioMetrics.currentValueInINR(it, c, state.transactionsForAsset(it.pk), rate) }
+                    } ?: 0.0
                     val totalNet = PortfolioMetrics.totalPortfolioNetworthINR(state)
                     val curInr = PortfolioMetrics.currentValueInINR(asset, category, transactions, rate)
+                    val catShare = if (totalCatVal > 0) (curInr / totalCatVal) * 100.0 else 0.0
                     val netShare = if (totalNet > 0) (curInr / totalNet) * 100.0 else 0.0
                     AppCard {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Portfolio Allocations", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(8.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Column {
-                                Text("Net Worth Share", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text("${netShare.formatted2()}% of Total Portfolio", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Text("Category Share", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("${catShare.formatted2()}% of ${category?.name ?: "Category"}", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                             }
-                            Button(onClick = { showAddTx = true }) { Text("Bulk Contribution / SIP", fontSize = 11.sp) }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text("Net Worth Share", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("${netShare.formatted2()}% of Total Portfolio", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AppTheme.Accent)
+                            }
                         }
-                        Spacer(Modifier.height(10.dp))
+                    }
+                }
+                item {
+                    val firstOutflow = PortfolioMetrics.orderedTransactions(transactions)
+                        .firstOrNull { it.config(hType).cashDirection == CashDirection.OUTFLOW }
+                    val counts = PortfolioMetrics.transactionCounts(transactions, state)
+                    AppCard {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("Contract History & Recency", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Button(onClick = { showAddTx = true }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp), modifier = Modifier.height(30.dp)) {
+                                Text("Bulk Contribution / SIP", fontSize = 11.sp)
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text("Last Contribution: ${PortfolioMetrics.lastInvestedFormattedText(asset, category, transactions)}", fontSize = 12.sp)
+                        Text("Inception Date: ${firstOutflow?.let { Formatters.formatDateAbbreviated(it.dateMillis) } ?: "N/A"}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Total Entries: ${transactions.size} (${counts.buyCount} Contributions · ${counts.sellCount} Withdrawals)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                item {
+                    val totalGL = (currentVal + lifeRet) - lifeInv
+                    val overallPct = if (lifeInv > 0) (totalGL / lifeInv) * 100.0 else 0.0
+                    AppCard {
+                        Text("Overall Performance & Cashflows", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(8.dp))
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Column { Text("Lifetime Invested", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant); Text("$sym${lifeInv.formattedCompact(activeCode)}", fontSize = 13.sp, fontWeight = FontWeight.Bold) }
                             Column(horizontalAlignment = Alignment.CenterHorizontally) { Text("Lifetime Retrieved", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant); Text("$sym${lifeRet.formattedCompact(activeCode)}", fontSize = 13.sp, fontWeight = FontWeight.Bold) }
                             Column(horizontalAlignment = Alignment.End) { Text("Interest / Divs", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant); Text("$sym${lifeDiv.formattedCompact(activeCode)}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AppTheme.Profit) }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                        Spacer(Modifier.height(8.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("Overall Gain / Loss", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            GainLossBadge(totalGL, if (lifeInv > 0) overallPct else null, isCompact = true, currencyCode = activeCode)
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("${xirrMode.shortTitle} XIRR", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(xirr?.let { "${it.formatted2()}%" } ?: "N/A", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if ((xirr ?: 0.0) >= 0) AppTheme.Profit else AppTheme.Loss)
                         }
                     }
                 }
@@ -879,20 +1079,72 @@ fun ContractAssetDetailView(
                     }
                 }
                 items(pageItems, key = { it.pk }) { tx ->
+                    val cfg = tx.config(hType)
                     val amt = tx.amount(hType) * (if (useInr) (tx.inrExchangeRate ?: rate) else 1.0)
                     val isSell = tx.isSellOrWithdrawal(hType)
+                    val isAccrual = cfg.cashDirection == CashDirection.INTERNAL_ACCRUAL
+                    val txIcon = when {
+                        cfg.cashDirection == CashDirection.OUTFLOW -> Icons.Default.ArrowDownward
+                        isAccrual -> Icons.Default.AddCircle
+                        isSell -> Icons.Default.ArrowUpward
+                        else -> Icons.Default.SwapHoriz
+                    }
+                    val txTint = when {
+                        cfg.cashDirection == CashDirection.OUTFLOW -> AppTheme.Accent
+                        isAccrual -> AppTheme.Profit
+                        isSell -> AppTheme.Warning
+                        else -> AppTheme.AccentSecondary
+                    }
+                    val heldDays = Formatters.calendarDaysBetween(tx.dateMillis, System.currentTimeMillis())
+                    var menuOpen by remember { mutableStateOf(false) }
+
                     AppCard(modifier = Modifier.clickable { txToEdit = tx }) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(tx.config(hType).displayName, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                Text(Formatters.formatDateAbbreviated(tx.dateMillis), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                if (!tx.notes.isNullOrEmpty()) Text(tx.notes, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Row(modifier = Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(modifier = Modifier.size(30.dp).clip(CircleShape).background(txTint.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                                    Icon(txIcon, contentDescription = null, tint = txTint, modifier = Modifier.size(16.dp))
+                                }
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(cfg.displayName, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                        if (isSell) {
+                                            if (tx.isReinvested == true) PillBadge("Rebalanced", AppTheme.AccentSecondary)
+                                            else if (tx.isReinvested == null) {
+                                                TextButton(onClick = { portfolioService.setTransactionReinvested(tx.pk, true) }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp), modifier = Modifier.height(20.dp)) {
+                                                    Text("Reinvest?", fontSize = 10.sp)
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        "${Formatters.formatDateAbbreviated(tx.dateMillis)} · ${FifoCalculator.formattedHoldingDuration(heldDays)} · ${if (tx.isReinvested == true) "Rebalanced" else cfg.cashDirection.displayName}",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    if (!tx.notes.isNullOrEmpty()) Text(tx.notes, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text("$sym${amt.formattedComma()}", fontSize = 13.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
-                                if (isSell && tx.isReinvested == null) {
-                                    TextButton(onClick = { portfolioService.setTransactionReinvested(tx.pk, true) }, contentPadding = PaddingValues(0.dp), modifier = Modifier.height(22.dp)) {
-                                        Text("Reinvest?", fontSize = 10.sp)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "${if (isAccrual) "+" else ""}$sym${amt.formattedComma()}",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = if (isAccrual) AppTheme.Profit else MaterialTheme.colorScheme.onSurface
+                                )
+                                Box {
+                                    IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(22.dp)) {
+                                        Icon(Icons.Default.MoreVert, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    }
+                                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                        DropdownMenuItem(text = { Text("Edit Entry") }, onClick = { menuOpen = false; txToEdit = tx })
+                                        if (isSell) {
+                                            DropdownMenuItem(
+                                                text = { Text(if (tx.isCapitalReinvested) "Mark as Cashed Out" else "Mark as Rebalanced") },
+                                                onClick = { menuOpen = false; portfolioService.setTransactionReinvested(tx.pk, !tx.isCapitalReinvested) }
+                                            )
+                                        }
+                                        DropdownMenuItem(text = { Text("Delete Entry", color = AppTheme.Loss) }, onClick = { menuOpen = false; portfolioService.deleteAssetTransaction(tx.pk) })
                                     }
                                 }
                             }
@@ -957,8 +1209,8 @@ fun TransactionFormDialog(
     var sipCfg by remember { mutableStateOf(sipAllowed.firstOrNull() ?: invConfig.allowedTransactions.first()) }
     var sipFreq by remember { mutableStateOf(SIPFrequency.MONTHLY) }
     var sipDay by remember { mutableStateOf(5) }
-    var sipStartMillis by remember { mutableStateOf(Calendar.getInstance().apply { add(Calendar.MONTH, -6) }.timeInMillis) }
-    var sipEndMillis by remember { mutableStateOf(System.currentTimeMillis()) }
+    var sipStartMillis by remember { mutableStateOf(Formatters.startOfDayMillis(Calendar.getInstance().apply { add(Calendar.MONTH, -6) }.timeInMillis)) }
+    var sipEndMillis by remember { mutableStateOf(Formatters.endOfDayMillis(System.currentTimeMillis())) }
     var sipUnitsStr by remember { mutableStateOf("") }
     var sipPriceStr by remember { mutableStateOf("") }
     var sipAmountStr by remember { mutableStateOf("") }
@@ -970,15 +1222,20 @@ fun TransactionFormDialog(
         generatedEntries.clear()
         val u = if (sipCfg.isUnitBased) (sipUnitsStr.toDoubleOrNull() ?: 0.0) else 0.0
         val p = if (sipCfg.isUnitBased) (sipPriceStr.toDoubleOrNull() ?: 0.0) else (sipAmountStr.toDoubleOrNull() ?: 0.0)
-        if ((sipCfg.isUnitBased && (u <= 0 || p <= 0)) || (!sipCfg.isUnitBased && p <= 0) || sipStartMillis > sipEndMillis) return
+        val normStart = Formatters.startOfDayMillis(sipStartMillis)
+        val normEnd = Formatters.endOfDayMillis(sipEndMillis)
+        if ((sipCfg.isUnitBased && (u <= 0 || p <= 0)) || (!sipCfg.isUnitBased && p <= 0) || normStart > normEnd) return
 
-        val cur = Calendar.getInstance().apply { timeInMillis = sipStartMillis }
+        val cur = Calendar.getInstance().apply { timeInMillis = normStart }
         if (sipFreq == SIPFrequency.MONTHLY || sipFreq == SIPFrequency.QUARTERLY) {
             cur.set(Calendar.DAY_OF_MONTH, min(sipDay, cur.getActualMaximum(Calendar.DAY_OF_MONTH)))
-            if (cur.timeInMillis < sipStartMillis) cur.add(Calendar.MONTH, 1)
+            if (cur.timeInMillis < normStart) {
+                cur.add(Calendar.MONTH, if (sipFreq == SIPFrequency.QUARTERLY) 3 else 1)
+                cur.set(Calendar.DAY_OF_MONTH, min(sipDay, cur.getActualMaximum(Calendar.DAY_OF_MONTH)))
+            }
         }
         var guard = 0
-        while (cur.timeInMillis <= sipEndMillis && guard < 240) {
+        while (cur.timeInMillis <= normEnd && guard < 240) {
             generatedEntries.add(GenEntry(dateMillis = cur.timeInMillis, units = u, price = p))
             when (sipFreq) {
                 SIPFrequency.MONTHLY -> {
@@ -1003,7 +1260,8 @@ fun TransactionFormDialog(
     val isSellTx = selectedCfg.rawType.uppercase().contains("SELL") ||
         selectedCfg.rawType.uppercase().contains("WITHDRAWAL") ||
         selectedCfg.rawType.uppercase().contains("MATURITY") ||
-        selectedCfg.rawType.uppercase().contains("SURRENDER")
+        selectedCfg.rawType.uppercase().contains("SURRENDER") ||
+        selectedCfg.cashDirection == CashDirection.INFLOW
 
     val parsedAmount = if (selectedCfg.isUnitBased) (unitsStr.toDoubleOrNull() ?: 0.0) * (priceStr.toDoubleOrNull() ?: 0.0)
     else (amountStr.toDoubleOrNull() ?: 0.0)
@@ -1060,10 +1318,8 @@ fun TransactionFormDialog(
                     }
                     DatePickerRow("Date", dateMillis, { dateMillis = it })
                     OutlinedTextField(value = notesInput, onValueChange = { notesInput = it }, label = { Text(selectedCfg.notesPrompt ?: "Notes / Remarks (Optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    if (state.brokers.isNotEmpty()) {
-                        val bLbl = brokerPk?.let { state.brokersByPk[it]?.name } ?: "None"
-                        DropdownSelector("Broker / Account", bLbl, listOf("None" to null) + state.brokers.map { it.name to it.pk }, { brokerPk = it })
-                    }
+                    val bLbl = brokerPk?.let { state.brokersByPk[it]?.name } ?: "None"
+                    DropdownSelector("Broker / Account", bLbl, listOf("None" to null) + state.brokers.map { it.name to it.pk }, { brokerPk = it })
                     if (catCode != "INR") {
                         OutlinedTextField(value = inrRateStr, onValueChange = { inrRateStr = it }, label = { Text("INR Exchange Rate (1 $catCode = ? INR)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
                     }
@@ -1091,10 +1347,8 @@ fun TransactionFormDialog(
                     } else {
                         OutlinedTextField(value = sipAmountStr, onValueChange = { sipAmountStr = it }, label = { Text("Installment Amount") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
                     }
-                    if (state.brokers.isNotEmpty()) {
-                        val bLbl = brokerPk?.let { state.brokersByPk[it]?.name } ?: "None"
-                        DropdownSelector("Broker / Account", bLbl, listOf("None" to null) + state.brokers.map { it.name to it.pk }, { brokerPk = it })
-                    }
+                    val bLblSip = brokerPk?.let { state.brokersByPk[it]?.name } ?: "None"
+                    DropdownSelector("Broker / Account", bLblSip, listOf("None" to null) + state.brokers.map { it.name to it.pk }, { brokerPk = it })
                     if (catCode != "INR") {
                         OutlinedTextField(value = inrRateStr, onValueChange = { inrRateStr = it }, label = { Text("INR Exchange Rate") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
                     }
@@ -1103,10 +1357,17 @@ fun TransactionFormDialog(
                         val totU = generatedEntries.sumOf { it.units }
                         val totV = generatedEntries.sumOf { if (sipCfg.isUnitBased) it.units * it.price else it.price }
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Schedule (${generatedEntries.size} · ${totV.formattedCompact(catCode)})", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text("Schedule (${generatedEntries.size} entries)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             TextButton(onClick = { regenerateSip() }) { Text("Reset", fontSize = 11.sp) }
                         }
-                        generatedEntries.take(8).forEach { ge ->
+                        Text(
+                            if (sipCfg.isUnitBased) "Total Units: ${totU.formatted2()} · Cashflow: ${Formatters.currencySymbol(catCode)}${totV.formattedComma()}"
+                            else "Total Cashflow: ${Formatters.currencySymbol(catCode)}${totV.formattedComma()}",
+                            fontSize = 11.sp,
+                            color = AppTheme.Accent,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        generatedEntries.forEach { ge ->
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Text("${Formatters.formatDateAbbreviated(ge.dateMillis)} · ${if (sipCfg.isUnitBased) "${ge.units.formatted2()}u @ ${ge.price.formatted2()}" else ge.price.formatted2()}", fontSize = 11.sp)
                                 IconButton(onClick = { generatedEntries.remove(ge) }, modifier = Modifier.size(22.dp)) {
@@ -1114,7 +1375,6 @@ fun TransactionFormDialog(
                                 }
                             }
                         }
-                        if (generatedEntries.size > 8) Text("...and ${generatedEntries.size - 8} more", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -1188,19 +1448,23 @@ fun EditTransactionDialog(
     val catCode = category?.currencyCode ?: "INR"
 
     var selectedCfg by remember(transaction.pk) { mutableStateOf(transaction.config(hType)) }
-    var unitsStr by remember(transaction.pk) { mutableStateOf(transaction.units.formatted2()) }
-    var priceStr by remember(transaction.pk) { mutableStateOf(transaction.pricePerUnit.formatted2()) }
-    var amountStr by remember(transaction.pk) { mutableStateOf(transaction.amount(hType).formatted2()) }
+    var unitsStr by remember(transaction.pk) { mutableStateOf(transaction.units.formattedPlain()) }
+    var priceStr by remember(transaction.pk) { mutableStateOf(transaction.pricePerUnit.formattedPlain()) }
+    var amountStr by remember(transaction.pk) { mutableStateOf(transaction.amount(hType).formattedPlain()) }
     var dateMillis by remember(transaction.pk) { mutableStateOf(transaction.dateMillis) }
     var notes by remember(transaction.pk) { mutableStateOf(transaction.notes ?: "") }
     var brokerPk by remember(transaction.pk) { mutableStateOf(transaction.brokerPk) }
     var inrRateStr by remember(transaction.pk) {
-        mutableStateOf((transaction.inrExchangeRate ?: category?.lastInrExchangeRate)?.formatted2() ?: "")
+        mutableStateOf((transaction.inrExchangeRate ?: category?.lastInrExchangeRate)?.formattedPlain() ?: "")
     }
     var isReinvested by remember(transaction.pk) { mutableStateOf(transaction.isCapitalReinvested) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
-    val isSell = selectedCfg.rawType.uppercase().contains("SELL") || selectedCfg.rawType.uppercase().contains("WITHDRAWAL")
+    val isSell = selectedCfg.rawType.uppercase().contains("SELL") ||
+        selectedCfg.rawType.uppercase().contains("WITHDRAWAL") ||
+        selectedCfg.rawType.uppercase().contains("MATURITY") ||
+        selectedCfg.rawType.uppercase().contains("SURRENDER") ||
+        selectedCfg.cashDirection == CashDirection.INFLOW
     val isValid = if (selectedCfg.isUnitBased) (unitsStr.toDoubleOrNull() ?: 0.0) > 0 && (priceStr.toDoubleOrNull() ?: 0.0) > 0
     else (amountStr.toDoubleOrNull() ?: 0.0) > 0
 
@@ -1282,30 +1546,30 @@ fun StockValueAnalysisFormDialog(
     onDismiss: () -> Unit
 ) {
     var industry by remember(existing?.pk) { mutableStateOf(existing?.industry ?: "") }
-    var cmpStr by remember(existing?.pk) { mutableStateOf((existing?.cmp ?: asset.currentPrice).formatted2()) }
-    var bookValueStr by remember(existing?.pk) { mutableStateOf(existing?.bookValue?.takeIf { it > 0 }?.formatted2() ?: "") }
+    var cmpStr by remember(existing?.pk) { mutableStateOf((existing?.cmp ?: asset.currentPrice).formattedPlain()) }
+    var bookValueStr by remember(existing?.pk) { mutableStateOf(existing?.bookValue?.takeIf { it > 0 }?.formattedPlain() ?: "") }
     var historicalYears by remember(existing?.pk) { mutableStateOf(max(2, existing?.epsList?.size ?: 4)) }
     val epsStrings = remember(existing?.pk) {
         mutableStateListOf<String>().apply {
             val loaded = existing?.epsList.orEmpty()
-            repeat(max(4, loaded.size)) { i -> add(loaded.getOrNull(i)?.formatted2() ?: "") }
+            repeat(max(4, loaded.size)) { i -> add(loaded.getOrNull(i)?.formattedPlain() ?: "") }
         }
     }
     val dpsStrings = remember(existing?.pk) {
         mutableStateListOf<String>().apply {
             val loaded = existing?.dpsList.orEmpty()
-            repeat(max(4, loaded.size)) { i -> add(loaded.getOrNull(i)?.formatted2() ?: "") }
+            repeat(max(4, loaded.size)) { i -> add(loaded.getOrNull(i)?.formattedPlain() ?: "") }
         }
     }
     while (epsStrings.size < historicalYears) epsStrings.add("")
     while (dpsStrings.size < historicalYears) dpsStrings.add("")
 
-    var industryPEStr by remember(existing?.pk) { mutableStateOf(existing?.industryPE?.takeIf { it > 0 }?.formatted2() ?: "") }
-    var intrinsicPEStr by remember(existing?.pk) { mutableStateOf(existing?.intrinsicPE?.takeIf { it > 0 }?.formatted2() ?: "") }
-    var debtToEquityStr by remember(existing?.pk) { mutableStateOf(existing?.debtToEquity?.takeIf { it > 0 }?.formatted2() ?: "") }
-    var priceToSalesStr by remember(existing?.pk) { mutableStateOf(existing?.priceToSales?.takeIf { it > 0 }?.formatted2() ?: "") }
-    var fcfStr by remember(existing?.pk) { mutableStateOf(existing?.freeCashFlow?.takeIf { it > 0 }?.formatted0() ?: "") }
-    var fcfRatioStr by remember(existing?.pk) { mutableStateOf(existing?.freeCashFlowRatio?.takeIf { it > 0 }?.formatted2() ?: "") }
+    var industryPEStr by remember(existing?.pk) { mutableStateOf(existing?.industryPE?.takeIf { it > 0 }?.formattedPlain() ?: "") }
+    var intrinsicPEStr by remember(existing?.pk) { mutableStateOf(existing?.intrinsicPE?.takeIf { it > 0 }?.formattedPlain() ?: "") }
+    var debtToEquityStr by remember(existing?.pk) { mutableStateOf(existing?.debtToEquity?.takeIf { it > 0 }?.formattedPlain() ?: "") }
+    var priceToSalesStr by remember(existing?.pk) { mutableStateOf(existing?.priceToSales?.takeIf { it > 0 }?.formattedPlain() ?: "") }
+    var fcfStr by remember(existing?.pk) { mutableStateOf(existing?.freeCashFlow?.takeIf { it > 0 }?.formattedPlain() ?: "") }
+    var fcfRatioStr by remember(existing?.pk) { mutableStateOf(existing?.freeCashFlowRatio?.takeIf { it > 0 }?.formattedPlain() ?: "") }
     var investmentPeriod by remember(existing?.pk) { mutableStateOf(existing?.investmentPeriod ?: 3) }
 
     val epsList = epsStrings.take(historicalYears).mapNotNull { it.trim().toDoubleOrNull() }
@@ -1313,15 +1577,16 @@ fun StockValueAnalysisFormDialog(
     val cmpVal = cmpStr.toDoubleOrNull() ?: asset.currentPrice
     val indPE = industryPEStr.toDoubleOrNull() ?: 0.0
     val intPE = intrinsicPEStr.toDoubleOrNull() ?: 0.0
-    val bestCasePE = if (indPE > 0 && intPE > 0) (indPE + intPE) / 2.0 else max(indPE, intPE)
 
     val epsCagr = if (epsList.size >= 2 && epsList.last() > 0 && epsList.first() > 0) {
         Math.pow(epsList.first() / epsList.last(), 1.0 / (epsList.size - 1)) - 1.0
     } else 0.0
-    val divPayout = if (epsList.isNotEmpty() && dpsList.isNotEmpty()) {
-        val pairs = epsList.zip(dpsList).filter { it.first > 0 }
-        if (pairs.isNotEmpty()) pairs.map { it.second / it.first }.average() else 0.0
-    } else 0.0
+    val latestEPS = epsList.firstOrNull() ?: 0.0
+    val latestDPS = dpsList.firstOrNull() ?: 0.0
+    val currentPE = if (latestEPS > 0.0) cmpVal / latestEPS else 0.0
+    val basePE = if (intPE > 0.0) intPE else currentPE
+    val bestCasePE = if (basePE > 0.0) basePE * (1.0 + epsCagr) else 0.0
+    val divPayout = if (latestEPS > 0.0) latestDPS / latestEPS else 0.0
 
     val previewEntity = StockValueAnalysisEntity(
         cmp = cmpVal, industry = industry,
@@ -1346,7 +1611,7 @@ fun StockValueAnalysisFormDialog(
                         Column {
                             Text("LIVE VALUATION", fontSize = 9.sp, fontWeight = FontWeight.Bold)
                             Text("Intrinsic: ₹${previewEntity.intrinsicValue.formatted2()}", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                            Text("Proj CAGR: ${(previewEntity.overallProjectedCAGR * 100.0).formatted1()}%", fontSize = 11.sp, color = AppTheme.Accent)
+                            Text("Proj Price: ₹${previewEntity.projectedPrice.formatted2()} · CAGR: ${(previewEntity.overallProjectedCAGR * 100.0).formatted2()}%", fontSize = 11.sp, color = AppTheme.Accent)
                         }
                         PillBadge(if (previewEntity.isUndervalued) "Undervalued" else "Overvalued", if (previewEntity.isUndervalued) AppTheme.Profit else AppTheme.Loss)
                     }
@@ -1359,7 +1624,13 @@ fun StockValueAnalysisFormDialog(
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Historical Years: $historicalYears", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     Row {
-                        TextButton(onClick = { if (historicalYears > 2) historicalYears-- }) { Text("- Year") }
+                        TextButton(onClick = {
+                            if (historicalYears > 2) {
+                                historicalYears--
+                                while (epsStrings.size > historicalYears) epsStrings.removeAt(epsStrings.lastIndex)
+                                while (dpsStrings.size > historicalYears) dpsStrings.removeAt(dpsStrings.lastIndex)
+                            }
+                        }) { Text("- Year") }
                         TextButton(onClick = { if (historicalYears < 30) { historicalYears++; epsStrings.add(""); dpsStrings.add("") } }) { Text("+ Year") }
                     }
                 }
@@ -1478,17 +1749,37 @@ fun StockValueAnalysisDetailDialog(
                     PillBadge(if (analysis.isUndervalued) "UNDERVALUED" else "OVERVALUED", if (analysis.isUndervalued) AppTheme.Profit else AppTheme.Loss)
                 }
                 HorizontalDivider()
-                Text("Round-2: Value Analysis", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text("Round-2: Historical EPS & Value Analysis", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 Text("Hist Growth CAGR: ${(analysis.epsGrowthRate * 100.0).formatted2()}% | Current PE: ${analysis.currentPE.formatted2()} | PEG: ${analysis.pegRatio.formatted2()}", fontSize = 11.sp)
                 Text("Industry PE: ${analysis.industryPE.formatted2()} | Intrinsic PE: ${analysis.intrinsicPE.formatted2()} | Best Case PE: ${analysis.bestCasePE.formatted2()}", fontSize = 11.sp)
-                Text("Round-3: Additional Ratios", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                if (analysis.epsList.isNotEmpty()) {
+                    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        analysis.epsList.forEachIndexed { idx, ep ->
+                            val dp = analysis.dpsList.getOrNull(idx) ?: 0.0
+                            val yoy = analysis.yearWiseGrowthRates.getOrNull(idx)
+                            Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)) {
+                                Column(modifier = Modifier.padding(8.dp)) {
+                                    Text(if (idx == 0) "Latest" else "Yr -$idx", fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                    Text("EPS ₹${ep.formatted2()}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("DPS ₹${dp.formatted2()}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if (yoy != null) {
+                                        Text("${if (yoy >= 0) "+" else ""}${(yoy * 100.0).formatted1()}% YoY", fontSize = 9.sp, color = if (yoy >= 0) AppTheme.Profit else AppTheme.Loss)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Text("Round-3: Financial Strength & Cash Ratios", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 Text("Book Value: ₹${analysis.bookValue.formatted2()} | P/B: ${analysis.pbRatio.formatted2()} | ROE: ${(analysis.roe * 100.0).formatted1()}%", fontSize = 11.sp)
-                Text("D/E: ${analysis.debtToEquity.formatted2()} | P/S: ${analysis.priceToSales.formatted2()} | FCF: ${analysis.freeCashFlow.formattedIndianRupees()}", fontSize = 11.sp)
+                Text("D/E: ${analysis.debtToEquity.formatted2()} | P/S: ${analysis.priceToSales.formatted2()} | FCF: ${analysis.freeCashFlow.formattedIndianRupees()} | FCF Ratio: ${analysis.freeCashFlowRatio.formatted2()}", fontSize = 11.sp)
                 Text("Round-4: Gains & CAGR Forecast (${analysis.investmentPeriod}Y)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text("Projected Growth: ${(analysis.consensusGrowthRate * 100.0).formatted1()}% | Payout Ratio: ${(analysis.consensusDivPayoutRatio * 100.0).formatted1()}%", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 analysis.projectedEpsYearWise.forEachIndexed { idx, eps ->
                     val div = analysis.projectedDividendsYearWise.getOrNull(idx) ?: 0.0
                     Text("Year ${idx + 1}: EPS ₹${eps.formatted2()} · Div ₹${div.formatted2()}", fontSize = 11.sp)
                 }
+                Text("Total Proj Cap Gains + Divs: ₹${analysis.overallProjectedCapitalGains.formatted2()}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 Text("Projected Price: ₹${analysis.projectedPrice.formatted2()} | Consol. CAGR: ${(analysis.overallProjectedCAGR * 100.0).formatted1()}%", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AppTheme.Profit)
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1528,12 +1819,19 @@ fun StockDCFAnalysisFormDialog(
     portfolioService: PortfolioService,
     onDismiss: () -> Unit
 ) {
-    var startingFCF by remember(existing?.pk) { mutableStateOf(existing?.startingFCF ?: valueAnalysis?.freeCashFlow?.takeIf { it > 0 } ?: 1000.0) }
+    val initFcf = existing?.startingFCF ?: valueAnalysis?.freeCashFlow?.takeIf { it > 0 } ?: 1000.0
+    val initShares = existing?.shares ?: 10.0
+    var startingFCFStr by remember(existing?.pk) { mutableStateOf(initFcf.formattedPlain()) }
     var growthRate by remember(existing?.pk) { mutableStateOf(existing?.growthRate ?: 10.0) }
+    var growthStr by remember(existing?.pk) { mutableStateOf((existing?.growthRate ?: 10.0).formatted1()) }
     var discountRate by remember(existing?.pk) { mutableStateOf(existing?.discountRate ?: 12.0) }
+    var discountStr by remember(existing?.pk) { mutableStateOf((existing?.discountRate ?: 12.0).formatted1()) }
     var terminalGrowth by remember(existing?.pk) { mutableStateOf(existing?.terminalGrowth ?: 4.0) }
-    var shares by remember(existing?.pk) { mutableStateOf(existing?.shares ?: 10.0) }
+    var terminalStr by remember(existing?.pk) { mutableStateOf((existing?.terminalGrowth ?: 4.0).formatted1()) }
+    var sharesStr by remember(existing?.pk) { mutableStateOf(initShares.formattedPlain()) }
 
+    val startingFCF = startingFCFStr.toDoubleOrNull() ?: 0.0
+    val shares = sharesStr.toDoubleOrNull() ?: 0.0
     val model = StockDCFAnalysisEntity(
         cmp = asset.currentPrice, startingFCF = startingFCF, growthRate = growthRate,
         discountRate = discountRate, terminalGrowth = terminalGrowth, shares = shares
@@ -1551,20 +1849,29 @@ fun StockDCFAnalysisFormDialog(
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(value = startingFCF.formatted1(), onValueChange = { it.toDoubleOrNull()?.let { v -> startingFCF = v } }, label = { Text("Starting FCF (Cr)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
-                    IconButton(onClick = { startingFCF = max(0.1, startingFCF - 100.0) }) { Icon(Icons.Default.Remove, null) }
-                    IconButton(onClick = { startingFCF += 100.0 }) { Icon(Icons.Default.Add, null) }
+                    OutlinedTextField(value = startingFCFStr, onValueChange = { startingFCFStr = it }, label = { Text("Starting FCF (Cr)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { val n = max(0.1, startingFCF - 100.0); startingFCFStr = n.formatted1() }) { Icon(Icons.Default.Remove, null) }
+                    IconButton(onClick = { val n = startingFCF + 100.0; startingFCFStr = n.formatted1() }) { Icon(Icons.Default.Add, null) }
                 }
-                Text("Growth Rate: ${growthRate.formatted1()}%", fontSize = 12.sp)
-                Slider(value = growthRate.toFloat(), onValueChange = { growthRate = it.toDouble() }, valueRange = -20f..100f)
-                Text("Discount Rate: ${discountRate.formatted1()}%", fontSize = 12.sp)
-                Slider(value = discountRate.toFloat(), onValueChange = { discountRate = it.toDouble() }, valueRange = 1f..50f)
-                Text("Terminal Growth: ${terminalGrowth.formatted1()}%", fontSize = 12.sp)
-                Slider(value = terminalGrowth.toFloat(), onValueChange = { terminalGrowth = it.toDouble() }, valueRange = 0f..15f)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Growth Rate (%)", fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = growthStr, onValueChange = { growthStr = it; it.toDoubleOrNull()?.let { v -> growthRate = v.coerceIn(-20.0, 100.0) } }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.width(84.dp))
+                }
+                Slider(value = growthRate.toFloat(), onValueChange = { growthRate = it.toDouble(); growthStr = growthRate.formatted1() }, valueRange = -20f..100f)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Discount Rate (%)", fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = discountStr, onValueChange = { discountStr = it; it.toDoubleOrNull()?.let { v -> discountRate = v.coerceIn(1.0, 50.0) } }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.width(84.dp))
+                }
+                Slider(value = discountRate.toFloat(), onValueChange = { discountRate = it.toDouble(); discountStr = discountRate.formatted1() }, valueRange = 1f..50f)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Terminal Growth (%)", fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = terminalStr, onValueChange = { terminalStr = it; it.toDoubleOrNull()?.let { v -> terminalGrowth = v.coerceIn(0.0, 15.0) } }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.width(84.dp))
+                }
+                Slider(value = terminalGrowth.toFloat(), onValueChange = { terminalGrowth = it.toDouble(); terminalStr = terminalGrowth.formatted1() }, valueRange = 0f..15f)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(value = shares.formatted2(), onValueChange = { it.toDoubleOrNull()?.let { v -> shares = v } }, label = { Text("Shares (Cr)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
-                    IconButton(onClick = { shares = max(0.1, shares - 5.0) }) { Icon(Icons.Default.Remove, null) }
-                    IconButton(onClick = { shares += 5.0 }) { Icon(Icons.Default.Add, null) }
+                    OutlinedTextField(value = sharesStr, onValueChange = { sharesStr = it }, label = { Text("Shares (Cr)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { val n = max(0.1, shares - 5.0); sharesStr = n.formatted2() }) { Icon(Icons.Default.Remove, null) }
+                    IconButton(onClick = { val n = shares + 5.0; sharesStr = n.formatted2() }) { Icon(Icons.Default.Add, null) }
                 }
                 HorizontalDivider()
                 Text("10-Year FCF Projection", fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -1572,11 +1879,19 @@ fun StockDCFAnalysisFormDialog(
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("Year ${row.year}", fontSize = 10.sp)
                         Text("FCF ${row.fcf.formatted1()}", fontSize = 10.sp)
-                        Text("DF ${row.discountFactor.formatted2()}", fontSize = 10.sp)
+                        Text("DF ${String.format(Locale.US, "%.3f", row.discountFactor)}", fontSize = 10.sp)
                         Text("PV ${row.pv.formatted1()}", fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
-                Text("PV Terminal Value: ₹${model.pvOfTerminalValue.formattedIndianRupees()} Cr", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                HorizontalDivider()
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Terminal Value (Undisc.)", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("₹${model.terminalValue.formattedIndianRupees()} Cr", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("PV of Terminal Value", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text("₹${model.pvOfTerminalValue.formattedIndianRupees()} Cr", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = AppTheme.Accent)
+                }
             }
         },
         confirmButton = {
@@ -1599,6 +1914,42 @@ private fun ratingColor(rating: BuyDecisionRating): Color = when (rating) {
     BuyDecisionRating.ACCUMULATE -> AppTheme.Accent
     BuyDecisionRating.HOLD -> AppTheme.Warning
     BuyDecisionRating.AVOID_SELL -> AppTheme.Loss
+}
+
+private fun ratingIcon(rating: BuyDecisionRating): androidx.compose.ui.graphics.vector.ImageVector = when (rating) {
+    BuyDecisionRating.STRONG_BUY -> Icons.Default.RocketLaunch
+    BuyDecisionRating.BUY -> Icons.Default.ShoppingCart
+    BuyDecisionRating.ACCUMULATE -> Icons.Default.AddCircle
+    BuyDecisionRating.HOLD -> Icons.Default.PauseCircle
+    BuyDecisionRating.AVOID_SELL -> Icons.Default.Warning
+}
+
+@Composable
+private fun DecisionBandBox(
+    title: String,
+    price: Double,
+    sym: String,
+    isActive: Boolean,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    val bg = if (isActive) color.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+    val borderCol = if (isActive) color.copy(alpha = 0.6f) else Color.Transparent
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = bg,
+        modifier = modifier.border(if (isActive) 1.dp else 0.dp, borderCol, RoundedCornerShape(8.dp))
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(title.uppercase(), fontSize = 8.sp, fontWeight = FontWeight.Bold, color = if (isActive) color else MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                if (price > 0) "≤ $sym${price.formattedComma()}" else "N/A",
+                fontSize = 11.sp,
+                fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
+                color = if (isActive) color else MaterialTheme.colorScheme.onSurface
+            )
+        }
+    }
 }
 
 @Composable
@@ -1624,11 +1975,25 @@ fun BuyDecisionHelperListScreen(state: PortfolioState, portfolioService: Portfol
     Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         AppCard {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Column {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("Buy Decision Helper & Watchlist", fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     val sb = helpers.count { h -> h.currentRating(h.activePrice(h.assetPk?.let { state.assetsByPk[it] })) == BuyDecisionRating.STRONG_BUY }
                     val b = helpers.count { h -> val r = h.currentRating(h.activePrice(h.assetPk?.let { state.assetsByPk[it] })); r == BuyDecisionRating.BUY || r == BuyDecisionRating.ACCUMULATE }
-                    Text("Strong Buy: $sb · Buy/Acc: $b · Total: ${helpers.size}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Surface(shape = CircleShape, color = Color(0xFF28CD41).copy(alpha = 0.14f)) {
+                            Row(modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Icon(Icons.Default.RocketLaunch, null, tint = Color(0xFF28CD41), modifier = Modifier.size(10.dp))
+                                Text("Strong Buy: $sb", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF28CD41))
+                            }
+                        }
+                        Surface(shape = CircleShape, color = AppTheme.Accent.copy(alpha = 0.14f)) {
+                            Row(modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Icon(Icons.Default.ShoppingCart, null, tint = AppTheme.Accent, modifier = Modifier.size(10.dp))
+                                Text("Buy/Acc: $b", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = AppTheme.Accent)
+                            }
+                        }
+                        PillBadge("Total: ${helpers.size}", Color.Gray)
+                    }
                 }
                 Button(onClick = { showAdd = true }) { Text("Add Target", fontSize = 12.sp) }
             }
@@ -1637,6 +2002,11 @@ fun BuyDecisionHelperListScreen(state: PortfolioState, portfolioService: Portfol
             value = searchText, onValueChange = { searchText = it },
             placeholder = { Text("Search asset or ticker...", fontSize = 13.sp) },
             leadingIcon = { Icon(Icons.Default.Search, null, modifier = Modifier.size(18.dp)) },
+            trailingIcon = {
+                if (searchText.isNotEmpty()) {
+                    IconButton(onClick = { searchText = "" }) { Icon(Icons.Default.Clear, "Clear") }
+                }
+            },
             singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()
         )
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1661,6 +2031,7 @@ fun BuyDecisionHelperListScreen(state: PortfolioState, portfolioService: Portfol
                     val code = helper.activeCurrencyCode(asset, cat)
                     val sym = Formatters.currencySymbol(code)
                     val rating = helper.currentRating(cmp)
+                    val rColor = ratingColor(rating)
                     AppCard(modifier = Modifier.clickable { helperToEdit = helper }) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
                             Column(modifier = Modifier.weight(1f)) {
@@ -1669,24 +2040,29 @@ fun BuyDecisionHelperListScreen(state: PortfolioState, portfolioService: Portfol
                                     val tkr = helper.activeTicker(asset)
                                     if (tkr.isNotEmpty()) PillBadge(tkr, AppTheme.Accent)
                                 }
-                                Text(if (asset != null) "Portfolio Asset · CMP $sym${cmp.formatted2()}" else "Watchlist Entry · CMP $sym${cmp.formatted2()}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(if (asset != null) "Portfolio Asset · CMP $sym${cmp.formattedComma()}" else "Watchlist Entry · CMP $sym${cmp.formattedComma()}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                PillBadge(rating.rawValue, ratingColor(rating))
+                                Surface(shape = RoundedCornerShape(8.dp), color = rColor.copy(alpha = 0.14f)) {
+                                    Row(modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                        Icon(ratingIcon(rating), null, tint = rColor, modifier = Modifier.size(12.dp))
+                                        Text(rating.rawValue, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = rColor)
+                                    }
+                                }
                                 IconButton(onClick = { portfolioService.deleteBuyDecisionHelper(helper.pk) }, modifier = Modifier.size(28.dp)) {
                                     Icon(Icons.Default.Delete, null, tint = AppTheme.Loss, modifier = Modifier.size(16.dp))
                                 }
                             }
                         }
-                        Spacer(Modifier.height(6.dp))
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("Strong ≤ $sym${helper.strongBuyPrice.formatted2()}", fontSize = 10.sp)
-                            Text("Buy ≤ $sym${helper.buyPrice.formatted2()}", fontSize = 10.sp)
-                            Text("Acc ≤ $sym${helper.accumulatePrice.formatted2()}", fontSize = 10.sp)
-                            Text("Hold ≤ $sym${helper.holdPrice.formatted2()}", fontSize = 10.sp)
+                        Spacer(Modifier.height(8.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            DecisionBandBox("Strong", helper.strongBuyPrice, sym, rating == BuyDecisionRating.STRONG_BUY, Color(0xFF28CD41), Modifier.weight(1f))
+                            DecisionBandBox("Buy", helper.buyPrice, sym, rating == BuyDecisionRating.BUY, AppTheme.Gain, Modifier.weight(1f))
+                            DecisionBandBox("Acc", helper.accumulatePrice, sym, rating == BuyDecisionRating.ACCUMULATE, AppTheme.Accent, Modifier.weight(1f))
+                            DecisionBandBox("Hold", helper.holdPrice, sym, rating == BuyDecisionRating.HOLD, AppTheme.Warning, Modifier.weight(1f))
                         }
                         if (helper.notes.isNotEmpty()) {
-                            Spacer(Modifier.height(4.dp))
+                            Spacer(Modifier.height(6.dp))
                             Text(helper.notes, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
@@ -1710,19 +2086,29 @@ fun BuyDecisionHelperFormDialog(
     onDismiss: () -> Unit
 ) {
     var selectedAssetPk by remember(helperToEdit?.pk) { mutableStateOf(helperToEdit?.assetPk ?: defaultAsset?.pk) }
-    var name by remember(helperToEdit?.pk) { mutableStateOf(helperToEdit?.name ?: "") }
-    var ticker by remember(helperToEdit?.pk) { mutableStateOf(helperToEdit?.ticker ?: "") }
-    var currentPriceStr by remember(helperToEdit?.pk) { mutableStateOf(helperToEdit?.currentPrice?.takeIf { it > 0 }?.formatted2() ?: "") }
-    var currencyCode by remember(helperToEdit?.pk) { mutableStateOf(helperToEdit?.currencyCode ?: "USD") }
-    var strongBuyStr by remember(helperToEdit?.pk) { mutableStateOf(helperToEdit?.strongBuyPrice?.takeIf { it > 0 }?.formatted2() ?: "") }
-    var buyStr by remember(helperToEdit?.pk) { mutableStateOf(helperToEdit?.buyPrice?.takeIf { it > 0 }?.formatted2() ?: "") }
-    var accumulateStr by remember(helperToEdit?.pk) { mutableStateOf(helperToEdit?.accumulatePrice?.takeIf { it > 0 }?.formatted2() ?: "") }
-    var holdStr by remember(helperToEdit?.pk) { mutableStateOf(helperToEdit?.holdPrice?.takeIf { it > 0 }?.formatted2() ?: "") }
-    var avoidStr by remember(helperToEdit?.pk) { mutableStateOf(helperToEdit?.avoidPrice?.takeIf { it > 0 }?.formatted2() ?: "") }
+    var name by remember(helperToEdit?.pk) { mutableStateOf(helperToEdit?.name ?: defaultAsset?.name ?: "") }
+    var ticker by remember(helperToEdit?.pk) { mutableStateOf(helperToEdit?.ticker ?: defaultAsset?.ticker ?: "") }
+    var currentPriceStr by remember(helperToEdit?.pk) {
+        mutableStateOf(
+            helperToEdit?.currentPrice?.takeIf { it > 0 }?.formattedPlain()
+                ?: defaultAsset?.currentPrice?.takeIf { it > 0 }?.formattedPlain()
+                ?: ""
+        )
+    }
+    var currencyCode by remember(helperToEdit?.pk) {
+        mutableStateOf(helperToEdit?.currencyCode ?: defaultAsset?.let { state.categoryFor(it)?.currencyCode } ?: "USD")
+    }
+    var strongBuyStr by remember(helperToEdit?.pk) { mutableStateOf(helperToEdit?.strongBuyPrice?.takeIf { it > 0 }?.formattedPlain() ?: "") }
+    var buyStr by remember(helperToEdit?.pk) { mutableStateOf(helperToEdit?.buyPrice?.takeIf { it > 0 }?.formattedPlain() ?: "") }
+    var accumulateStr by remember(helperToEdit?.pk) { mutableStateOf(helperToEdit?.accumulatePrice?.takeIf { it > 0 }?.formattedPlain() ?: "") }
+    var holdStr by remember(helperToEdit?.pk) { mutableStateOf(helperToEdit?.holdPrice?.takeIf { it > 0 }?.formattedPlain() ?: "") }
+    var avoidStr by remember(helperToEdit?.pk) { mutableStateOf(helperToEdit?.avoidPrice?.takeIf { it > 0 }?.formattedPlain() ?: "") }
     var notes by remember(helperToEdit?.pk) { mutableStateOf(helperToEdit?.notes ?: "") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     val linkedAsset = selectedAssetPk?.let { state.assetsByPk[it] }
+    val linkedCurrency = linkedAsset?.let { state.categoryFor(it)?.currencyCode } ?: currencyCode
+    val linkedSym = Formatters.currencySymbol(linkedCurrency)
     val cmp = linkedAsset?.currentPrice ?: (currentPriceStr.toDoubleOrNull() ?: 0.0)
     val preview = BuyDecisionHelperEntity(
         currentPrice = cmp,
@@ -1741,10 +2127,20 @@ fun BuyDecisionHelperFormDialog(
                     label = "Link to Portfolio Asset",
                     selectedLabel = linkedAsset?.name ?: "None (Standalone / Watchlist Entry)",
                     options = listOf("None (Standalone / Watchlist Entry)" to null) + state.assets.map { it.name to it.pk },
-                    onSelect = { selectedAssetPk = it }
+                    onSelect = { pk ->
+                        selectedAssetPk = pk
+                        pk?.let { state.assetsByPk[it] }?.let { a ->
+                            if (helperToEdit == null) {
+                                name = a.name
+                                ticker = a.ticker
+                                currencyCode = state.categoryFor(a)?.currencyCode ?: currencyCode
+                                if (a.currentPrice > 0) currentPriceStr = a.currentPrice.formattedPlain()
+                            }
+                        }
+                    }
                 )
                 if (linkedAsset != null) {
-                    Text("Current Price (CMP): ${linkedAsset.currentPrice.formatted2()}", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Current Price (CMP): $linkedSym${linkedAsset.currentPrice.formatted2()} ($linkedCurrency)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 } else {
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Asset Name (e.g. NVIDIA)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = ticker, onValueChange = { ticker = it.uppercase() }, label = { Text("Ticker Symbol") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -1780,7 +2176,7 @@ fun BuyDecisionHelperFormDialog(
                 portfolioService.saveBuyDecisionHelper(
                     existingPk = helperToEdit?.pk, assetPk = selectedAssetPk,
                     name = name, ticker = ticker, currentPrice = currentPriceStr.toDoubleOrNull() ?: 0.0,
-                    currencyCode = currencyCode, notes = notes,
+                    currencyCode = linkedCurrency, notes = notes,
                     strongBuyPrice = strongBuyStr.toDoubleOrNull() ?: 0.0,
                     buyPrice = buyStr.toDoubleOrNull() ?: 0.0,
                     accumulatePrice = accumulateStr.toDoubleOrNull() ?: 0.0,
@@ -1821,10 +2217,24 @@ fun AllAssetNotesScreen(state: PortfolioState, portfolioService: PortfolioServic
                 Button(onClick = { showAdd = true }, enabled = state.assets.isNotEmpty()) { Text("Add Note", fontSize = 12.sp) }
             }
             Spacer(Modifier.height(8.dp))
-            OutlinedTextField(value = searchText, onValueChange = { searchText = it }, placeholder = { Text("Search title, rationale, or asset name...", fontSize = 12.sp) }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            Spacer(Modifier.height(8.dp))
-            val filterLabel = selectedAssetPk?.let { state.assetsByPk[it]?.name } ?: "All Assets (${state.assets.size})"
-            DropdownSelector("Filter by Asset", filterLabel, listOf("All Assets (${state.assets.size})" to null) + state.assets.map { it.name to it.pk }, { selectedAssetPk = it })
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = searchText,
+                    onValueChange = { searchText = it },
+                    placeholder = { Text("Search title, rationale, or asset...", fontSize = 12.sp) },
+                    leadingIcon = { Icon(Icons.Default.Search, null, modifier = Modifier.size(16.dp)) },
+                    trailingIcon = {
+                        if (searchText.isNotEmpty()) {
+                            IconButton(onClick = { searchText = "" }) { Icon(Icons.Default.Clear, "Clear", modifier = Modifier.size(16.dp)) }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.weight(1.3f)
+                )
+                val filterLabel = selectedAssetPk?.let { state.assetsByPk[it]?.name } ?: "All Assets (${state.assets.size})"
+                DropdownSelector("Filter", filterLabel, listOf("All Assets (${state.assets.size})" to null) + state.assets.map { it.name to it.pk }, { selectedAssetPk = it }, modifier = Modifier.weight(1f))
+            }
         }
         if (filtered.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1834,13 +2244,20 @@ fun AllAssetNotesScreen(state: PortfolioState, portfolioService: PortfolioServic
             LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(filtered, key = { it.pk }) { note ->
                     val assetName = note.assetPk?.let { state.assetsByPk[it]?.name } ?: "Asset"
+                    var menuOpen by remember { mutableStateOf(false) }
                     AppCard(modifier = Modifier.clickable { noteToEdit = note }) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             PillBadge(assetName, AppTheme.Accent)
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(Formatters.formatDateAbbreviated(note.dateMillis), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                IconButton(onClick = { portfolioService.deleteAssetNote(note.pk) }, modifier = Modifier.size(26.dp)) {
-                                    Icon(Icons.Default.Delete, null, tint = AppTheme.Loss, modifier = Modifier.size(16.dp))
+                                Box {
+                                    IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(26.dp)) {
+                                        Icon(Icons.Default.MoreHoriz, null, modifier = Modifier.size(16.dp))
+                                    }
+                                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                        DropdownMenuItem(text = { Text("Edit") }, onClick = { menuOpen = false; noteToEdit = note })
+                                        DropdownMenuItem(text = { Text("Delete", color = AppTheme.Loss) }, onClick = { menuOpen = false; portfolioService.deleteAssetNote(note.pk) })
+                                    }
                                 }
                             }
                         }
@@ -1909,8 +2326,8 @@ fun EditAssetNoteDialog(note: AssetNoteEntity, portfolioService: PortfolioServic
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                DatePickerRow("Note Date", dateMillis, { dateMillis = it })
                 OutlinedTextField(value = desc, onValueChange = { desc = it }, label = { Text("Description") }, minLines = 4, modifier = Modifier.fillMaxWidth())
+                DatePickerRow("Note Date", dateMillis, { dateMillis = it })
             }
         },
         confirmButton = {
@@ -1967,22 +2384,38 @@ fun RemindersListScreen(state: PortfolioState, portfolioService: PortfolioServic
                 items(filtered, key = { it.pk }) { rem ->
                     val assetName = rem.assetPk?.let { state.assetsByPk[it]?.name } ?: "Asset"
                     val overdue = !rem.isCompleted && rem.eventDateMillis < now
+                    var menuOpen by remember { mutableStateOf(false) }
                     AppCard(modifier = Modifier.clickable { reminderToEdit = rem }) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             IconButton(onClick = { portfolioService.toggleReminderCompleted(rem.pk, !rem.isCompleted) }) {
                                 Icon(if (rem.isCompleted) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked, null, tint = if (rem.isCompleted) AppTheme.Profit else AppTheme.Accent)
                             }
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(rem.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, textDecoration = if (rem.isCompleted) TextDecoration.LineThrough else TextDecoration.None)
                                     if (overdue) PillBadge("OVERDUE", AppTheme.Loss)
                                 }
                                 PillBadge(assetName, AppTheme.Accent)
-                                Text(Formatters.formatDateTimeAbbreviated(rem.eventDateMillis), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    if (overdue) Icon(Icons.Default.Warning, contentDescription = null, tint = AppTheme.Loss, modifier = Modifier.size(12.dp))
+                                    Text(
+                                        Formatters.formatDateTimeAbbreviated(rem.eventDateMillis),
+                                        fontSize = 11.sp,
+                                        color = if (overdue) AppTheme.Loss else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontWeight = if (overdue) FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                }
                                 if (rem.notes.isNotEmpty()) Text(rem.notes, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            IconButton(onClick = { portfolioService.deleteAssetReminder(rem.pk) }) {
-                                Icon(Icons.Default.Delete, null, tint = AppTheme.Loss, modifier = Modifier.size(18.dp))
+                            Box {
+                                IconButton(onClick = { menuOpen = true }) {
+                                    Icon(Icons.Default.MoreHoriz, null, modifier = Modifier.size(18.dp))
+                                }
+                                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                    DropdownMenuItem(text = { Text("Edit") }, onClick = { menuOpen = false; reminderToEdit = rem })
+                                    DropdownMenuItem(text = { Text(if (rem.isCompleted) "Mark Upcoming" else "Mark Completed") }, onClick = { menuOpen = false; portfolioService.toggleReminderCompleted(rem.pk, !rem.isCompleted) })
+                                    DropdownMenuItem(text = { Text("Delete", color = AppTheme.Loss) }, onClick = { menuOpen = false; portfolioService.deleteAssetReminder(rem.pk) })
+                                }
                             }
                         }
                     }
@@ -2017,7 +2450,7 @@ fun AssetReminderFormDialog(
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Event Title (e.g. Earnings Report)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                DatePickerRow("Event Date", eventDateMillis, { eventDateMillis = it })
+                DateTimePickerRow("Event Date & Time", eventDateMillis, { eventDateMillis = it })
                 OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Notes (Optional)") }, minLines = 3, modifier = Modifier.fillMaxWidth())
                 if (defaultAsset != null) {
                     Text("Asset: ${defaultAsset.name}", fontSize = 12.sp, fontWeight = FontWeight.Bold)

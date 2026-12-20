@@ -43,7 +43,9 @@ import com.portfoliotracker.domain.Formatters.formatted0
 import com.portfoliotracker.domain.Formatters.formatted2
 import com.portfoliotracker.domain.Formatters.formattedComma
 import com.portfoliotracker.domain.Formatters.formattedCompact
+import com.portfoliotracker.domain.Formatters.formattedPlain
 import com.portfoliotracker.ui.components.AndroidFileShare
+import com.portfoliotracker.ui.components.AssetLastUpdatedBadge
 import com.portfoliotracker.ui.components.DropdownSelector
 import com.portfoliotracker.ui.components.SegmentedControl
 import com.portfoliotracker.ui.theme.AppCard
@@ -52,6 +54,8 @@ import com.portfoliotracker.ui.theme.GainLossBadge
 import com.portfoliotracker.ui.theme.PillBadge
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import java.nio.charset.Charset
+import java.util.Locale
 import java.util.UUID
 import kotlin.math.abs
 
@@ -82,18 +86,33 @@ fun FileImportWizardScreen(
     state: PortfolioState,
     store: SwiftDataSqliteStore,
     initialCategoryPk: Long? = null,
+    initialAssetPk: Long? = null,
     initialMode: ImportMode = ImportMode.TRANSACTIONS,
     onDone: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
 
     var currentStep by remember { mutableStateOf(ImportWizardStep.SOURCE) }
     var importMode by remember { mutableStateOf(initialMode) }
     var selectedCategoryPk by remember(state.categories) {
-        mutableStateOf(initialCategoryPk ?: state.categories.firstOrNull { !it.isBankCategory }?.pk ?: state.categories.firstOrNull()?.pk)
+        mutableStateOf(
+            initialAssetPk?.let { state.assetsByPk[it]?.categoryPk }
+                ?: initialCategoryPk
+                ?: state.categories.firstOrNull { !it.isBankCategory }?.pk
+                ?: state.categories.firstOrNull()?.pk
+        )
     }
     val selectedCategory = selectedCategoryPk?.let { state.categoriesByPk[it] }
+    var targetAssetPk by remember(initialAssetPk, selectedCategoryPk) {
+        mutableStateOf(initialAssetPk)
+    }
+    var holdingTypeOverride by remember(selectedCategoryPk) {
+        val inferred = selectedCategory?.let { cat ->
+            if (cat.isBankCategory) HoldingType.BANK_BALANCE
+            else state.assetsForCategory(cat.pk).firstOrNull()?.holdingType(cat) ?: HoldingType.INVESTMENT
+        } ?: HoldingType.INVESTMENT
+        mutableStateOf(inferred)
+    }
 
     // File data
     var loadedFileName by remember { mutableStateOf<String?>(null) }
@@ -114,7 +133,7 @@ fun FileImportWizardScreen(
     // Step 3: Asset mapping & Rename / Alias
     var distinctRawAssetNames by remember { mutableStateOf<List<String>>(emptyList()) }
     var assetMappings by remember { mutableStateOf<Map<String, AssetMappingChoice>>(emptyMap()) }
-    var defaultBrokerPk by remember(state.brokers) { mutableStateOf(state.brokers.firstOrNull()?.pk) }
+    var defaultBrokerPk by remember { mutableStateOf<Long?>(null) }
     var saveMatchedAsAlias by remember { mutableStateOf(true) }
     var renameAssetChoices by remember { mutableStateOf<Set<String>>(emptySet()) }
 
@@ -123,7 +142,7 @@ fun FileImportWizardScreen(
     var defaultNewPriceStr by remember { mutableStateOf("0") }
     var hideDuplicates by remember { mutableStateOf(false) }
 
-    // Post-import report
+    // Post-import report & undo confirm
     var postImportReport by remember { mutableStateOf<PostImportReport?>(null) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
@@ -132,7 +151,24 @@ fun FileImportWizardScreen(
         allParsedRows.drop(skipHeaderRows + 1)
     } else emptyList()
 
-    fun autoMapHeaders(headers: List<String>) {
+    fun inferHoldingTypeFromText(hint: String) {
+        val lower = hint.lowercase()
+        when {
+            lower.contains("epf") || lower.contains("provident") -> holdingTypeOverride = HoldingType.EPF
+            lower.contains("ppf") || lower.contains("nsc") || lower.contains("post office") -> holdingTypeOverride = HoldingType.POST_OFFICE
+            lower.contains("fixed deposit") || lower.contains(" fd") || lower.contains("fd_") -> holdingTypeOverride = HoldingType.FIXED_DEPOSIT
+            lower.contains("insurance") || lower.contains("annuity") || lower.contains("lic") -> holdingTypeOverride = HoldingType.INSURANCE_ANNUITY
+        }
+    }
+
+    fun decodeCsvBytes(bytes: ByteArray): String {
+        val utf8 = bytes.toString(Charsets.UTF_8)
+        return if (utf8.contains('\uFFFD')) {
+            String(bytes, Charset.forName("windows-1252"))
+        } else utf8
+    }
+
+    fun autoMapHeaders(headers: List<String>, sampleRow: List<String>? = null) {
         val next = mutableMapOf<Int, TargetField>()
         headers.forEachIndexed { idx, rawH ->
             val h = rawH.trim().lowercase()
@@ -146,7 +182,14 @@ fun FileImportWizardScreen(
                 h.contains("tt sell") || h.contains("ttsell") -> TargetField.TT_SELL_RATE
                 h.contains("inr") || h.contains("fx") || h.contains("exchange") -> TargetField.INR_EXCHANGE_RATE
                 h.contains("amount") || h.contains("total") || h.contains("value") || h.contains("contribution") || h.contains("dividend") || h.contains("deposit") || h.contains("credit") || h.contains("debit") -> TargetField.AMOUNT
-                else -> TargetField.IGNORE
+                else -> {
+                    val sample = sampleRow?.getOrNull(idx)?.trim().orEmpty()
+                    when {
+                        sample.isNotEmpty() && !next.containsValue(TargetField.DATE) && ImportEngine.parseDate(sample) != null -> TargetField.DATE
+                        sample.isNotEmpty() && !next.containsValue(TargetField.TRANSACTION_TYPE) && ImportEngine.inferRawTxType(sample, holdingTypeOverride) != null -> TargetField.TRANSACTION_TYPE
+                        else -> TargetField.IGNORE
+                    }
+                }
             }
             next[idx] = mapped
         }
@@ -165,7 +208,10 @@ fun FileImportWizardScreen(
         } else {
             skipHeaderRows = skipHeaderRows.coerceIn(0, (rows.size - 1).coerceAtLeast(0))
         }
-        rows.getOrNull(skipHeaderRows)?.let { autoMapHeaders(it) }
+        val hdr = rows.getOrNull(skipHeaderRows)
+        val sample = rows.getOrNull(skipHeaderRows + 1)
+        if (hdr != null) autoMapHeaders(hdr, sample)
+        inferHoldingTypeFromText("${loadedFileName.orEmpty()} ${rows.take(5).flatten().joinToString(" ")}")
     }
 
     val fileLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -187,7 +233,7 @@ fun FileImportWizardScreen(
             } else {
                 availableSheets = emptyList()
                 selectedSheet = null
-                val text = bytes.toString(Charsets.UTF_8)
+                val text = decodeCsvBytes(bytes)
                 rawCSVText = text
                 applyParsedTable(CSVParser.parse(text), true)
             }
@@ -199,13 +245,10 @@ fun FileImportWizardScreen(
     fun prepareStep2() {
         val headers = headersRow
         if (columnMappings.isEmpty() && headers.isNotEmpty()) {
-            autoMapHeaders(headers)
+            autoMapHeaders(headers, dataRowsAfterHeader.firstOrNull())
         }
         val typeCol = columnMappings.entries.firstOrNull { it.value == TargetField.TRANSACTION_TYPE }?.key
-        val cat = selectedCategory
-        val defaultHType = if (cat?.isBankCategory == true) HoldingType.BANK_BALANCE else {
-            state.assetsForCategory(cat?.pk ?: -1L).firstOrNull()?.holdingType(cat) ?: HoldingType.INVESTMENT
-        }
+        val defaultHType = holdingTypeOverride
         defaultSingleRawType = if (importMode == ImportMode.DIVIDENDS) TransactionType.DIVIDEND.rawValue
         else TransactionTypeRegistry.config(defaultHType).defaultTransactionType
 
@@ -233,12 +276,14 @@ fun FileImportWizardScreen(
             val mapped = mutableMapOf<String, AssetMappingChoice>()
             for (rawName in distinct) {
                 val matched = assetsInCat.firstOrNull { ImportEngine.isAssetNameMatch(it, rawName) }
+                    ?: state.assets.firstOrNull { ImportEngine.isAssetNameMatch(it, rawName) }
                 mapped[rawName] = if (matched != null) AssetMappingChoice.Existing(matched) else AssetMappingChoice.CreateNew(rawName)
             }
             assetMappings = mapped
         } else {
             distinctRawAssetNames = emptyList()
             assetMappings = emptyMap()
+            if (targetAssetPk == null) targetAssetPk = assetsInCat.firstOrNull()?.pk
         }
         currentStep = ImportWizardStep.ASSETS
     }
@@ -255,9 +300,8 @@ fun FileImportWizardScreen(
         val ttSellCol = columnMappings.entries.firstOrNull { it.value == TargetField.TT_SELL_RATE }?.key
 
         val cat = selectedCategory
-        val defaultHType = if (cat?.isBankCategory == true) HoldingType.BANK_BALANCE else {
-            state.assetsForCategory(cat?.pk ?: -1L).firstOrNull()?.holdingType(cat) ?: HoldingType.INVESTMENT
-        }
+        val defaultHType = holdingTypeOverride
+        val fallbackAsset = targetAssetPk?.let { state.assetsByPk[it] }
 
         val parsed = dataRowsAfterHeader.mapIndexedNotNull { idx, row ->
             if (row.all { it.trim().isEmpty() }) return@mapIndexedNotNull null
@@ -267,8 +311,10 @@ fun FileImportWizardScreen(
 
             val dateMillis = dateCol?.let { row.getOrNull(it)?.let { s -> ImportEngine.parseDate(s) } }
             val rawTypeVal = typeCol?.let { row.getOrNull(it)?.trim() }
+            val overrideType = rawTypeVal?.let { txTypeOverrides[it] }
+            if (overrideType == "__SKIP__") return@mapIndexedNotNull null
             val resolvedRawType = if (!rawTypeVal.isNullOrEmpty()) {
-                txTypeOverrides[rawTypeVal] ?: ImportEngine.inferRawTxType(rawTypeVal, defaultHType) ?: defaultSingleRawType
+                overrideType ?: ImportEngine.inferRawTxType(rawTypeVal, defaultHType) ?: defaultSingleRawType
             } else defaultSingleRawType
 
             val resolvedBaseType = when {
@@ -291,7 +337,7 @@ fun FileImportWizardScreen(
             var finalPrice = priceRaw
             if (resolvedBaseType == TransactionType.DIVIDEND || !TransactionTypeRegistry.config(resolvedRawType, defaultHType).isUnitBased) {
                 val amt = amountRaw ?: if (qtyRaw != null && priceRaw != null) qtyRaw * priceRaw else priceRaw
-                finalUnits = 1.0
+                finalUnits = if (resolvedBaseType == TransactionType.DIVIDEND) 0.0 else 1.0
                 finalPrice = amt?.let { abs(it) }
             } else {
                 if (finalPrice == null && amountRaw != null && finalUnits != null && abs(finalUnits) > 0.000001) {
@@ -306,8 +352,8 @@ fun FileImportWizardScreen(
                 }
             }
 
-            val mappedAsset = (choice as? AssetMappingChoice.Existing)?.asset
-            val newAssetName = (choice as? AssetMappingChoice.CreateNew)?.name ?: rawAsset
+            val mappedAsset = (choice as? AssetMappingChoice.Existing)?.asset ?: if (assetCol == null) fallbackAsset else null
+            val newAssetName = (choice as? AssetMappingChoice.CreateNew)?.name ?: rawAsset ?: fallbackAsset?.name
 
             val inrRate = ImportEngine.resolveExchangeRate(
                 txType = resolvedBaseType,
@@ -321,7 +367,7 @@ fun FileImportWizardScreen(
                 dateMillis == null -> "Invalid/missing Date"
                 mappedAsset == null && newAssetName.isNullOrBlank() -> "Missing Asset Name"
                 importMode != ImportMode.BULK_EXCHANGE_RATES && (finalPrice == null || finalPrice < 0.0) -> "Missing Price/Amount"
-                importMode != ImportMode.BULK_EXCHANGE_RATES && (finalUnits == null || finalUnits <= 0.0) -> "Missing Units"
+                importMode != ImportMode.BULK_EXCHANGE_RATES && resolvedBaseType != TransactionType.DIVIDEND && (finalUnits == null || finalUnits <= 0.0) -> "Missing Units"
                 else -> null
             }
 
@@ -356,12 +402,13 @@ fun FileImportWizardScreen(
             return
         }
         val defaultPrice = defaultNewPriceStr.toDoubleOrNull() ?: 0.0
-        val existingHType = state.assetsForCategory(cat.pk).firstOrNull()?.holdingType(cat) ?: HoldingType.INVESTMENT
+        val existingHType = holdingTypeOverride
         val now = System.currentTimeMillis()
         val insertedTxPks = mutableListOf<Long>()
         val insertedAssetPks = mutableListOf<Long>()
         val createdByName = mutableMapOf<String, AssetEntity>()
         val handledAliases = mutableSetOf<Long>()
+        val latestInrRate = selectedRows.mapNotNull { it.inrExchangeRate }.lastOrNull()
 
         var buyCount = 0; var sellCount = 0; var divCount = 0
         var buyVal = 0.0; var sellVal = 0.0; var divVal = 0.0
@@ -370,7 +417,11 @@ fun FileImportWizardScreen(
         val impactMap = mutableMapOf<String, PostImportReport.AssetImpact>()
 
         store.inTransaction { db ->
-            val currentMaxPkMap = mutableMapOf<String, Long>()
+            if (!cat.currencyCode.equals("INR", true) && latestInrRate != null && latestInrRate > 0) {
+                store.updateRow(db, "ZCATEGORY", cat.pk, ContentValues().apply {
+                    put("ZLASTINREXCHANGERATE", latestInrRate)
+                })
+            }
             for (row in selectedRows) {
                 var targetAssetPk = row.mappedAsset?.pk
                 var targetAssetName = row.mappedAsset?.name ?: row.newAssetName ?: row.rawAssetName ?: "Imported Asset"
@@ -547,6 +598,14 @@ fun FileImportWizardScreen(
                                 optionLabel = { "${it.name} (${it.currencyCode})" },
                                 onSelect = { selectedCategoryPk = it.pk }
                             )
+                            Spacer(Modifier.height(8.dp))
+                            DropdownSelector(
+                                label = "Investment Holding Type",
+                                selectedText = holdingTypeOverride.displayName,
+                                options = HoldingType.values().toList(),
+                                optionLabel = { it.displayName },
+                                onSelect = { holdingTypeOverride = it }
+                            )
                         }
 
                         AppCard {
@@ -692,11 +751,9 @@ fun FileImportWizardScreen(
                             }
                         }
 
-                        val hType = selectedCategory?.let { cat ->
-                            if (cat.isBankCategory) HoldingType.BANK_BALANCE
-                            else state.assetsForCategory(cat.pk).firstOrNull()?.holdingType(cat) ?: HoldingType.INVESTMENT
-                        } ?: HoldingType.INVESTMENT
+                        val hType = holdingTypeOverride
                         val allowedRawTypes = TransactionTypeRegistry.config(hType).allowedTransactions.map { it.rawType }
+                        val overrideChoices = allowedRawTypes + "__SKIP__"
 
                         AppCard {
                             Text("Transaction Type Mapping", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
@@ -711,11 +768,12 @@ fun FileImportWizardScreen(
                                 )
                             } else {
                                 distinctRawTxTypes.forEach { rawT ->
+                                    val cur = txTypeOverrides[rawT] ?: defaultSingleRawType
                                     DropdownSelector(
                                         label = "Statement Value: \"$rawT\"",
-                                        selectedText = txTypeOverrides[rawT] ?: defaultSingleRawType,
-                                        options = allowedRawTypes,
-                                        optionLabel = { it },
+                                        selectedText = if (cur == "__SKIP__") "Ignore / Skip" else cur,
+                                        options = overrideChoices,
+                                        optionLabel = { if (it == "__SKIP__") "Ignore / Skip" else it },
                                         onSelect = { picked ->
                                             txTypeOverrides = txTypeOverrides.toMutableMap().apply { put(rawT, picked) }
                                         }
@@ -766,10 +824,22 @@ fun FileImportWizardScreen(
                             Text("Map Statement Assets (${distinctRawAssetNames.size})", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                             Spacer(Modifier.height(8.dp))
                             if (distinctRawAssetNames.isEmpty()) {
-                                Text("No Asset Name column mapped.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text("No Asset Name column mapped. Select the target asset for all rows:", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.height(6.dp))
+                                val assetOpts = assetsInCat.ifEmpty { state.assets }
+                                val selectedFallback = targetAssetPk?.let { state.assetsByPk[it] }
+                                DropdownSelector(
+                                    label = "Target Asset",
+                                    selectedText = selectedFallback?.name ?: "Select Target Asset",
+                                    options = assetOpts,
+                                    optionLabel = { "${it.name} (${state.categoryFor(it)?.name.orEmpty()})" },
+                                    onSelect = { targetAssetPk = it.pk }
+                                )
                             } else {
+                                val otherAssets = state.assets.filter { it.categoryPk != selectedCategory?.pk }
                                 val choiceOptions: List<Pair<String, AssetMappingChoice>> =
-                                    assetsInCat.map { "Existing: ${it.name}" to AssetMappingChoice.Existing(it) }
+                                    assetsInCat.map { "Existing: ${it.name}" to AssetMappingChoice.Existing(it) } +
+                                        otherAssets.map { "Other (${state.categoryFor(it)?.name.orEmpty()}): ${it.name}" to AssetMappingChoice.Existing(it) }
                                 distinctRawAssetNames.forEach { rawName ->
                                     val curChoice = assetMappings[rawName] ?: AssetMappingChoice.CreateNew(rawName)
                                     val labelText = when (curChoice) {
@@ -951,6 +1021,8 @@ fun ImportResultSummaryDialog(
     onUndoImport: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    var showUndoConfirm by remember { mutableStateOf(false) }
+
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             modifier = Modifier.fillMaxWidth(0.94f).fillMaxHeight(0.88f),
@@ -988,6 +1060,19 @@ fun ImportResultSummaryDialog(
                                     Text("${report.currencySymbol}${report.totalDividendValue.formattedComma()}", fontWeight = FontWeight.Bold, color = AppTheme.Profit)
                                 }
                             }
+                            if (report.rawTypeTotals.isNotEmpty()) {
+                                Spacer(Modifier.height(8.dp))
+                                HorizontalDivider()
+                                Spacer(Modifier.height(6.dp))
+                                Text("Breakdown by Transaction Type", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                report.rawTypeTotals.entries.sortedByDescending { it.value }.forEach { (rType, tot) ->
+                                    val cnt = report.rawTypeCounts[rType] ?: 0
+                                    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("$rType ($cnt)", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text("${report.currencySymbol}${tot.formattedComma()}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -1018,7 +1103,7 @@ fun ImportResultSummaryDialog(
 
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(
-                        onClick = onUndoImport,
+                        onClick = { showUndoConfirm = true },
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = AppTheme.Loss),
                         modifier = Modifier.weight(1f)
                     ) {
@@ -1032,6 +1117,21 @@ fun ImportResultSummaryDialog(
                 }
             }
         }
+    }
+
+    if (showUndoConfirm) {
+        AlertDialog(
+            onDismissRequest = { showUndoConfirm = false },
+            title = { Text("Undo Import?") },
+            text = { Text("This will permanently delete all ${report.totalImportedCount} imported transactions and ${report.newAssetsCreatedCount} newly created asset(s).") },
+            confirmButton = {
+                TextButton(colors = ButtonDefaults.textButtonColors(contentColor = AppTheme.Loss), onClick = {
+                    showUndoConfirm = false
+                    onUndoImport()
+                }) { Text("Undo Import") }
+            },
+            dismissButton = { TextButton(onClick = { showUndoConfirm = false }) { Text("Cancel") } }
+        )
     }
 }
 
@@ -1073,9 +1173,15 @@ fun BulkAssetUpdateScreen(
     LaunchedEffect(matchingAssets) {
         val next = priceInputs.toMutableMap()
         matchingAssets.forEach { a ->
-            if (!next.containsKey(a.pk)) next[a.pk] = a.currentPrice.formatted2()
+            if (!next.containsKey(a.pk)) next[a.pk] = a.currentPrice.formattedPlain()
         }
         priceInputs = next
+    }
+
+    val groupedAssets = remember(matchingAssets, state.categoriesByPk) {
+        matchingAssets.groupBy { state.categoryFor(it) }
+            .entries
+            .sortedBy { it.key?.name?.lowercase() ?: "zzz" }
     }
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1087,9 +1193,13 @@ fun BulkAssetUpdateScreen(
                         Text("Import CSV", fontSize = 11.sp)
                     }
                     OutlinedButton(onClick = {
-                        val sb = StringBuilder("Asset Name,Ticker,Category,Current Price\n")
+                        val sb = StringBuilder("Asset Name,Ticker,Category,Units,Current Price,Current Value\n")
                         matchingAssets.forEach { a ->
-                            sb.append("\"${a.name}\",\"${a.ticker}\",\"${state.categoryFor(a)?.name.orEmpty()}\",${a.currentPrice}\n")
+                            val cat = state.categoryFor(a)
+                            val txs = state.transactionsForAsset(a.pk)
+                            val u = PortfolioMetrics.totalUnits(a, cat, txs)
+                            val v = PortfolioMetrics.currentValue(a, cat, txs)
+                            sb.append("\"${a.name}\",\"${a.ticker}\",\"${cat?.name.orEmpty()}\",${u.formatted2()},${a.currentPrice.formattedPlain()},${v.formatted2()}\n")
                         }
                         AndroidFileShare.shareTextFile(context, "Portfolio_CMP_Sheet.csv", sb.toString())
                     }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
@@ -1129,22 +1239,52 @@ fun BulkAssetUpdateScreen(
         }
 
         LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(matchingAssets, key = { it.pk }) { asset ->
-                val cat = state.categoryFor(asset)
-                val sym = Formatters.currencySymbol(cat?.currencyCode ?: "INR")
-                AppCard(contentPadding = PaddingValues(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(asset.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("${cat?.name.orEmpty()} • Current: $sym${asset.currentPrice.formatted2()}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            groupedAssets.forEach { (cat, catAssets) ->
+                item(key = "hdr-${cat?.pk ?: -1L}") {
+                    Row(modifier = Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("${cat?.name ?: "Uncategorized"} (${cat?.currencyCode ?: "INR"})", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AppTheme.Accent)
+                        Text("${catAssets.size} assets", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                items(catAssets, key = { it.pk }) { asset ->
+                    val cCode = cat?.currencyCode ?: "INR"
+                    val sym = Formatters.currencySymbol(cCode)
+                    val txs = state.transactionsForAsset(asset.pk)
+                    val hType = asset.holdingType(cat)
+                    val units = PortfolioMetrics.totalUnits(asset, cat, txs)
+                    val oldVal = PortfolioMetrics.currentValue(asset, cat, txs)
+                    val typedPrice = priceInputs[asset.pk]?.replace(",", "")?.toDoubleOrNull()
+                    val newVal = typedPrice?.let { if (hType.isNonUnitized) it else units * it }
+                    val diffPct = if (typedPrice != null && asset.currentPrice > 0) ((typedPrice - asset.currentPrice) / asset.currentPrice) * 100.0 else null
+
+                    AppCard(contentPadding = PaddingValues(12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(asset.name, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    if (hType.isNonUnitized) "Old: $sym${asset.currentPrice.formattedComma()}"
+                                    else "${units.formatted2()}u · Old: $sym${asset.currentPrice.formatted2()} · Val $sym${oldVal.formattedCompact(cCode)}",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (newVal != null && typedPrice != asset.currentPrice) {
+                                    Text(
+                                        "New Val: $sym${newVal.formattedCompact(cCode)}${diffPct?.let { " (${if (it >= 0) "+" else ""}${it.formatted2()}%)" } ?: ""}",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if ((diffPct ?: 0.0) >= 0) AppTheme.Profit else AppTheme.Loss
+                                    )
+                                }
+                                AssetLastUpdatedBadge(asset, prefix = "Updated:")
+                            }
+                            OutlinedTextField(
+                                value = priceInputs[asset.pk] ?: asset.currentPrice.formattedPlain(),
+                                onValueChange = { priceInputs = priceInputs.toMutableMap().apply { put(asset.pk, it) } },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier.width(120.dp)
+                            )
                         }
-                        OutlinedTextField(
-                            value = priceInputs[asset.pk] ?: asset.currentPrice.formatted2(),
-                            onValueChange = { priceInputs = priceInputs.toMutableMap().apply { put(asset.pk, it) } },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            modifier = Modifier.width(120.dp)
-                        )
                     }
                 }
             }
@@ -1195,52 +1335,112 @@ fun BulkCMPImportDialog(
 ) {
     val context = LocalContext.current
     var csvText by remember { mutableStateOf("") }
-    var previewCount by remember { mutableStateOf<Int?>(null) }
+    var parsedRows by remember { mutableStateOf<List<List<String>>>(emptyList()) }
+    var nameColIdx by remember { mutableStateOf(0) }
+    var priceColIdx by remember { mutableStateOf(1) }
+    var hasHeaderRow by remember { mutableStateOf(true) }
+
+    fun autoDetectCols(rows: List<List<String>>) {
+        val hdr = rows.firstOrNull() ?: return
+        hdr.forEachIndexed { idx, h ->
+            val low = h.lowercase()
+            when {
+                low.contains("asset") || low.contains("name") || low.contains("symbol") || low.contains("ticker") -> nameColIdx = idx
+                low.contains("price") || low.contains("cmp") || low.contains("nav") || low.contains("rate") -> priceColIdx = idx
+            }
+        }
+    }
 
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         context.contentResolver.openInputStream(uri)?.use { stream ->
             val name = getFileNameFromUri(context, uri)
             val bytes = stream.readBytes()
-            val rows = if (name.endsWith(".xlsx", true)) XLSXParser.parse(bytes) else CSVParser.parse(bytes.toString(Charsets.UTF_8))
-            csvText = rows.joinToString("\n") { it.joinToString(",") }
+            val rows = if (name.endsWith(".xlsx", true) || name.endsWith(".xlsm", true)) XLSXParser.parse(bytes)
+            else CSVParser.parse(bytes.toString(Charsets.UTF_8))
+            parsedRows = rows
+            autoDetectCols(rows)
+            csvText = rows.take(40).joinToString("\n") { it.joinToString(",") }
         }
     }
 
-    fun matchFromRows(): Map<Long, Double> {
-        val rows = CSVParser.parse(csvText)
-        val out = mutableMapOf<Long, Double>()
-        for (r in rows) {
-            if (r.size < 2) continue
-            val name = r[0].trim()
-            val price = r.lastOrNull { ImportEngine.parseNumber(it) != null }?.let { ImportEngine.parseNumber(it) } ?: continue
-            val matched = matchingAssets.firstOrNull { ImportEngine.isAssetNameMatch(it, name) }
-            if (matched != null) out[matched.pk] = price
-        }
-        return out
+    val dataRows = remember(parsedRows, csvText, hasHeaderRow) {
+        val base = parsedRows.ifEmpty { CSVParser.parse(csvText) }
+        if (hasHeaderRow && base.size > 1) base.drop(1) else base
     }
+
+    val matchedDiffs = remember(dataRows, nameColIdx, priceColIdx, matchingAssets) {
+        val out = mutableListOf<Triple<AssetEntity, Double, Double>>()
+        val seenPks = mutableSetOf<Long>()
+        for (r in dataRows) {
+            val rawName = r.getOrNull(nameColIdx)?.trim().orEmpty()
+            val newPrice = r.getOrNull(priceColIdx)?.let { ImportEngine.parseNumber(it) } ?: continue
+            if (rawName.isEmpty() || newPrice < 0) continue
+            val matched = matchingAssets.firstOrNull { ImportEngine.isAssetNameMatch(it, rawName) } ?: continue
+            if (seenPks.add(matched.pk)) out.add(Triple(matched, matched.currentPrice, newPrice))
+        }
+        out
+    }
+
+    val headers = parsedRows.firstOrNull() ?: dataRows.firstOrNull().orEmpty()
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Import Bulk CMP CSV/XLSX") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = { launcher.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) {
                     Text("Pick CSV / XLSX File")
                 }
                 OutlinedTextField(
                     value = csvText,
-                    onValueChange = { csvText = it; previewCount = null },
-                    label = { Text("Asset Name, Price per row") },
-                    minLines = 4,
-                    maxLines = 6,
+                    onValueChange = { csvText = it; parsedRows = CSVParser.parse(it); autoDetectCols(parsedRows) },
+                    label = { Text("Or Paste CSV Rows") },
+                    minLines = 3,
+                    maxLines = 5,
                     modifier = Modifier.fillMaxWidth()
                 )
-                previewCount?.let { Text("Matched $it assets", color = AppTheme.Profit, fontSize = 12.sp) }
+                if (headers.isNotEmpty()) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("First row is header", fontSize = 11.sp)
+                        Switch(checked = hasHeaderRow, onCheckedChange = { hasHeaderRow = it })
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DropdownSelector(
+                            label = "Name/Ticker Col",
+                            selectedText = headers.getOrNull(nameColIdx) ?: "Col ${nameColIdx + 1}",
+                            options = headers.indices.toList(),
+                            optionLabel = { "Col ${it + 1}: ${headers[it].take(14)}" },
+                            onSelect = { nameColIdx = it },
+                            modifier = Modifier.weight(1f)
+                        )
+                        DropdownSelector(
+                            label = "CMP/Price Col",
+                            selectedText = headers.getOrNull(priceColIdx) ?: "Col ${priceColIdx + 1}",
+                            options = headers.indices.toList(),
+                            optionLabel = { "Col ${it + 1}: ${headers[it].take(14)}" },
+                            onSelect = { priceColIdx = it },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                if (matchedDiffs.isNotEmpty()) {
+                    HorizontalDivider()
+                    Text("Matched Preview (${matchedDiffs.size} assets)", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AppTheme.Profit)
+                    matchedDiffs.take(15).forEach { (a, oldP, newP) ->
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(a.name, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Text("${oldP.formatted2()} → ${newP.formatted2()}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = if (newP >= oldP) AppTheme.Profit else AppTheme.Loss)
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
-            Button(onClick = { onApply(matchFromRows()) }) { Text("Apply Matched") }
+            Button(
+                enabled = matchedDiffs.isNotEmpty(),
+                onClick = { onApply(matchedDiffs.associate { it.first.pk to it.third }) }
+            ) { Text("Apply Matched (${matchedDiffs.size})") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
@@ -1260,78 +1460,108 @@ fun BulkExchangeRateUpdateScreen(
     val selectedCategory = selectedCategoryPk?.let { state.categoriesByPk[it] }
 
     var categoryRateStr by remember(selectedCategoryPk) {
-        mutableStateOf(selectedCategory?.lastInrExchangeRate?.formatted2() ?: "85.00")
+        mutableStateOf(selectedCategory?.lastInrExchangeRate?.formattedPlain() ?: "85.00")
     }
+    var searchText by remember { mutableStateOf("") }
     var txRateInputs by remember { mutableStateOf<Map<Long, String>>(emptyMap()) }
     var showForexImport by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
 
-    val txsInCategory = remember(selectedCategoryPk, state.transactions, state.assets) {
-        val catPk = selectedCategoryPk ?: return@remember emptyList()
-        val assetPks = state.assets.filter { it.categoryPk == catPk }.map { it.pk }.toSet()
-        state.transactions.filter { it.assetPk in assetPks }.sortedByDescending { it.dateMillis }
+    val txsInCategory = remember(selectedCategoryPk, state.transactions, state.assets, searchText) {
+        val assetMap = state.assets.filter { a ->
+            val cat = state.categoryFor(a)
+            cat != null && (selectedCategoryPk == null || cat.pk == selectedCategoryPk) && !cat.currencyCode.equals("INR", true)
+        }.associateBy { it.pk }
+        val q = searchText.trim()
+        state.transactions.filter { tx ->
+            val asset = assetMap[tx.assetPk] ?: return@filter false
+            q.isEmpty() || asset.name.contains(q, true) || asset.ticker.contains(q, true) || tx.rawType.contains(q, true)
+        }.sortedByDescending { it.dateMillis }
     }
 
     LaunchedEffect(txsInCategory) {
-        val next = mutableMapOf<Long, String>()
-        txsInCategory.forEach { tx -> next[tx.pk] = tx.inrExchangeRate?.formatted2() ?: "" }
+        val next = txRateInputs.toMutableMap()
+        txsInCategory.forEach { tx ->
+            if (!next.containsKey(tx.pk)) next[tx.pk] = tx.inrExchangeRate?.formattedPlain() ?: ""
+        }
         txRateInputs = next
+    }
+
+    val groupedByAsset = remember(txsInCategory, state.assetsByPk) {
+        txsInCategory.groupBy { it.assetPk }.entries.sortedBy { (pk, _) -> state.assetsByPk[pk]?.name?.lowercase() ?: "" }
     }
 
     Column(modifier = Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         AppCard(contentPadding = PaddingValues(12.dp)) {
             Text("Bulk INR Exchange Rate Editor", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Text("SBI Reference: TT Sell applies to BUYs, TT Buy applies to SELLs / Dividends.", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(8.dp))
             if (nonInrCategories.isEmpty()) {
                 Text("No non-INR categories found.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {
                 DropdownSelector(
                     label = "Foreign Currency Category",
-                    selectedText = selectedCategory?.let { "${it.name} (${it.currencyCode})" } ?: "Select",
-                    options = nonInrCategories,
-                    optionLabel = { "${it.name} (${it.currencyCode})" },
-                    onSelect = { selectedCategoryPk = it.pk }
+                    selectedText = selectedCategory?.let { "${it.name} (${it.currencyCode})" } ?: "All Foreign Categories",
+                    options = listOf<CategoryEntity?>(null) + nonInrCategories,
+                    optionLabel = { it?.let { c -> "${c.name} (${c.currencyCode})" } ?: "All Foreign Categories" },
+                    onSelect = { selectedCategoryPk = it?.pk }
                 )
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = categoryRateStr,
-                        onValueChange = { categoryRateStr = it },
-                        label = { Text("Current ${selectedCategory?.currencyCode.orEmpty()} -> INR Rate") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        modifier = Modifier.weight(1f)
-                    )
+                    if (selectedCategory != null) {
+                        OutlinedTextField(
+                            value = categoryRateStr,
+                            onValueChange = { categoryRateStr = it },
+                            label = { Text("Current ${selectedCategory.currencyCode} -> INR Rate") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                     OutlinedButton(onClick = { showForexImport = true }) {
                         Text("Import TT Rates")
                     }
                 }
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = searchText,
+                    onValueChange = { searchText = it },
+                    placeholder = { Text("Search asset or tx type...", fontSize = 12.sp) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
 
         statusMessage?.let { Text(it, color = AppTheme.Profit, fontSize = 12.sp, fontWeight = FontWeight.Medium) }
 
         LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(txsInCategory, key = { it.pk }) { tx ->
-                val assetName = tx.assetPk?.let { state.assetsByPk[it]?.name } ?: "Asset"
-                AppCard(contentPadding = PaddingValues(10.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(assetName, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(
-                                "${Formatters.formatDateAbbreviated(tx.dateMillis)} • ${tx.rawType} • ${tx.units.formatted2()} @ ${tx.pricePerUnit.formatted2()}",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+            groupedByAsset.forEach { (assetPk, assetTxs) ->
+                val assetName = assetPk?.let { state.assetsByPk[it]?.name } ?: "Asset"
+                item(key = "fxHdr-$assetPk") {
+                    Text("$assetName (${assetTxs.size})", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AppTheme.Accent)
+                }
+                items(assetTxs, key = { it.pk }) { tx ->
+                    val rateHint = if (tx.type == TransactionType.BUY) "TT Sell" else "TT Buy"
+                    AppCard(contentPadding = PaddingValues(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("${Formatters.formatDateAbbreviated(tx.dateMillis)} · ${tx.rawType} ($rateHint)", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                                Text(
+                                    "${tx.units.formatted2()}u @ ${tx.pricePerUnit.formatted2()}",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            OutlinedTextField(
+                                value = txRateInputs[tx.pk] ?: "",
+                                onValueChange = { txRateInputs = txRateInputs.toMutableMap().apply { put(tx.pk, it) } },
+                                placeholder = { Text(rateHint, fontSize = 10.sp) },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier.width(96.dp)
                             )
                         }
-                        OutlinedTextField(
-                            value = txRateInputs[tx.pk] ?: "",
-                            onValueChange = { txRateInputs = txRateInputs.toMutableMap().apply { put(tx.pk, it) } },
-                            placeholder = { Text("Rate") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            modifier = Modifier.width(96.dp)
-                        )
                     }
                 }
             }
@@ -1339,8 +1569,9 @@ fun BulkExchangeRateUpdateScreen(
 
         Button(
             onClick = {
-                val catPk = selectedCategoryPk ?: return@Button
-                val catUpdates = categoryRateStr.toDoubleOrNull()?.let { mapOf(catPk to it) } ?: emptyMap()
+                val catUpdates = if (selectedCategoryPk != null) {
+                    categoryRateStr.toDoubleOrNull()?.let { mapOf(selectedCategoryPk!! to it) } ?: emptyMap()
+                } else emptyMap()
                 val txUpdates = mutableMapOf<Long, Double?>()
                 txsInCategory.forEach { tx ->
                     val newRate = txRateInputs[tx.pk]?.trim()?.toDoubleOrNull()
@@ -1349,7 +1580,7 @@ fun BulkExchangeRateUpdateScreen(
                 portfolioService.bulkUpdateExchangeRates(txUpdates, catUpdates)
                 statusMessage = "Saved exchange rates (${txUpdates.size} transactions updated)."
             },
-            enabled = selectedCategoryPk != null,
+            enabled = nonInrCategories.isNotEmpty(),
             modifier = Modifier.fillMaxWidth()
         ) {
             Text("Save Exchange Rates")
@@ -1359,11 +1590,13 @@ fun BulkExchangeRateUpdateScreen(
     if (showForexImport) {
         BulkForexImportDialog(
             transactions = txsInCategory,
+            defaultCurrency = selectedCategory?.currencyCode ?: "USD",
             onApply = { rateMap ->
                 txRateInputs = txRateInputs.toMutableMap().apply {
                     rateMap.forEach { (pk, rate) -> put(pk, rate.formatted2()) }
                 }
-                statusMessage = "Matched historical SBI TT rates for ${rateMap.size} transactions."
+                portfolioService.bulkUpdateExchangeRates(rateMap, emptyMap())
+                statusMessage = "Saved historical SBI TT rates for ${rateMap.size} transactions."
                 showForexImport = false
             },
             onDismiss = { showForexImport = false }
@@ -1374,44 +1607,112 @@ fun BulkExchangeRateUpdateScreen(
 @Composable
 fun BulkForexImportDialog(
     transactions: List<AssetTransactionEntity>,
+    defaultCurrency: String = "USD",
     onApply: (Map<Long, Double>) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     var csvText by remember { mutableStateOf("") }
+    var parsedRows by remember { mutableStateOf<List<List<String>>>(emptyList()) }
+    var dateCol by remember { mutableStateOf(0) }
+    var ttBuyCol by remember { mutableStateOf(1) }
+    var ttSellCol by remember { mutableStateOf(2) }
+    var currencyFilterCol by remember { mutableStateOf<Int?>(null) }
+    var currencyFilterVal by remember { mutableStateOf(defaultCurrency) }
+
+    fun autoDetectForexCols(rows: List<List<String>>) {
+        val hdr = rows.firstOrNull() ?: return
+        hdr.forEachIndexed { idx, h ->
+            val low = h.lowercase()
+            when {
+                low.contains("date") -> dateCol = idx
+                low.contains("buy") -> ttBuyCol = idx
+                low.contains("sell") -> ttSellCol = idx
+                low.contains("curr") -> currencyFilterCol = idx
+            }
+        }
+    }
+
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        context.contentResolver.openInputStream(uri)?.use { s ->
+            val name = getFileNameFromUri(context, uri)
+            val bytes = s.readBytes()
+            val rows = if (name.endsWith(".xlsx", true) || name.endsWith(".xlsm", true)) XLSXParser.parse(bytes)
+            else CSVParser.parse(bytes.toString(Charsets.UTF_8))
+            parsedRows = rows
+            autoDetectForexCols(rows)
+            csvText = rows.take(50).joinToString("\n") { it.joinToString(",") }
+        }
+    }
+
+    val matchedRates = remember(parsedRows, csvText, dateCol, ttBuyCol, ttSellCol, currencyFilterCol, currencyFilterVal, transactions) {
+        val base = parsedRows.ifEmpty { CSVParser.parse(csvText) }
+        val cal = java.util.Calendar.getInstance()
+        fun dayKey(ms: Long): String {
+            cal.timeInMillis = ms
+            return "${cal.get(java.util.Calendar.YEAR)}-${cal.get(java.util.Calendar.DAY_OF_YEAR)}"
+        }
+        val entries = base.mapNotNull { r ->
+            if (currencyFilterCol != null && currencyFilterVal.isNotBlank()) {
+                val cVal = r.getOrNull(currencyFilterCol!!)?.trim().orEmpty()
+                if (cVal.isNotEmpty() && !cVal.equals(currencyFilterVal, true)) return@mapNotNull null
+            }
+            val dt = r.getOrNull(dateCol)?.let { ImportEngine.parseDate(it) } ?: return@mapNotNull null
+            val buy = r.getOrNull(ttBuyCol)?.let { ImportEngine.parseNumber(it) }
+            val sell = r.getOrNull(ttSellCol)?.let { ImportEngine.parseNumber(it) } ?: buy
+            Triple(dt, buy, sell)
+        }
+        val byDay = entries.groupBy { dayKey(it.first) }
+        val out = mutableMapOf<Long, Double>()
+        transactions.forEach { tx ->
+            val exact = byDay[dayKey(tx.dateMillis)]?.firstOrNull()
+            val picked = exact ?: entries.minByOrNull { abs(it.first - tx.dateMillis) }
+            if (picked != null) {
+                val rate = if (tx.type == TransactionType.BUY) picked.third else picked.second
+                if (rate != null && rate > 0) out[tx.pk] = rate
+            }
+        }
+        out
+    }
+
+    val headers = parsedRows.firstOrNull().orEmpty()
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Import Historical Forex CSV (Date, TT Buy, TT Sell)") },
+        title = { Text("Import Historical Forex (SBI TT Buy / Sell)") },
         text = {
-            OutlinedTextField(
-                value = csvText,
-                onValueChange = { csvText = it },
-                label = { Text("Paste Date, TT Buy, TT Sell lines") },
-                minLines = 5,
-                maxLines = 8,
-                modifier = Modifier.fillMaxWidth()
-            )
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { launcher.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Pick CSV / XLSX File")
+                }
+                OutlinedTextField(
+                    value = csvText,
+                    onValueChange = { csvText = it; parsedRows = CSVParser.parse(it); autoDetectForexCols(parsedRows) },
+                    label = { Text("Or Paste Date, TT Buy, TT Sell rows") },
+                    minLines = 3,
+                    maxLines = 5,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (headers.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        DropdownSelector("Date", headers.getOrNull(dateCol) ?: "Col 1", headers.indices.toList(), { headers[it].take(12) }, Modifier.weight(1f)) { dateCol = it }
+                        DropdownSelector("TT Buy", headers.getOrNull(ttBuyCol) ?: "Col 2", headers.indices.toList(), { headers[it].take(12) }, Modifier.weight(1f)) { ttBuyCol = it }
+                        DropdownSelector("TT Sell", headers.getOrNull(ttSellCol) ?: "Col 3", headers.indices.toList(), { headers[it].take(12) }, Modifier.weight(1f)) { ttSellCol = it }
+                    }
+                    if (currencyFilterCol != null) {
+                        OutlinedTextField(value = currencyFilterVal, onValueChange = { currencyFilterVal = it.uppercase() }, label = { Text("Filter Currency Code") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    }
+                }
+                if (matchedRates.isNotEmpty()) {
+                    Text("Matched ${matchedRates.size} transactions cleanly.", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AppTheme.Profit)
+                }
+            }
         },
         confirmButton = {
-            Button(onClick = {
-                val parsed = CSVParser.parse(csvText).mapNotNull { r ->
-                    if (r.size < 2) null
-                    else {
-                        val dt = ImportEngine.parseDate(r[0]) ?: return@mapNotNull null
-                        val buy = ImportEngine.parseNumber(r[1])
-                        val sell = r.getOrNull(2)?.let { ImportEngine.parseNumber(it) } ?: buy
-                        Triple(dt, buy, sell)
-                    }
-                }
-                val result = mutableMapOf<Long, Double>()
-                transactions.forEach { tx ->
-                    val nearest = parsed.minByOrNull { abs(it.first - tx.dateMillis) }
-                    if (nearest != null) {
-                        val r = if (tx.type == TransactionType.BUY) nearest.third else nearest.second
-                        if (r != null) result[tx.pk] = r
-                    }
-                }
-                onApply(result)
-            }) { Text("Match Dates") }
+            Button(enabled = matchedRates.isNotEmpty(), onClick = { onApply(matchedRates) }) {
+                Text("Save Matched Rates (${matchedRates.size})")
+            }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
@@ -1439,9 +1740,12 @@ fun CategoryCmpConfigDialog(
     var dateJsonPath by remember { mutableStateOf(initCfg.dateJsonPath) }
     var currencyJsonPath by remember { mutableStateOf(initCfg.currencyJsonPath) }
     var dateFormat by remember { mutableStateOf(initCfg.dateFormat) }
+    var timeoutSecondsStr by remember { mutableStateOf(initCfg.timeoutSeconds.toString()) }
+    var retryCount by remember { mutableStateOf(initCfg.retryCount) }
     var testSymbol by remember { mutableStateOf(assetsInCategory.firstOrNull()?.externalCmpSymbol?.takeIf { it.isNotEmpty() } ?: "RELIANCE.NS") }
     var testing by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<CmpFetchResult?>(null) }
+    var showJsonPreview by remember { mutableStateOf(false) }
 
     fun currentConfig() = CategoryCmpConfig(
         isEnabled = isEnabled,
@@ -1455,8 +1759,8 @@ fun CategoryCmpConfigDialog(
         dateJsonPath = dateJsonPath.trim(),
         currencyJsonPath = currencyJsonPath.trim(),
         dateFormat = dateFormat.trim(),
-        timeoutSeconds = 15,
-        retryCount = 1
+        timeoutSeconds = (timeoutSecondsStr.toIntOrNull() ?: 15).coerceIn(5, 60),
+        retryCount = retryCount.coerceIn(0, 5)
     )
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -1479,21 +1783,37 @@ fun CategoryCmpConfigDialog(
                         }
                         Spacer(Modifier.height(6.dp))
                         Text("Presets", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val isYahoo = providerName.contains("Yahoo", true) || baseUrl.contains("yahoo", true)
+                        val isMfApi = providerName.contains("MFAPI", true) || baseUrl.contains("mfapi", true)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = {
-                                val p = CategoryCmpConfig.YAHOO_FINANCE
-                                isEnabled = true; providerName = p.providerName; baseUrl = p.baseURL; httpMethod = p.httpMethod
-                                symbolPlaceholder = p.symbolPlaceholder; cmpJsonPath = p.cmpJsonPath
-                                dateJsonPath = p.dateJsonPath; currencyJsonPath = p.currencyJsonPath; dateFormat = p.dateFormat
-                                headersJson = p.headersJSON; queryParamsJson = p.queryParamsJSON
-                            }, modifier = Modifier.weight(1f)) { Text("Yahoo Finance", fontSize = 11.sp) }
-                            OutlinedButton(onClick = {
-                                val p = CategoryCmpConfig.MFAPI
-                                isEnabled = true; providerName = p.providerName; baseUrl = p.baseURL; httpMethod = p.httpMethod
-                                symbolPlaceholder = p.symbolPlaceholder; cmpJsonPath = p.cmpJsonPath
-                                dateJsonPath = p.dateJsonPath; currencyJsonPath = p.currencyJsonPath; dateFormat = p.dateFormat
-                                headersJson = p.headersJSON; queryParamsJson = p.queryParamsJSON
-                            }, modifier = Modifier.weight(1f)) { Text("MFAPI India", fontSize = 11.sp) }
+                            OutlinedButton(
+                                onClick = {
+                                    val p = CategoryCmpConfig.YAHOO_FINANCE
+                                    isEnabled = true; providerName = p.providerName; baseUrl = p.baseURL; httpMethod = p.httpMethod
+                                    symbolPlaceholder = p.symbolPlaceholder; cmpJsonPath = p.cmpJsonPath
+                                    dateJsonPath = p.dateJsonPath; currencyJsonPath = p.currencyJsonPath; dateFormat = p.dateFormat
+                                    headersJson = p.headersJSON; queryParamsJson = p.queryParamsJSON
+                                    timeoutSecondsStr = p.timeoutSeconds.toString(); retryCount = p.retryCount
+                                },
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (isYahoo) AppTheme.Accent.copy(alpha = 0.14f) else Color.Transparent
+                                ),
+                                modifier = Modifier.weight(1f)
+                            ) { Text("Yahoo Finance", fontSize = 11.sp) }
+                            OutlinedButton(
+                                onClick = {
+                                    val p = CategoryCmpConfig.MFAPI
+                                    isEnabled = true; providerName = p.providerName; baseUrl = p.baseURL; httpMethod = p.httpMethod
+                                    symbolPlaceholder = p.symbolPlaceholder; cmpJsonPath = p.cmpJsonPath
+                                    dateJsonPath = p.dateJsonPath; currencyJsonPath = p.currencyJsonPath; dateFormat = p.dateFormat
+                                    headersJson = p.headersJSON; queryParamsJson = p.queryParamsJSON
+                                    timeoutSecondsStr = p.timeoutSeconds.toString(); retryCount = p.retryCount
+                                },
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = if (isMfApi) AppTheme.Accent.copy(alpha = 0.14f) else Color.Transparent
+                                ),
+                                modifier = Modifier.weight(1f)
+                            ) { Text("MFAPI India", fontSize = 11.sp) }
                         }
                     }
 
@@ -1502,6 +1822,8 @@ fun CategoryCmpConfigDialog(
                         Spacer(Modifier.height(6.dp))
                         OutlinedTextField(baseUrl, { baseUrl = it }, label = { Text("Base URL Template (with {symbol})") }, modifier = Modifier.fillMaxWidth())
                         Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(symbolPlaceholder, { symbolPlaceholder = it }, label = { Text("Symbol Placeholder (default {symbol})") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(6.dp))
                         OutlinedTextField(cmpJsonPath, { cmpJsonPath = it }, label = { Text("CMP JSON Path (e.g. chart.result[0].meta.regularMarketPrice)") }, modifier = Modifier.fillMaxWidth())
                         Spacer(Modifier.height(6.dp))
                         OutlinedTextField(dateJsonPath, { dateJsonPath = it }, label = { Text("Date JSON Path") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -1509,6 +1831,17 @@ fun CategoryCmpConfigDialog(
                         OutlinedTextField(currencyJsonPath, { currencyJsonPath = it }, label = { Text("Currency JSON Path") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         Spacer(Modifier.height(6.dp))
                         OutlinedTextField(dateFormat, { dateFormat = it }, label = { Text("Date Format (unix_s / dd-MM-yyyy)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedTextField(headersJson, { headersJson = it }, label = { Text("HTTP Headers JSON (Optional)") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(timeoutSecondsStr, { timeoutSecondsStr = it }, label = { Text("Timeout (sec)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.weight(1f))
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Text("Retries: $retryCount", fontSize = 12.sp, modifier = Modifier.weight(1f))
+                                IconButton(onClick = { if (retryCount > 0) retryCount-- }, modifier = Modifier.size(28.dp)) { Icon(Icons.Default.Remove, null, modifier = Modifier.size(16.dp)) }
+                                IconButton(onClick = { if (retryCount < 5) retryCount++ }, modifier = Modifier.size(28.dp)) { Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp)) }
+                            }
+                        }
                     }
 
                     AppCard {
@@ -1531,18 +1864,28 @@ fun CategoryCmpConfigDialog(
                         }
                         testResult?.let { res ->
                             Spacer(Modifier.height(8.dp))
-                            if (res.isSuccess) {
-                                Text(
-                                    "Success: ${res.price?.formatted2()} ${res.currency.orEmpty()} (${res.priceDateString.orEmpty()})",
-                                    color = AppTheme.Profit,
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp
-                                )
-                            } else {
-                                Text("Failed: ${res.errorMessage ?: "Unknown Error"}", color = AppTheme.Loss, fontSize = 12.sp)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                res.httpStatusCode?.let { code ->
+                                    PillBadge("HTTP $code", if (code in 200..299) AppTheme.Profit else AppTheme.Loss)
+                                }
+                                if (res.isSuccess) {
+                                    Text(
+                                        "CMP: ${String.format(Locale.US, "%.4f", res.price ?: 0.0)} ${res.currency.orEmpty()} (${res.priceDateString.orEmpty()})",
+                                        color = AppTheme.Profit,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp
+                                    )
+                                } else {
+                                    Text("Failed: ${res.errorMessage ?: "Unknown Error"}", color = AppTheme.Loss, fontSize = 12.sp)
+                                }
                             }
                             res.rawResponsePreview?.let { raw ->
-                                Text(raw.take(450), fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                TextButton(onClick = { showJsonPreview = !showJsonPreview }, contentPadding = PaddingValues(0.dp)) {
+                                    Text(if (showJsonPreview) "Hide Raw JSON" else "Show Raw JSON Preview", fontSize = 11.sp)
+                                }
+                                if (showJsonPreview) {
+                                    Text(raw.take(2000), fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
                         }
                     }
@@ -1574,11 +1917,21 @@ fun BulkCmpUpdateDialog(
     val isFinished by processor.isFinished.collectAsState()
     val progress by processor.progress.collectAsState()
     val items by processor.items.collectAsState()
+    var filter by remember { mutableStateOf(BulkCmpFilter.ALL) }
     var applyStatus by remember { mutableStateOf<String?>(null) }
+    var showApplyConfirm by remember { mutableStateOf<Boolean?>(null) } // true=selectedOnly, false=all
 
     LaunchedEffect(category.pk) {
-        if (!isRunning && items.isEmpty()) {
-            processor.startBulkUpdate(category, assetsInCategory)
+        processor.reset()
+        processor.startBulkUpdate(category, assetsInCategory)
+    }
+
+    val filteredItems = remember(items, filter) {
+        when (filter) {
+            BulkCmpFilter.ALL -> items
+            BulkCmpFilter.SUCCESSFUL -> items.filter { it.status == BulkCmpStatus.SUCCESS }
+            BulkCmpFilter.FAILED -> items.filter { it.status == BulkCmpStatus.FAILED }
+            BulkCmpFilter.IGNORED -> items.filter { it.status == BulkCmpStatus.IGNORED }
         }
     }
 
@@ -1610,10 +1963,16 @@ fun BulkCmpUpdateDialog(
                     fontSize = 12.sp
                 )
 
+                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    BulkCmpFilter.values().forEach { f ->
+                        FilterChip(selected = filter == f, onClick = { filter = f }, label = { Text(f.rawValue, fontSize = 11.sp) })
+                    }
+                }
+
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = { processor.selectAllSuccessful() }) { Text("Select All OK") }
                     TextButton(onClick = { processor.deselectAll() }) { Text("Deselect All") }
-                    TextButton(onClick = { scope.launch { processor.startBulkUpdate(category, assetsInCategory) } }, enabled = !isRunning) {
+                    TextButton(onClick = { scope.launch { processor.reset(); processor.startBulkUpdate(category, assetsInCategory) } }, enabled = !isRunning) {
                         Text("Re-run")
                     }
                 }
@@ -1621,7 +1980,7 @@ fun BulkCmpUpdateDialog(
                 applyStatus?.let { Text(it, color = AppTheme.Profit, fontWeight = FontWeight.Bold, fontSize = 12.sp) }
 
                 LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(items, key = { it.id }) { item ->
+                    items(filteredItems, key = { it.id }) { item ->
                         val color = when (item.status) {
                             BulkCmpStatus.SUCCESS -> AppTheme.Profit
                             BulkCmpStatus.FAILED -> AppTheme.Loss
@@ -1640,12 +1999,20 @@ fun BulkCmpUpdateDialog(
                                         Text(item.asset.name, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                                         PillBadge(item.status.rawValue, color)
                                     }
-                                    val newPriceTxt = item.retrievedPrice?.formatted2() ?: "-"
+                                    val newPriceTxt = item.retrievedPrice?.let { String.format(Locale.US, "%.4f", it) } ?: "-"
+                                    val pctTxt = item.percentChange?.let { " (${if (it >= 0) "+" else ""}${it.formatted2()}%)" } ?: ""
                                     Text(
-                                        "${item.symbol.ifEmpty { "No Symbol" }} • Old: ${item.existingPrice.formatted2()} -> New: $newPriceTxt",
+                                        "${item.symbol.ifEmpty { "No Symbol" }} • Old: ${item.existingPrice.formatted2()} → New: $newPriceTxt$pctTxt",
                                         fontSize = 11.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                    if (item.currency != null || item.priceDateString != null) {
+                                        Text(
+                                            listOfNotNull(item.currency, item.priceDateString).joinToString(" · "),
+                                            fontSize = 10.sp,
+                                            color = AppTheme.Accent
+                                        )
+                                    }
                                     item.errorMessage?.let { Text(it, fontSize = 11.sp, color = AppTheme.Loss) }
                                 }
                             }
@@ -1654,20 +2021,44 @@ fun BulkCmpUpdateDialog(
                 }
 
                 if (isFinished) {
+                    val selectedCount = items.count { it.status == BulkCmpStatus.SUCCESS && it.isSelected }
+                    val okCount = items.count { it.status == BulkCmpStatus.SUCCESS }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         Button(
-                            onClick = {
-                                val (applied, _, _) = processor.applyResults(onlySelected = true)
-                                applyStatus = "Applied $applied selected price update(s)."
-                            },
+                            enabled = selectedCount > 0,
+                            onClick = { showApplyConfirm = true },
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Apply Selected")
+                            Text("Apply Selected ($selectedCount)")
+                        }
+                        OutlinedButton(
+                            enabled = okCount > 0,
+                            onClick = { showApplyConfirm = false },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Apply All ($okCount)")
                         }
                     }
                 }
             }
         }
+    }
+
+    showApplyConfirm?.let { onlySel ->
+        val cnt = if (onlySel) items.count { it.status == BulkCmpStatus.SUCCESS && it.isSelected } else items.count { it.status == BulkCmpStatus.SUCCESS }
+        AlertDialog(
+            onDismissRequest = { showApplyConfirm = null },
+            title = { Text("Apply $cnt Price Update(s)?") },
+            text = { Text("This will update Current Price and freshness timestamps for $cnt asset(s) in '${category.name}'.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    val (applied, _, _) = processor.applyResults(onlySelected = onlySel)
+                    applyStatus = "Applied $applied price update(s) successfully."
+                    showApplyConfirm = null
+                }) { Text("Apply Updates") }
+            },
+            dismissButton = { TextButton(onClick = { showApplyConfirm = null }) { Text("Cancel") } }
+        )
     }
 }
 
@@ -1682,6 +2073,15 @@ fun IndividualCmpFetchDialog(
     var symbol by remember { mutableStateOf(asset.externalCmpSymbol.ifBlank { asset.ticker }) }
     var loading by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<CmpFetchResult?>(null) }
+
+    LaunchedEffect(asset.pk) {
+        val cfg = category?.cmpConfig
+        if (cfg?.isEnabled == true && symbol.isNotBlank()) {
+            loading = true
+            result = CmpDataService.fetchCmp(cfg, symbol.trim(), captureRawPreview = true)
+            loading = false
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1718,11 +2118,27 @@ fun IndividualCmpFetchDialog(
                 }
                 result?.let { res ->
                     if (res.isSuccess && res.price != null) {
-                        Text(
-                            "Retrieved: ${res.price.formatted2()} ${res.currency.orEmpty()} (${res.priceDateString.orEmpty()})",
-                            color = AppTheme.Profit,
-                            fontWeight = FontWeight.Bold
-                        )
+                        val diffPct = if (asset.currentPrice > 0) ((res.price - asset.currentPrice) / asset.currentPrice) * 100.0 else 0.0
+                        AppCard(contentPadding = PaddingValues(10.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Column {
+                                    Text("Existing", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(asset.currentPrice.formatted2(), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text("Fetched", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(String.format(Locale.US, "%.4f", res.price), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AppTheme.Profit)
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text("Change", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("${if (diffPct >= 0) "+" else ""}${diffPct.formatted2()}%", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (diffPct >= 0) AppTheme.Profit else AppTheme.Loss)
+                                }
+                            }
+                            if (res.currency != null || res.priceDateString != null) {
+                                Spacer(Modifier.height(4.dp))
+                                Text(listOfNotNull(res.currency, res.priceDateString).joinToString(" · "), fontSize = 10.sp, color = AppTheme.Accent)
+                            }
+                        }
                     } else {
                         Text(res.errorMessage ?: "Fetch failed", color = AppTheme.Loss, fontSize = 12.sp)
                     }
@@ -1744,7 +2160,7 @@ fun IndividualCmpFetchDialog(
 
 @Composable
 fun CmpDiagnosticsScreen() {
-    val reports = remember { CmpAutoUpdaterTests.runAllTests() }
+    var reports by remember { mutableStateOf(CmpAutoUpdaterTests.runAllTests()) }
     val passedCount = reports.count { it.passed }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1753,8 +2169,15 @@ fun CmpDiagnosticsScreen() {
     ) {
         item {
             AppCard {
-                Text("CMP Auto-Updater Diagnostics", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Text("$passedCount / ${reports.size} tests passed", color = if (passedCount == reports.size) AppTheme.Profit else AppTheme.Loss, fontWeight = FontWeight.SemiBold)
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column {
+                        Text("CMP Auto-Updater Diagnostics", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text("$passedCount / ${reports.size} tests passed", color = if (passedCount == reports.size) AppTheme.Profit else AppTheme.Loss, fontWeight = FontWeight.SemiBold)
+                    }
+                    Button(onClick = { reports = CmpAutoUpdaterTests.runAllTests() }) {
+                        Text("Re-run Tests", fontSize = 12.sp)
+                    }
+                }
             }
         }
         items(reports, key = { it.id }) { rep ->
