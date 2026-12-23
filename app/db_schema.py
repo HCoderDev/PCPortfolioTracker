@@ -47,6 +47,7 @@ EXTRA_COLUMNS = {
         ("ZMATURITYDATERAW", "TIMESTAMP"),
         ("ZINSTITUTIONNAMERAW", "VARCHAR"),
         ("ZISCOMPLETEDRAW", "INTEGER DEFAULT 0"),
+        ("ZBROKER", "INTEGER"),
     ],
     "ZASSETTRANSACTION": [
         ("ZISREINVESTED", "INTEGER"),
@@ -421,6 +422,9 @@ def ensure_schema(db):
             if col_name not in existing_cols:
                 db.execute(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_def};")
                 changed = True
+
+    if "ZASSET" in existing_tables:
+        db.execute("CREATE INDEX IF NOT EXISTS ZASSET_ZBROKER_INDEX ON ZASSET (ZBROKER);")
 
     # Ensure Z_PRIMARYKEY entries exist for newly added entities
     pk_rows = db.execute("SELECT Z_ENT, Z_NAME FROM Z_PRIMARYKEY;").fetchall()

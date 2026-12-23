@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -323,15 +324,21 @@ fun SegmentedControl(
     }
 }
 
-// MARK: - Pie Chart View
+// MARK: - Pie Chart View & Allocation Chart/Table Card
 
 data class PieSlice(val label: String, val value: Double)
+
+enum class AllocationDisplayMode(val label: String) {
+    CHART("Chart"),
+    TABLE("Table")
+}
 
 @Composable
 fun PieChartView(
     slices: List<PieSlice>,
     size: Dp = 120.dp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSelectSlice: ((PieSlice) -> Unit)? = null
 ) {
     val validSlices = remember(slices) { slices.filter { it.value > 0 }.sortedByDescending { it.value } }
     val total = remember(validSlices) { validSlices.sumOf { it.value } }
@@ -342,7 +349,15 @@ fun PieChartView(
         horizontalArrangement = Arrangement.spacedBy(18.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Canvas(modifier = Modifier.size(size)) {
+        Canvas(
+            modifier = Modifier
+                .size(size)
+                .then(
+                    if (onSelectSlice != null && validSlices.isNotEmpty()) {
+                        Modifier.clickable { onSelectSlice(validSlices.first()) }
+                    } else Modifier
+                )
+        ) {
             var startAngle = -90f
             validSlices.forEachIndexed { index, slice ->
                 val sweep = ((slice.value / total) * 360.0).toFloat()
@@ -364,6 +379,16 @@ fun PieChartView(
                 val pct = (slice.value / total) * 100.0
                 val color = AppTheme.ChartColors[index % AppTheme.ChartColors.size]
                 Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (onSelectSlice != null) {
+                                Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { onSelectSlice(slice) }
+                                    .padding(vertical = 2.dp)
+                            } else Modifier
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -371,10 +396,157 @@ fun PieChartView(
                     Text(
                         text = "${slice.label} (${pct.formatted1()}%)",
                         fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (onSelectSlice != null) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
+                    if (onSelectSlice != null) {
+                        Spacer(Modifier.weight(1f))
+                        Icon(
+                            Icons.Default.ChevronRight,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun AllocationChartOrTableCard(
+    title: String,
+    subtitle: String? = null,
+    slices: List<PieSlice>,
+    currencyCode: String = "INR",
+    pieSize: Dp = 120.dp,
+    onSelectSlice: ((PieSlice) -> Unit)? = null
+) {
+    val validSlices = remember(slices) { slices.filter { it.value > 0 }.sortedByDescending { it.value } }
+    val totalValue = remember(validSlices) { validSlices.sumOf { it.value } }
+    var displayMode by remember { mutableStateOf(AllocationDisplayMode.CHART) }
+    val sym = Formatters.currencySymbol(currencyCode)
+
+    if (validSlices.isNotEmpty()) {
+        AppCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(title, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(subtitle, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
+                        .padding(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    AllocationDisplayMode.values().forEach { mode ->
+                        val selected = displayMode == mode
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(if (selected) AppTheme.Accent else Color.Transparent)
+                                .clickable { displayMode = mode }
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (mode == AllocationDisplayMode.CHART) Icons.Default.PieChart else Icons.Default.TableChart,
+                                contentDescription = mode.label,
+                                modifier = Modifier.size(12.dp),
+                                tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                mode.label,
+                                fontSize = 11.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            Spacer(Modifier.height(10.dp))
+
+            if (displayMode == AllocationDisplayMode.CHART) {
+                PieChartView(
+                    slices = validSlices,
+                    size = pieSize,
+                    onSelectSlice = onSelectSlice
+                )
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        Text("ITEM", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                        Text("VALUE", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End, modifier = Modifier.width(88.dp))
+                        Text("SHARE", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End, modifier = Modifier.width(56.dp))
+                    }
+                    validSlices.forEachIndexed { index, slice ->
+                        val pct = if (totalValue > 0.0) (slice.value / totalValue) * 100.0 else 0.0
+                        val color = AppTheme.ChartColors[index % AppTheme.ChartColors.size]
+                        val barFraction = (pct / 100.0).toFloat().coerceIn(0.02f, 1f)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(if (onSelectSlice != null) Modifier.clickable { onSelectSlice(slice) } else Modifier)
+                                .padding(vertical = 3.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(color))
+                                Text(slice.label, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                Text("$sym${slice.value.formattedCompact(currencyCode)}", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.End, modifier = Modifier.width(88.dp))
+                                Row(modifier = Modifier.width(56.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("${pct.formatted1()}%", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = color)
+                                    if (onSelectSlice != null) {
+                                        Icon(Icons.Default.ChevronRight, contentDescription = null, modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.14f))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(barFraction)
+                                        .fillMaxHeight()
+                                        .clip(RoundedCornerShape(50))
+                                        .background(color)
+                                )
+                            }
+                        }
+                        if (index < validSlices.lastIndex) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                        }
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Total", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                        Text("$sym${totalValue.formattedCompact(currencyCode)}", fontSize = 13.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.width(88.dp))
+                        Text("100.0%", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End, modifier = Modifier.width(56.dp))
+                    }
                 }
             }
         }

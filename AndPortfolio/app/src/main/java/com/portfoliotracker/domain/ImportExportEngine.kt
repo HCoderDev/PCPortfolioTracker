@@ -443,7 +443,7 @@ object ImportEngine {
                 if (c.contains("withdraw") || c.contains("partial")) return "WITHDRAWAL"
                 if (c.contains("maturity") || c.contains("closure")) return "MATURITY"
             }
-            HoldingType.BANK_BALANCE -> {
+            HoldingType.BANK_BALANCE, HoldingType.BROKER_CASH -> {
                 if (c.contains("deposit") || c.contains("add") || c.contains("credit") || c.contains("cr") || c.contains("savings")) return "DEPOSIT"
                 if (c.contains("interest") || c.contains("int")) return "INTEREST"
                 if (c.contains("withdraw") || c.contains("debit") || c.contains("dr") || c.contains("spent")) return "WITHDRAWAL"
@@ -674,7 +674,7 @@ object ImportTemplateGenerator {
             2024-04-05,"Public Provident Fund (PPF)",CONTRIBUTION,150000.00,"Annual Lump Sum PPF Deposit"
             2025-03-31,"Public Provident Fund (PPF)",INTEREST,10650.00,"FY24-25 Interest Credited @ 7.1%"
         """.trimIndent()
-        HoldingType.BANK_BALANCE -> """
+        HoldingType.BANK_BALANCE, HoldingType.BROKER_CASH -> """
             Transaction Date,Bank Account Name,Transaction Type,Amount,Notes
             2024-01-01,"ICICI Savings Account",DEPOSIT,25000.00,"Opening Balance / Deposit"
             2024-03-31,"ICICI Savings Account",INTEREST,350.00,"Q4 Savings Interest Credited"

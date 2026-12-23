@@ -150,7 +150,7 @@
 
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {% for b_asset in all_assets %}
-            {% if b_asset.holding_type == 'bankBalance' or (b_asset.category_name and ('cash' in b_asset.category_name.lower() or 'bank' in b_asset.category_name.lower())) %}
+            {% if b_asset.holding_type in ('bankBalance', 'brokerCash') or (b_asset.category_name and ('cash' in b_asset.category_name.lower() or 'bank' in b_asset.category_name.lower())) %}
             <div class="bg-slate-900/60 p-4 rounded-2xl border border-slate-800/60 flex items-center justify-between gap-3">
                 <div class="min-w-0">
                     <a href="{{ url_for('assets.asset_detail', asset_id=b_asset.id) }}" class="font-bold text-sm text-white hover:text-indigo-400 transition truncate block">{{ b_asset.name }}</a>
@@ -345,6 +345,7 @@
             id: {{ tx.id }},
             asset_id: {{ tx.asset_id }},
             asset_name: "{{ tx.asset_name }}",
+            holding_type: "{{ tx.asset_holding_type or 'investment' }}",
             category_id: {{ tx.category_id or 0 }},
             category_name: "{{ tx.category_name }}",
             currency: "{{ tx.currency_code }}",
@@ -516,7 +517,7 @@
                     reinvestedSells += amt;
                 } else {
                     cashedOutSells += amt;
-                    if (tx.is_reinvested === null) {
+                    if (tx.holding_type === 'investment' && tx.is_reinvested === null) {
                         unclassifiedSells.push(tx);
                     }
                 }
@@ -613,7 +614,8 @@
 
         const catMap = {};
         filteredTxs.forEach(tx => {
-            const cid = tx.category_id || 0;
+            if (!tx.category_id || !tx.asset_id) return;
+            const cid = tx.category_id;
             if (!catMap[cid]) {
                 catMap[cid] = {
                     id: cid,

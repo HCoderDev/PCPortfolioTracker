@@ -4,6 +4,7 @@ from app.repositories.category_repository import CategoryRepository
 from app.repositories.asset_repository import AssetRepository
 from app.repositories.transaction_repository import TransactionRepository
 from app.repositories.currency_repository import CurrencyRepository
+from app.repositories.broker_repository import BrokerRepository
 from app.repositories.analysis_repository import AnalysisRepository
 from app.repositories.banking_repository import (
     BankAccountRepository,
@@ -205,13 +206,16 @@ def category_detail(cat_id: int):
     all_lifetime_cfs = []
     all_active_cfs = []
     active_asset_tx_pairs = []
+    tx_by_asset = {}
 
     for asset in cat_assets:
         txs = TransactionRepository.get_by_asset(asset['id'])
+        tx_by_asset[asset['id']] = txs
         inv = PortfolioService.invested_value(asset, txs)
         val = PortfolioService.current_value(asset, txs)
         units = PortfolioService.total_units(txs, asset.get('holding_type', 'investment'))
         is_sold_off = PortfolioService.is_sold_off(asset, txs)
+        is_cash = bool(asset.get('is_cash_position'))
 
         fifo_res = FifoService.calculate(txs)
         realized_pl = fifo_res.realized_profit_loss
@@ -220,18 +224,22 @@ def category_detail(cat_id: int):
 
         tot_inv += inv
         tot_val += val
-        tot_realized_pl += realized_pl
-        tot_lifetime_invested += fifo_res.lifetime_invested
-        tot_lifetime_retrieved += fifo_res.lifetime_retrieved
-        tot_lifetime_dividend += div
 
-        asset_lifetime_cfs = PortfolioService.cash_flows_inr(asset, txs, rate, mode="lifetime") if use_inr else PortfolioService.cash_flows(asset, txs, mode="lifetime")
-        all_lifetime_cfs.extend(asset_lifetime_cfs)
-        lifetime_xirr = PortfolioService.xirr_inr(asset, txs, rate, mode="lifetime") if use_inr else PortfolioService.xirr(asset, txs, mode="lifetime")
+        if not is_cash:
+            tot_realized_pl += realized_pl
+            tot_lifetime_invested += fifo_res.lifetime_invested
+            tot_lifetime_retrieved += fifo_res.lifetime_retrieved
+            tot_lifetime_dividend += div
+
+            asset_lifetime_cfs = PortfolioService.cash_flows_inr(asset, txs, rate, mode="lifetime") if use_inr else PortfolioService.cash_flows(asset, txs, mode="lifetime")
+            all_lifetime_cfs.extend(asset_lifetime_cfs)
+
+        lifetime_xirr = None if is_cash else (PortfolioService.xirr_inr(asset, txs, rate, mode="lifetime") if use_inr else PortfolioService.xirr(asset, txs, mode="lifetime"))
 
         if not is_sold_off:
-            asset_active_cfs = PortfolioService.cash_flows_inr(asset, txs, rate, mode="active") if use_inr else PortfolioService.cash_flows(asset, txs, mode="active")
-            all_active_cfs.extend(asset_active_cfs)
+            if not is_cash:
+                asset_active_cfs = PortfolioService.cash_flows_inr(asset, txs, rate, mode="active") if use_inr else PortfolioService.cash_flows(asset, txs, mode="active")
+                all_active_cfs.extend(asset_active_cfs)
             active_asset_tx_pairs.append((asset, txs))
 
         recency_badge = PortfolioService.recency_badge(txs)
@@ -401,16 +409,71 @@ def category_detail(cat_id: int):
 
     # Subcategory Level Allocation & Drift Analysis (709c47f)
     subcat_map = {}
+    subcat_rows_by_name = {}
     for row in active_rows:
         sc_id = row['asset'].get('subcategory_id')
         sc_name = subcat_lookup[sc_id]['name'] if sc_id in subcat_lookup else 'Unassigned'
         subcat_map[sc_name] = subcat_map.get(sc_name, 0.0) + row['current_value']
+        subcat_rows_by_name.setdefault(sc_name, []).append(row)
 
     subcategory_allocations = [
         {'label': k, 'value': v, 'pct': (v / tot_val_disp * 100.0) if tot_val_disp > 0 else 0.0}
         for k, v in subcat_map.items()
     ]
     subcategory_allocations.sort(key=lambda x: x['value'], reverse=True)
+
+    subcat_drilldowns = {}
+    for sc_item in subcategory_allocations:
+        sc_name = sc_item['label']
+        sc_total = sc_item['value']
+        sc_assets = []
+        for r in sorted(subcat_rows_by_name.get(sc_name, []), key=lambda x: x['current_value'], reverse=True):
+            if r['current_value'] <= 0:
+                continue
+            sc_assets.append({
+                'id': r['asset']['id'],
+                'name': r['asset']['name'],
+                'holding_type': r['asset'].get('holding_type', 'investment'),
+                'units': r['units'],
+                'value': r['current_value'],
+                'sub_pct': (r['current_value'] / sc_total * 100.0) if sc_total > 0 else 0.0,
+            })
+        subcat_drilldowns[sc_name] = {
+            'label': sc_name,
+            'total_value': sc_total,
+            'category_pct': sc_item['pct'],
+            'assets': sc_assets,
+        }
+
+    broker_allocations = []
+    broker_drilldowns = {}
+    if not category.get('is_bank'):
+        raw_brokers = PortfolioService.broker_allocation(cat_assets, tx_by_asset, rate=disp_rate, is_conversion_active=True)
+        for bi in raw_brokers:
+            b_name = bi['broker_name']
+            b_total = bi['total_value']
+            b_pct = (b_total / tot_val_disp * 100.0) if tot_val_disp > 0 else 0.0
+            b_assets = [
+                {
+                    'id': item['asset']['id'],
+                    'name': item['asset']['name'],
+                    'holding_type': item['asset'].get('holding_type', 'investment'),
+                    'value': item['value'],
+                    'broker_pct': (item['value'] / b_total * 100.0) if b_total > 0 else 0.0,
+                }
+                for item in bi['assets']
+            ]
+            broker_allocations.append({
+                'label': b_name,
+                'value': b_total,
+                'pct': b_pct,
+            })
+            broker_drilldowns[b_name] = {
+                'label': b_name,
+                'total_value': b_total,
+                'category_pct': b_pct,
+                'assets': b_assets,
+            }
 
     tot_val_inr = tot_val * rate
     subcat_target_sum = sum(sc['target_allocation'] for sc in subcategories)
@@ -518,6 +581,10 @@ def category_detail(cat_id: int):
         rate=rate,
         asset_allocations=asset_allocations,
         subcategory_allocations=subcategory_allocations,
+        subcat_drilldowns=subcat_drilldowns,
+        broker_allocations=broker_allocations,
+        broker_drilldowns=broker_drilldowns,
+        brokers=BrokerRepository.get_all(),
         subcat_drift_groups=subcat_drift_groups,
         subcat_target_sum=subcat_target_sum,
         is_subcat_target_valid=is_subcat_target_valid,

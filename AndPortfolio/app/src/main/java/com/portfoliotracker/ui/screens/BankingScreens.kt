@@ -1068,12 +1068,12 @@ private fun BankingDashboardView(
                 ).filter { it.value > 0 }
                 if (slices.isNotEmpty()) {
                     item {
-                        AppCard {
-                            Text("Savings & Bank Balances vs Fixed Deposits", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                            Text("Liquid cash vs term deposits (Savings: ${savingsBal.formattedINRCompact()} • Current/Cash: ${currentBal.formattedINRCompact()})", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Spacer(Modifier.height(8.dp))
-                            PieChartView(slices = slices)
-                        }
+                        AllocationChartOrTableCard(
+                            title = "Savings & Bank Balances vs Fixed Deposits",
+                            subtitle = "Liquid cash vs term deposits (Savings: ${savingsBal.formattedINRCompact()} • Current/Cash: ${currentBal.formattedINRCompact()})",
+                            slices = slices,
+                            currencyCode = "INR"
+                        )
                     }
                 }
             }

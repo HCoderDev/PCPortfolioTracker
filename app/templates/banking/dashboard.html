@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "components/_allocation_chart_table.html" import allocation_card %}
 {% block title %}Banking, FDs & Expenses — iPortfolioTracker{% endblock %}
 {% block header_title %}Banking, Fixed Deposits & Expenses{% endblock %}
 
@@ -202,6 +203,20 @@
             <div class="h-60"><canvas id="chartFyInt"></canvas></div>
         </div>
     </div>
+
+    {% if total_bank_bal > 0 or total_fd_val > 0 %}
+    {% set bank_vs_fd_slices = [
+        {'label': 'Bank Account Balances', 'value': total_bank_bal},
+        {'label': 'Fixed Deposits', 'value': total_fd_val}
+    ] %}
+    {{ allocation_card(
+        uid='bankVsFdAlloc',
+        title='Savings & Bank Balances vs Fixed Deposits',
+        subtitle='Liquid cash vs term deposits',
+        slices=bank_vs_fd_slices,
+        currency_code='INR'
+    ) }}
+    {% endif %}
 
     <!-- Upcoming FD Maturity Timeline -->
     <div class="apple-card p-5">

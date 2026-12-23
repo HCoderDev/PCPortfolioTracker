@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "components/_allocation_chart_table.html" import allocation_card %}
 
 {% block title %}{{ category.name }} — Category Detail{% endblock %}
 {% block header_title %}{{ category.name }} Category{% endblock %}
@@ -163,86 +164,42 @@
 
     <!-- ALLOCATION PIE CHARTS SECTION (ASSET LEVEL & SUBCATEGORY LEVEL) -->
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <!-- Asset Level Allocation Pie Chart Card -->
+        <!-- Asset Level Allocation Card (Chart / Table) -->
         {% if asset_allocations %}
-        <div class="apple-card rounded-3xl p-6 flex flex-col justify-between">
-            <div>
-                <div class="flex items-center justify-between mb-4">
-                    <div class="flex items-center space-x-3">
-                        <div class="w-8 h-8 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 font-bold">
-                            <i class="fa-solid fa-chart-pie text-xs"></i>
-                        </div>
-                        <div>
-                            <h3 class="font-semibold text-sm tracking-tight text-white">Asset Level Allocation</h3>
-                            <p class="text-xs text-slate-400">{{ asset_allocations|length }} active assets</p>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="flex flex-col sm:flex-row items-center gap-6 pt-2">
-                    <div class="relative w-[180px] h-[180px] shrink-0 mx-auto sm:mx-0">
-                        <canvas id="catAssetAllocationChart" width="180" height="180"></canvas>
-                    </div>
-
-                    <div class="w-full space-y-2 flex-1 max-h-[220px] overflow-y-auto pr-1">
-                        {% for item in asset_allocations %}
-                        <div class="flex items-center justify-between text-xs py-1.5 border-b border-slate-800/40 last:border-0">
-                            <div class="flex items-center space-x-2 truncate mr-2">
-                                <span class="w-2.5 h-2.5 rounded-full inline-block shrink-0 cat-asset-legend-dot" data-index="{{ loop.index0 }}"></span>
-                                <span class="font-medium text-slate-300 truncate">{{ item.label }}</span>
-                            </div>
-                            <div class="flex items-center space-x-2 font-mono shrink-0">
-                                <span class="text-slate-400 text-[11px]">{{ item.value | currency(category.currency_code) }}</span>
-                                <span class="font-semibold text-slate-200 w-11 text-right text-[11px]">{{ "%.1f"|format(item.pct) }}%</span>
-                            </div>
-                        </div>
-                        {% endfor %}
-                    </div>
-                </div>
-            </div>
-        </div>
+        {{ allocation_card(
+            uid='catAssetAlloc',
+            title='Asset Level Allocation',
+            subtitle=(asset_allocations|length|string) + ' active assets',
+            slices=asset_allocations,
+            currency_code=display_currency
+        ) }}
         {% endif %}
 
-        <!-- Subcategory Level Allocation Pie Chart Card -->
+        <!-- Subcategory Level Allocation Card (Chart / Table + Drilldown) -->
         {% if subcategory_allocations %}
-        <div class="apple-card rounded-3xl p-6 flex flex-col justify-between">
-            <div>
-                <div class="flex items-center justify-between mb-4">
-                    <div class="flex items-center space-x-3">
-                        <div class="w-8 h-8 rounded-xl bg-purple-500/10 border border-purple-500/20 flex items-center justify-center text-purple-400 font-bold">
-                            <i class="fa-solid fa-layer-group text-xs"></i>
-                        </div>
-                        <div>
-                            <h3 class="font-semibold text-sm tracking-tight text-white">Subcategory Allocation</h3>
-                            <p class="text-xs text-slate-400">{{ subcategory_allocations|length }} subcategories</p>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="flex flex-col sm:flex-row items-center gap-6 pt-2">
-                    <div class="relative w-[180px] h-[180px] shrink-0 mx-auto sm:mx-0">
-                        <canvas id="catSubCategoryAllocationChart" width="180" height="180"></canvas>
-                    </div>
-
-                    <div class="w-full space-y-2 flex-1 max-h-[220px] overflow-y-auto pr-1">
-                        {% for item in subcategory_allocations %}
-                        <div class="flex items-center justify-between text-xs py-1.5 border-b border-slate-800/40 last:border-0">
-                            <div class="flex items-center space-x-2 truncate mr-2">
-                                <span class="w-2.5 h-2.5 rounded-full inline-block shrink-0 cat-subcat-legend-dot" data-index="{{ loop.index0 }}"></span>
-                                <span class="font-medium text-slate-300 truncate">{{ item.label }}</span>
-                            </div>
-                            <div class="flex items-center space-x-2 font-mono shrink-0">
-                                <span class="text-slate-400 text-[11px]">{{ item.value | currency(category.currency_code) }}</span>
-                                <span class="font-semibold text-slate-200 w-11 text-right text-[11px]">{{ "%.1f"|format(item.pct) }}%</span>
-                            </div>
-                        </div>
-                        {% endfor %}
-                    </div>
-                </div>
-            </div>
-        </div>
+        {{ allocation_card(
+            uid='catSubcatAlloc',
+            title='Subcategory Allocation',
+            subtitle=(subcategory_allocations|length|string) + ' subcategories · Tap to drill down',
+            slices=subcategory_allocations,
+            currency_code=display_currency,
+            on_select_js='openSubcatDrilldownModal'
+        ) }}
         {% endif %}
     </div>
+
+    {% if not category.is_bank and broker_allocations %}
+    <div>
+        {{ allocation_card(
+            uid='catBrokerAlloc',
+            title='Broker Allocation',
+            subtitle=(broker_allocations|length|string) + ' brokers & cash custodians · Tap to drill down',
+            slices=broker_allocations,
+            currency_code=display_currency,
+            on_select_js='openBrokerDrilldownModal'
+        ) }}
+    </div>
+    {% endif %}
 
     <!-- BANK CATEGORY LINKED ACCOUNTS SECTION (TRANSFER ENABLED) -->
     {% if category.is_bank and bank_section %}
@@ -518,13 +475,18 @@
 
         {% macro render_asset_card(row) %}
         {% set rb = row.recency_badge %}
-        <a href="{{ url_for('assets.asset_detail', asset_id=row.asset.id) }}"
-           class="cat-asset-row block p-4 rounded-2xl bg-slate-900/70 border border-slate-800 hover:border-indigo-500/50 transition space-y-3 {% if row.is_sold_off %}is-sold-off-row hidden{% endif %}">
+        {% set is_cash = row.asset.is_cash_position %}
+        <div onclick="window.location='{{ url_for('assets.asset_detail', asset_id=row.asset.id) }}'"
+             class="cursor-pointer cat-asset-row block p-4 rounded-2xl bg-slate-900/70 border border-slate-800 hover:border-indigo-500/50 transition space-y-3 {% if row.is_sold_off %}is-sold-off-row hidden{% endif %}">
             <div class="flex items-start justify-between gap-2">
                 <div class="min-w-0">
                     <div class="flex items-center gap-2 flex-wrap">
                         <h4 class="font-bold text-sm text-white truncate">{{ row.asset.name }}</h4>
-                        {% if row.asset.ticker %}
+                        {% if is_cash %}
+                        <span class="px-1.5 py-0.5 rounded bg-teal-500/15 border border-teal-500/30 text-teal-300 text-[9px] font-bold uppercase">
+                            {% if row.asset.holding_type == 'brokerCash' %}BROKER CASH{% else %}BANK CASH{% endif %}
+                        </span>
+                        {% elif row.asset.ticker %}
                         <span class="text-[10px] font-mono text-slate-400">{{ row.asset.ticker }}</span>
                         {% endif %}
                         {% if row.is_sold_off %}
@@ -532,28 +494,49 @@
                         {% endif %}
                     </div>
                     <div class="flex items-center gap-2 mt-1 flex-wrap text-[10px]">
-                        {% if rb %}
-                        <span class="px-2 py-0.5 rounded-full font-bold
-                            {% if rb.color == 'emerald' %}bg-emerald-500/15 text-emerald-400
-                            {% elif rb.color == 'amber' %}bg-amber-500/15 text-amber-400
-                            {% elif rb.color == 'rose' %}bg-rose-500/15 text-rose-400
-                            {% else %}bg-slate-800 text-slate-400{% endif %}">
-                            {{ rb.title }}{% if rb.short_label and rb.short_label != rb.title %} ({{ rb.short_label }}){% endif %}
-                        </span>
-                        {% endif %}
-                        {% if row.tx_counts %}
-                        <span class="text-slate-400">{{ row.tx_counts.buy_count }}B · {{ row.tx_counts.sell_count }}S{% if row.tx_counts.rebalanced_sell_count %} ({{ row.tx_counts.rebalanced_sell_count }}R){% endif %}</span>
+                        {% if is_cash %}
+                            {% if row.asset.broker_name %}
+                            <span class="text-indigo-300 font-semibold">Broker: {{ row.asset.broker_name }}</span>
+                            {% elif row.asset.institution_name %}
+                            <span class="text-slate-400 font-semibold">{{ row.asset.institution_name }}</span>
+                            {% endif %}
+                            <span class="text-slate-500">Cash (Net Worth Only)</span>
+                        {% else %}
+                            {% if rb %}
+                            <span class="px-2 py-0.5 rounded-full font-bold
+                                {% if rb.color == 'emerald' %}bg-emerald-500/15 text-emerald-400
+                                {% elif rb.color == 'amber' %}bg-amber-500/15 text-amber-400
+                                {% elif rb.color == 'rose' %}bg-rose-500/15 text-rose-400
+                                {% else %}bg-slate-800 text-slate-400{% endif %}">
+                                {{ rb.title }}{% if rb.short_label and rb.short_label != rb.title %} ({{ rb.short_label }}){% endif %}
+                            </span>
+                            {% endif %}
+                            {% if row.tx_counts %}
+                            <span class="text-slate-400">{{ row.tx_counts.buy_count }}B · {{ row.tx_counts.sell_count }}S{% if row.tx_counts.rebalanced_sell_count %} ({{ row.tx_counts.rebalanced_sell_count }}R){% endif %}</span>
+                            {% endif %}
                         {% endif %}
                     </div>
                 </div>
-                <div class="text-right shrink-0">
-                    <p class="text-sm font-extrabold text-white font-mono">{{ row.current_value | compact_currency(display_currency) }}</p>
-                    <p class="text-[11px] font-bold font-mono {% if row.gain_loss >= 0 %}text-emerald-400{% else %}text-rose-400{% endif %}">
-                        {% if row.gain_loss >= 0 %}+{% endif %}{{ row.gain_loss | compact_currency(display_currency) }} ({{ "%.1f"|format(row.gain_loss_pct) }}%)
-                    </p>
+                <div class="flex items-start gap-2.5 shrink-0">
+                    <div class="text-right">
+                        <p class="text-sm font-extrabold text-white font-mono">{{ row.current_value | compact_currency(display_currency) }}</p>
+                        {% if not is_cash %}
+                        <p class="text-[11px] font-bold font-mono {% if row.gain_loss >= 0 %}text-emerald-400{% else %}text-rose-400{% endif %}">
+                            {% if row.gain_loss >= 0 %}+{% endif %}{{ row.gain_loss | compact_currency(display_currency) }} ({{ "%.1f"|format(row.gain_loss_pct) }}%)
+                        </p>
+                        {% else %}
+                        <p class="text-[10px] text-slate-400">Cash Balance</p>
+                        {% endif %}
+                    </div>
+                    <button type="button" onclick="event.stopPropagation(); confirmDeleteCatAsset({{ row.asset.id }}, {{ row.asset.name | tojson | forceescape }})"
+                            title="Delete {{ row.asset.name }}"
+                            class="p-1.5 rounded-lg text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition">
+                        <i class="fa-solid fa-trash-can text-[11px]"></i>
+                    </button>
                 </div>
             </div>
 
+            {% if not is_cash %}
             <div class="grid grid-cols-3 gap-2 pt-2 border-t border-slate-800/70 text-[11px]">
                 <div>
                     <p class="text-slate-500">Invested</p>
@@ -572,6 +555,7 @@
                     </p>
                 </div>
             </div>
+            {% endif %}
 
             {% if row.value_analysis %}
             <div class="pt-2 border-t border-slate-800/70 flex items-center justify-between text-[11px]">
@@ -589,7 +573,7 @@
                     <span>Updated: {{ lu.text }}</span>
                 </span>
             </div>
-        </a>
+        </div>
         {% endmacro %}
 
         {% if group_by == 'subcategory' and grouped_active %}
@@ -963,6 +947,39 @@
         </div>
     </div>
 </div>
+
+<!-- SUBCATEGORY / BROKER DRILL-DOWN MODAL -->
+<div id="allocDrilldownModal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-2xl p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+            <div>
+                <p id="drill_eyebrow" class="text-[10px] font-bold uppercase tracking-wider text-slate-400"></p>
+                <h3 id="drill_title" class="font-bold text-lg text-white"></h3>
+            </div>
+            <button type="button" onclick="document.getElementById('allocDrilldownModal').classList.add('hidden')" class="text-slate-400 hover:text-white">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+        </div>
+
+        <div class="bg-slate-950/80 border border-slate-800 rounded-2xl p-4 flex items-center justify-between">
+            <span id="drill_total_val" class="text-2xl font-extrabold font-mono text-indigo-400"></span>
+            <span id="drill_cat_pct" class="px-3 py-1 rounded-full bg-indigo-500/15 text-indigo-300 text-xs font-bold"></span>
+        </div>
+
+        <div class="space-y-2">
+            <h4 id="drill_list_heading" class="text-xs font-bold uppercase tracking-wider text-slate-400"></h4>
+            <div id="drill_assets_list" class="space-y-2 max-h-[360px] overflow-y-auto pr-1"></div>
+        </div>
+
+        <div class="pt-3 border-t border-slate-800 flex justify-end">
+            <button type="button" onclick="document.getElementById('allocDrilldownModal').classList.add('hidden')" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-semibold">Done</button>
+        </div>
+    </div>
+</div>
+
+<form id="catDeleteAssetForm" method="POST" action="" class="hidden">
+    <input type="hidden" name="redirect_to" value="{{ url_for('categories.category_detail', cat_id=category.id) }}">
+</form>
 {% endblock %}
 
 {% block scripts %}
@@ -1025,105 +1042,67 @@
         }
     }
 
-    function initCategoryPieCharts() {
-        const chartColors = [
-            '#6366f1', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#3b82f6', '#14b8a6', '#f97316', '#a855f7', '#06b6d4'
-        ];
+    const SUBCAT_DRILLDOWNS = {{ subcat_drilldowns | tojson | safe }};
+    const BROKER_DRILLDOWNS = {{ broker_drilldowns | tojson | safe }};
+    const CAT_DISP_CURR = {{ display_currency | tojson | safe }};
+    const CAT_NAME = {{ category.name | tojson | safe }};
 
-        // 1. Asset Level Allocation Chart
-        const assetCanvas = document.getElementById('catAssetAllocationChart');
-        if (assetCanvas) {
-            const existing = Chart.getChart(assetCanvas);
-            if (existing) existing.destroy();
+    function formatDrillCurr(val) {
+        const sym = CAT_DISP_CURR === 'USD' ? '$' : '₹';
+        const locale = CAT_DISP_CURR === 'USD' ? 'en-US' : 'en-IN';
+        return sym + Number(val || 0).toLocaleString(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
 
-            const assetData = {{ asset_allocations | tojson | safe }};
-            document.querySelectorAll('.cat-asset-legend-dot').forEach((dot, idx) => {
-                dot.style.backgroundColor = chartColors[idx % chartColors.length];
-            });
+    function openDrilldownModal(kindLabel, listHeading, data, pctKey) {
+        if (!data) return;
+        document.getElementById('drill_eyebrow').innerText = `${CAT_NAME.toUpperCase()} · ${kindLabel}`;
+        document.getElementById('drill_title').innerText = data.label;
+        document.getElementById('drill_total_val').innerText = formatDrillCurr(data.total_value);
+        document.getElementById('drill_cat_pct').innerText = `${Number(data.category_pct || 0).toFixed(1)}% of ${CAT_NAME}`;
+        document.getElementById('drill_list_heading').innerText = `${listHeading} (${(data.assets || []).length})`;
 
-            new Chart(assetCanvas.getContext('2d'), {
-                type: 'pie',
-                data: {
-                    labels: assetData.map(d => d.label),
-                    datasets: [{
-                        data: assetData.map(d => d.value),
-                        backgroundColor: chartColors,
-                        borderWidth: 0,
-                        hoverOffset: 6
-                    }]
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    plugins: {
-                        legend: { display: false },
-                        tooltip: {
-                            backgroundColor: '#0f172a',
-                            titleFont: { family: '-apple-system, Inter', size: 12 },
-                            bodyFont: { family: '-apple-system, Inter', size: 12 },
-                            padding: 10,
-                            cornerRadius: 8,
-                            callbacks: {
-                                label: function(ctx) {
-                                    const val = ctx.parsed;
-                                    const total = ctx.dataset.data.reduce((a, b) => a + b, 0);
-                                    const pct = total > 0 ? ((val / total) * 100).toFixed(1) : "0.0";
-                                    const symbol = '{{ "₹" if category.currency_code == "INR" else ("$" if category.currency_code == "USD" else category.currency_code + " ") }}';
-                                    return ` ${symbol}${val.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${pct}%)`;
-                                }
-                            }
-                        }
-                    }
-                }
-            });
-        }
+        const listEl = document.getElementById('drill_assets_list');
+        const items = data.assets || [];
+        const palette = ['#6366f1', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#3b82f6', '#14b8a6', '#f97316'];
+        listEl.innerHTML = items.length ? items.map((item, idx) => {
+            const sharePct = Number(item[pctKey] || 0);
+            const barW = Math.min(100, Math.max(2, sharePct));
+            const color = palette[idx % palette.length];
+            const hLabel = item.holding_type === 'brokerCash' ? 'Broker Cash Balance' : (item.holding_type === 'investment' ? 'Stocks / MF' : item.holding_type);
+            return `<a href="/assets/${item.id}" class="block p-3 rounded-2xl bg-slate-950/70 border border-slate-800 hover:border-indigo-500/50 transition space-y-2">
+                <div class="flex items-center justify-between gap-3">
+                    <div class="min-w-0">
+                        <p class="text-sm font-bold text-white truncate">${item.name}</p>
+                        <p class="text-[11px] text-slate-400">${hLabel}</p>
+                    </div>
+                    <div class="text-right shrink-0">
+                        <p class="text-sm font-mono font-bold text-white">${formatDrillCurr(item.value)}</p>
+                        <p class="text-[11px] font-bold font-mono" style="color:${color}">${sharePct.toFixed(1)}% of ${data.label}</p>
+                    </div>
+                </div>
+                <div class="w-full h-1 rounded-full bg-slate-800 overflow-hidden">
+                    <div class="h-full rounded-full" style="width:${barW.toFixed(1)}%;background-color:${color}"></div>
+                </div>
+            </a>`;
+        }).join('') : '<p class="text-xs text-slate-500 py-4 text-center">No active holdings found.</p>';
 
-        // 2. Subcategory Level Allocation Chart
-        const subcatCanvas = document.getElementById('catSubCategoryAllocationChart');
-        if (subcatCanvas) {
-            const existingSub = Chart.getChart(subcatCanvas);
-            if (existingSub) existingSub.destroy();
+        document.getElementById('allocDrilldownModal').classList.remove('hidden');
+    }
 
-            const subcatData = {{ subcategory_allocations | tojson | safe }};
-            document.querySelectorAll('.cat-subcat-legend-dot').forEach((dot, idx) => {
-                dot.style.backgroundColor = chartColors[idx % chartColors.length];
-            });
+    window.openSubcatDrilldownModal = function(label) {
+        openDrilldownModal('SUBCATEGORY', 'ASSETS', SUBCAT_DRILLDOWNS[label], 'sub_pct');
+    };
+    window.openBrokerDrilldownModal = function(label) {
+        openDrilldownModal('BROKER', 'HOLDINGS & CASH', BROKER_DRILLDOWNS[label], 'broker_pct');
+    };
 
-            new Chart(subcatCanvas.getContext('2d'), {
-                type: 'pie',
-                data: {
-                    labels: subcatData.map(d => d.label),
-                    datasets: [{
-                        data: subcatData.map(d => d.value),
-                        backgroundColor: chartColors,
-                        borderWidth: 0,
-                        hoverOffset: 6
-                    }]
-                },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    plugins: {
-                        legend: { display: false },
-                        tooltip: {
-                            backgroundColor: '#0f172a',
-                            titleFont: { family: '-apple-system, Inter', size: 12 },
-                            bodyFont: { family: '-apple-system, Inter', size: 12 },
-                            padding: 10,
-                            cornerRadius: 8,
-                            callbacks: {
-                                label: function(ctx) {
-                                    const val = ctx.parsed;
-                                    const total = ctx.dataset.data.reduce((a, b) => a + b, 0);
-                                    const pct = total > 0 ? ((val / total) * 100).toFixed(1) : "0.0";
-                                    const symbol = '{{ "₹" if category.currency_code == "INR" else ("$" if category.currency_code == "USD" else category.currency_code + " ") }}';
-                                    return ` ${symbol}${val.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (${pct}%)`;
-                                }
-                            }
-                        }
-                    }
-                }
-            });
+    function confirmDeleteCatAsset(assetId, assetName) {
+        if (confirm(`Delete ${assetName}? This will permanently remove '${assetName}' and its transactions, notes, and reminders.`)) {
+            const form = document.getElementById('catDeleteAssetForm');
+            if (form) {
+                form.action = `/assets/delete/${assetId}`;
+                form.submit();
+            }
         }
     }
 
@@ -1449,7 +1428,6 @@
         });
     }
 
-    initCategoryPieCharts();
     initCategoryGrowthTimelineChart();
 
     const CMP_PRESETS_DATA = {{ cmp_presets | tojson }};

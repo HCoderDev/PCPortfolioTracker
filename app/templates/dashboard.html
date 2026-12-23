@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "components/_allocation_chart_table.html" import allocation_card %}
 
 {% block title %}Dashboard — Portfolio Tracker{% endblock %}
 {% block header_title %}Overview{% endblock %}
@@ -30,48 +31,16 @@
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
 
         <!-- PORTFOLIO ALLOCATION (LEFT COLUMN) -->
-        <div class="apple-card rounded-3xl p-6 relative overflow-hidden flex flex-col justify-between">
-            <div>
-                <div class="flex items-center justify-between mb-4">
-                    <div class="flex items-center space-x-3">
-                        <div class="w-8 h-8 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center text-indigo-400 font-bold">
-                            <i class="fa-solid fa-chart-pie text-xs"></i>
-                        </div>
-                        <div>
-                            <h3 class="font-semibold text-sm tracking-tight text-white">Portfolio Allocation</h3>
-                            <p class="text-xs text-slate-400">{{ category_allocations|length }} categories</p>
-                        </div>
-                    </div>
-                    <a href="{{ url_for('rebalancer.index') }}" class="text-xs font-semibold text-indigo-400 hover:text-indigo-300 transition">
-                        View details &rarr;
-                    </a>
-                </div>
-
-                <!-- Side-by-side Layout: Pie Chart (Left) & Category Info (Right) -->
-                <div class="flex flex-col sm:flex-row items-center gap-6 my-auto pt-2">
-                    <div class="relative w-[180px] h-[180px] shrink-0 mx-auto sm:mx-0">
-                        <canvas id="allocationChart" width="180" height="180"></canvas>
-                    </div>
-
-                    <!-- Side Information Breakdown -->
-                    <div class="w-full space-y-2 flex-1 max-h-[220px] overflow-y-auto pr-1">
-                        {% for card in category_cards %}
-                        {% if card.cat_val_inr > 0 %}
-                        <div class="flex items-center justify-between text-xs py-1.5 border-b border-slate-800/40 last:border-0">
-                            <div class="flex items-center space-x-2 truncate mr-2">
-                                <span class="w-2.5 h-2.5 rounded-full inline-block shrink-0 cat-legend-dot" data-index="{{ loop.index0 }}"></span>
-                                <span class="font-medium text-slate-300 truncate">{{ card.category.name }}</span>
-                            </div>
-                            <div class="flex items-center space-x-2 font-mono shrink-0">
-                                <span class="text-slate-400 text-[11px]">{{ card.cat_val_inr | currency('INR') }}</span>
-                                <span class="font-semibold text-slate-200 w-11 text-right text-[11px]">{{ "%.1f"|format(card.allocation_pct) }}%</span>
-                            </div>
-                        </div>
-                        {% endif %}
-                        {% endfor %}
-                    </div>
-                </div>
-            </div>
+        <div class="w-full">
+            {{ allocation_card(
+                uid='dashAlloc',
+                title='Portfolio Allocation',
+                subtitle=(category_allocations|length|string) + ' categories',
+                slices=category_allocations,
+                currency_code='INR',
+                link_url=url_for('rebalancer.index'),
+                link_text='View details'
+            ) }}
         </div>
 
         <!-- FINANCIAL INDEPENDENCE (RIGHT COLUMN) -->
@@ -288,74 +257,6 @@
 
 {% block scripts %}
 <script>
-    function initAllocationChart() {
-        const canvas = document.getElementById('allocationChart');
-        if (!canvas) return;
-
-        const existingChart = Chart.getChart(canvas);
-        if (existingChart) {
-            existingChart.destroy();
-        }
-
-        const allocData = {{ category_allocations | tojson | safe }};
-        const ctx = canvas.getContext('2d');
-
-        const labels = allocData.map(d => d.label);
-        const dataValues = allocData.map(d => d.value);
-
-        const chartColors = [
-            '#6366f1', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#3b82f6', '#14b8a6', '#f97316'
-        ];
-
-        // Apply legend colors
-        document.querySelectorAll('.cat-legend-dot').forEach((dot, idx) => {
-            dot.style.backgroundColor = chartColors[idx % chartColors.length];
-        });
-
-        const isLight = document.documentElement.classList.contains('light');
-
-        new Chart(ctx, {
-            type: 'pie',
-            data: {
-                labels: labels,
-                datasets: [{
-                    data: dataValues,
-                    backgroundColor: chartColors,
-                    borderWidth: 0,
-                    hoverOffset: 6
-                }]
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                plugins: {
-                    legend: { display: false },
-                    tooltip: {
-                        backgroundColor: isLight ? '#ffffff' : '#0f172a',
-                        titleColor: isLight ? '#1d1d1f' : '#ffffff',
-                        bodyColor: isLight ? '#1d1d1f' : '#ffffff',
-                        borderColor: isLight ? '#e5e5ea' : '#1e293b',
-                        borderWidth: 1,
-                        padding: 10,
-                        cornerRadius: 8,
-                        displayColors: true,
-                        callbacks: {
-                            label: function(context) {
-                                const val = context.parsed;
-                                const total = context.dataset.data.reduce((a, b) => a + b, 0);
-                                const pct = total > 0 ? ((val / total) * 100).toFixed(1) : "0.0";
-                                return ` ₹${val.toLocaleString('en-IN')} (${pct}%)`;
-                            }
-                        }
-                    }
-                }
-            }
-        });
-    }
-
-    // Initialize pie chart on load and SPA navigation
-    initAllocationChart();
-
     // Progressive Disclosure Accordion Toggle
     function toggleHoldings(rowId, chevronId) {
         const row = document.getElementById(rowId);

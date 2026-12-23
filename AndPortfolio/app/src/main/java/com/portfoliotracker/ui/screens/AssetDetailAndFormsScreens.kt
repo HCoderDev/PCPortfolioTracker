@@ -59,15 +59,16 @@ import kotlin.math.min
 fun AssetDetailScreen(
     assetPk: Long,
     state: PortfolioState,
-    portfolioService: PortfolioService
+    portfolioService: PortfolioService,
+    onDeleted: () -> Unit = {}
 ) {
     val asset = state.assetsByPk[assetPk] ?: return
     val category = state.categoryFor(asset)
     val hType = asset.holdingType(category)
     if (hType.isNonUnitized) {
-        ContractAssetDetailView(asset, category, state, portfolioService)
+        ContractAssetDetailView(asset, category, state, portfolioService, onDeleted)
     } else {
-        MarketAssetDetailView(asset, category, state, portfolioService)
+        MarketAssetDetailView(asset, category, state, portfolioService, onDeleted)
     }
 }
 
@@ -83,7 +84,8 @@ fun MarketAssetDetailView(
     asset: AssetEntity,
     category: CategoryEntity?,
     state: PortfolioState,
-    portfolioService: PortfolioService
+    portfolioService: PortfolioService,
+    onDeleted: () -> Unit = {}
 ) {
     val transactions = remember(state.transactions, asset.pk) { state.transactionsForAsset(asset.pk) }
     val notes = remember(state.notes, asset.pk) { state.notesForAsset(asset.pk) }
@@ -116,6 +118,8 @@ fun MarketAssetDetailView(
     var noteToEdit by remember { mutableStateOf<AssetNoteEntity?>(null) }
     var showAddReminder by remember { mutableStateOf(false) }
     var reminderToEdit by remember { mutableStateOf<AssetReminderEntity?>(null) }
+    var showEditAsset by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
     var showValueForm by remember { mutableStateOf(false) }
     var showValueDetail by remember { mutableStateOf(false) }
     var showDcfForm by remember { mutableStateOf(false) }
@@ -181,6 +185,9 @@ fun MarketAssetDetailView(
                             DropdownMenuItem(text = { Text("Add Transaction") }, onClick = { showPlusMenu = false; showAddTx = true })
                             DropdownMenuItem(text = { Text("Add Note") }, onClick = { showPlusMenu = false; showAddNote = true })
                             DropdownMenuItem(text = { Text("Schedule Reminder") }, onClick = { showPlusMenu = false; showAddReminder = true })
+                            HorizontalDivider()
+                            DropdownMenuItem(text = { Text("Edit Asset") }, onClick = { showPlusMenu = false; showEditAsset = true })
+                            DropdownMenuItem(text = { Text("Delete Asset", color = AppTheme.Loss) }, onClick = { showPlusMenu = false; showDeleteConfirm = true })
                         }
                     }
                 }
@@ -785,6 +792,23 @@ fun MarketAssetDetailView(
     if (showBuyHelperForm) {
         BuyDecisionHelperFormDialog(buyHelper, asset, state, portfolioService) { showBuyHelperForm = false }
     }
+    if (showEditAsset) {
+        AssetFormDialog(state = state, assetToEdit = asset, initialCategory = category, portfolioService = portfolioService) { showEditAsset = false }
+    }
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Delete ${asset.name}?") },
+            text = { Text("This will permanently remove '${asset.name}' and its transactions, notes, and reminders.") },
+            confirmButton = {
+                TextButton(
+                    colors = ButtonDefaults.textButtonColors(contentColor = AppTheme.Loss),
+                    onClick = { portfolioService.deleteAsset(asset.pk); showDeleteConfirm = false; onDeleted() }
+                ) { Text("Delete Asset") }
+            },
+            dismissButton = { TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") } }
+        )
+    }
 }
 
 // MARK: - Contract Asset Detail View
@@ -798,7 +822,8 @@ fun ContractAssetDetailView(
     asset: AssetEntity,
     category: CategoryEntity?,
     state: PortfolioState,
-    portfolioService: PortfolioService
+    portfolioService: PortfolioService,
+    onDeleted: () -> Unit = {}
 ) {
     val transactions = remember(state.transactions, asset.pk) { state.transactionsForAsset(asset.pk) }
     val notes = remember(state.notes, asset.pk) { state.notesForAsset(asset.pk) }
@@ -823,6 +848,10 @@ fun ContractAssetDetailView(
     var noteToEdit by remember { mutableStateOf<AssetNoteEntity?>(null) }
     var showAddReminder by remember { mutableStateOf(false) }
     var reminderToEdit by remember { mutableStateOf<AssetReminderEntity?>(null) }
+    var showEditAsset by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showUpdateCashBalance by remember { mutableStateOf(false) }
+    var cashBalanceInput by remember { mutableStateOf("") }
 
     val isSoldOff = PortfolioMetrics.isSoldOff(asset, category, transactions)
     val currentVal = if (useInr) PortfolioMetrics.currentValueInINR(asset, category, transactions, rate) else PortfolioMetrics.currentValue(asset, category, transactions)
@@ -859,7 +888,12 @@ fun ContractAssetDetailView(
                             }
                         }
                     }
-                    if (asset.institutionName.isNotEmpty()) Text(asset.institutionName, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val brokerName = state.brokerFor(asset)?.name
+                    if (!brokerName.isNullOrBlank()) {
+                        Text("Broker: $brokerName", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = AppTheme.Accent)
+                    } else if (asset.institutionName.isNotEmpty()) {
+                        Text(asset.institutionName, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (isForeign) {
@@ -873,6 +907,9 @@ fun ContractAssetDetailView(
                             DropdownMenuItem(text = { Text("Add Entry") }, onClick = { showPlusMenu = false; showAddTx = true })
                             DropdownMenuItem(text = { Text("Add Note") }, onClick = { showPlusMenu = false; showAddNote = true })
                             DropdownMenuItem(text = { Text("Schedule Reminder") }, onClick = { showPlusMenu = false; showAddReminder = true })
+                            HorizontalDivider()
+                            DropdownMenuItem(text = { Text("Edit Asset") }, onClick = { showPlusMenu = false; showEditAsset = true })
+                            DropdownMenuItem(text = { Text("Delete Asset", color = AppTheme.Loss) }, onClick = { showPlusMenu = false; showDeleteConfirm = true })
                         }
                     }
                 }
@@ -887,27 +924,47 @@ fun ContractAssetDetailView(
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
                     Column {
-                        Text(if (isSoldOff) "Current Account Valuation" else "Current Active Valuation", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            if (hType.isCashPosition) "Current Cash Balance"
+                            else if (isSoldOff) "Current Account Valuation"
+                            else "Current Active Valuation",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         Text("$sym${currentVal.formattedComma()}", fontSize = 24.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
                     }
-                    Column(horizontalAlignment = Alignment.End) {
-                        var xMenu by remember { mutableStateOf(false) }
-                        Box {
-                            Row(
-                                modifier = Modifier.clickable { xMenu = true },
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Text("${xirrMode.shortTitle} XIRR", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            DropdownMenu(expanded = xMenu, onDismissRequest = { xMenu = false }) {
-                                XirrMode.values().forEach { m ->
-                                    DropdownMenuItem(text = { Text(m.title) }, onClick = { xirrMode = m; xMenu = false })
+                    if (hType.isCashPosition) {
+                        OutlinedButton(
+                            onClick = {
+                                cashBalanceInput = PortfolioMetrics.currentValue(asset, category, transactions).formattedPlain()
+                                showUpdateCashBalance = true
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(14.dp), tint = AppTheme.Accent)
+                            Spacer(Modifier.width(4.dp))
+                            Text("Update Balance", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    } else {
+                        Column(horizontalAlignment = Alignment.End) {
+                            var xMenu by remember { mutableStateOf(false) }
+                            Box {
+                                Row(
+                                    modifier = Modifier.clickable { xMenu = true },
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Text("${xirrMode.shortTitle} XIRR", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                DropdownMenu(expanded = xMenu, onDismissRequest = { xMenu = false }) {
+                                    XirrMode.values().forEach { m ->
+                                        DropdownMenuItem(text = { Text(m.title) }, onClick = { xirrMode = m; xMenu = false })
+                                    }
                                 }
                             }
+                            Text(xirr?.let { "${it.formatted2()}%" } ?: "N/A", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = if ((xirr ?: 0.0) >= 0) AppTheme.Profit else AppTheme.Loss)
                         }
-                        Text(xirr?.let { "${it.formatted2()}%" } ?: "N/A", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = if ((xirr ?: 0.0) >= 0) AppTheme.Profit else AppTheme.Loss)
                     }
                 }
                 Spacer(Modifier.height(10.dp))
@@ -918,10 +975,10 @@ fun ContractAssetDetailView(
             }
         }
 
-        // Contract Metadata Banner
+        // Contract / Cash Metadata Banner
         item {
             AppCard {
-                Text("Contract Details", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text(if (hType.isCashPosition) "Cash Position Details" else "Contract Details", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
                 val remDays = asset.maturityDateRawMillis?.let { Formatters.calendarDaysBetween(System.currentTimeMillis(), it) }
                 val matTimeText = when {
@@ -932,6 +989,23 @@ fun ContractAssetDetailView(
                 }
                 val premDisp = asset.premiumAmount * (if (useInr) rate else 1.0)
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    if (hType.isCashPosition) {
+                        val bName = state.brokerFor(asset)?.name
+                        if (!bName.isNullOrBlank()) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("Broker", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(bName, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Net Worth", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Included", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AppTheme.Profit)
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Inflows", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Excluded (Cash)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                     if (asset.interestRate > 0) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text("Interest Rate", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -987,9 +1061,10 @@ fun ContractAssetDetailView(
 
         item { AssetLastUpdatedCard(asset) { portfolioService.updateAssetLastUpdatedDate(asset.pk, it) } }
 
+        val visibleTabs = if (hType.isCashPosition) ContractTab.values().filter { it != ContractTab.INFLOWS } else ContractTab.values().toList()
         item {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(ContractTab.values()) { tab ->
+                items(visibleTabs) { tab ->
                     FilterChip(selected = selectedTab == tab, onClick = { selectedTab = tab }, label = { Text(tab.title, fontSize = 12.sp) })
                 }
             }
@@ -1169,6 +1244,53 @@ fun ContractAssetDetailView(
     noteToEdit?.let { EditAssetNoteDialog(it, portfolioService) { noteToEdit = null } }
     if (showAddReminder) AssetReminderFormDialog(null, asset, state, portfolioService) { showAddReminder = false }
     reminderToEdit?.let { AssetReminderFormDialog(it, asset, state, portfolioService) { reminderToEdit = null } }
+    if (showEditAsset) {
+        AssetFormDialog(state = state, assetToEdit = asset, initialCategory = category, portfolioService = portfolioService) { showEditAsset = false }
+    }
+    if (showUpdateCashBalance) {
+        AlertDialog(
+            onDismissRequest = { showUpdateCashBalance = false },
+            title = { Text("Update Cash Balance") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Enter current cash balance in $catCode for ${asset.name}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    OutlinedTextField(
+                        value = cashBalanceInput,
+                        onValueChange = { cashBalanceInput = it },
+                        label = { Text("Balance ($catCode)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        cashBalanceInput.toDoubleOrNull()?.takeIf { it >= 0.0 }?.let { newBal ->
+                            portfolioService.updateCashBalance(asset, category, transactions, newBal)
+                        }
+                        showUpdateCashBalance = false
+                    }
+                ) { Text("Update") }
+            },
+            dismissButton = { TextButton(onClick = { showUpdateCashBalance = false }) { Text("Cancel") } }
+        )
+    }
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Delete ${asset.name}?") },
+            text = { Text("This will permanently remove '${asset.name}' and its transactions, notes, and reminders.") },
+            confirmButton = {
+                TextButton(
+                    colors = ButtonDefaults.textButtonColors(contentColor = AppTheme.Loss),
+                    onClick = { portfolioService.deleteAsset(asset.pk); showDeleteConfirm = false; onDeleted() }
+                ) { Text("Delete Asset") }
+            },
+            dismissButton = { TextButton(onClick = { showDeleteConfirm = false }) { Text("Cancel") } }
+        )
+    }
 }
 
 // MARK: - Transaction Form & Edit Transaction Dialogs
@@ -1289,7 +1411,7 @@ fun TransactionFormDialog(
                 )
             ),
             updateCurrentPriceTo = if (setAsCurrentPrice && !hType.isNonUnitized && selectedCfg.isUnitBased) p else null,
-            markAssetCompleted = selectedCfg.closesAsset || (hType.isNonUnitized && isSellTx),
+            markAssetCompleted = selectedCfg.closesAsset || (hType.isNonUnitized && !hType.isCashPosition && isSellTx),
             updateCategoryInrRate = rateVal
         )
         onDismiss()

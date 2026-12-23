@@ -385,6 +385,53 @@ class TransactionTypeRegistry:
                     'notes_prompt': 'Withdrawal / Expense note'
                 }
             ]
+        },
+        'brokerCash': {
+            'holding_type': 'brokerCash',
+            'display_name': 'Broker Cash Balance',
+            'default_transaction_type': 'DEPOSIT',
+            'is_unitized': False,
+            'allowed_transactions': [
+                {
+                    'id': 'broker_cash_deposit',
+                    'raw_type': 'DEPOSIT',
+                    'display_name': 'Cash Added / Transfer In',
+                    'icon_name': 'fa-solid fa-circle-plus',
+                    'cash_direction': 'outflow',
+                    'affects_invested_amount': True,
+                    'affects_asset_value': True,
+                    'affects_profit': False,
+                    'closes_asset': False,
+                    'is_unit_based': False,
+                    'notes_prompt': 'Broker cash top-up / sale proceeds'
+                },
+                {
+                    'id': 'broker_cash_interest',
+                    'raw_type': 'INTEREST',
+                    'display_name': 'Cash Interest Credited',
+                    'icon_name': 'fa-solid fa-percent',
+                    'cash_direction': 'internalAccrual',
+                    'affects_invested_amount': False,
+                    'affects_asset_value': True,
+                    'affects_profit': True,
+                    'closes_asset': False,
+                    'is_unit_based': False,
+                    'notes_prompt': 'Broker cash interest credit'
+                },
+                {
+                    'id': 'broker_cash_withdrawal',
+                    'raw_type': 'WITHDRAWAL',
+                    'display_name': 'Cash Withdrawn / Used',
+                    'icon_name': 'fa-solid fa-circle-minus',
+                    'cash_direction': 'inflow',
+                    'affects_invested_amount': True,
+                    'affects_asset_value': True,
+                    'affects_profit': False,
+                    'closes_asset': False,
+                    'is_unit_based': False,
+                    'notes_prompt': 'Withdrawn to bank or deployed'
+                }
+            ]
         }
     }
 

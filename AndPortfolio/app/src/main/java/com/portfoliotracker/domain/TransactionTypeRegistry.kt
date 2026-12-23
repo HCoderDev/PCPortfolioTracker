@@ -393,6 +393,53 @@ object TransactionTypeRegistry {
                     isUnitBased = false
                 )
             )
+        ),
+        HoldingType.BROKER_CASH to InvestmentTypeConfig(
+            holdingType = HoldingType.BROKER_CASH,
+            displayName = "Broker Cash Balance",
+            defaultTransactionType = "DEPOSIT",
+            isUnitized = false,
+            allowedTransactions = listOf(
+                TransactionTypeConfig(
+                    id = "broker_cash_deposit",
+                    rawType = "DEPOSIT",
+                    displayName = "Cash Added / Deposit",
+                    iconName = "plus.circle.fill",
+                    cashDirection = CashDirection.OUTFLOW,
+                    affectsInvestedAmount = true,
+                    affectsAssetValue = true,
+                    affectsProfit = false,
+                    closesAsset = false,
+                    isUnitBased = false,
+                    notesPrompt = "Funds transfer to broker"
+                ),
+                TransactionTypeConfig(
+                    id = "broker_cash_interest",
+                    rawType = "INTEREST",
+                    displayName = "Cash Interest Credited",
+                    iconName = "percent",
+                    cashDirection = CashDirection.INTERNAL_ACCRUAL,
+                    affectsInvestedAmount = false,
+                    affectsAssetValue = true,
+                    affectsProfit = true,
+                    closesAsset = false,
+                    isUnitBased = false,
+                    notesPrompt = "Broker cash sweep interest"
+                ),
+                TransactionTypeConfig(
+                    id = "broker_cash_withdrawal",
+                    rawType = "WITHDRAWAL",
+                    displayName = "Cash Withdrawn",
+                    iconName = "minus.circle.fill",
+                    cashDirection = CashDirection.INFLOW,
+                    affectsInvestedAmount = true,
+                    affectsAssetValue = true,
+                    affectsProfit = false,
+                    closesAsset = false,
+                    isUnitBased = false,
+                    notesPrompt = "Funds withdrawn from broker"
+                )
+            )
         )
     )
 

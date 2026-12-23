@@ -293,6 +293,7 @@ class SwiftDataSqliteStore(private val context: Context) {
                         currentPrice = c.optDouble("ZCURRENTPRICE") ?: 0.0,
                         categoryPk = c.optLong("ZCATEGORY"),
                         subCategoryPk = c.optLong("ZSUBCATEGORY"),
+                        brokerPk = c.optLong("ZBROKER"),
                         valueAnalysisPk = c.optLong("ZVALUEANALYSIS"),
                         dcfAnalysisPk = c.optLong("ZDCFANALYSIS"),
                         taxAssetTypeRaw = c.optString("ZTAXASSETTYPERAW"),

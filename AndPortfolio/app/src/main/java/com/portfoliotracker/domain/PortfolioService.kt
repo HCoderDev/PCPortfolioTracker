@@ -161,6 +161,7 @@ class PortfolioService(
     fun deleteBroker(brokerPk: Long) {
         store.inTransaction { db ->
             db.execSQL("UPDATE ZASSETTRANSACTION SET ZBROKER = NULL WHERE ZBROKER = ?", arrayOf<Any>(brokerPk))
+            db.execSQL("UPDATE ZASSET SET ZBROKER = NULL WHERE ZBROKER = ?", arrayOf<Any>(brokerPk))
             store.deleteRow(db, "ZBROKER", brokerPk)
         }
     }
@@ -312,6 +313,7 @@ class PortfolioService(
         name: String,
         categoryPk: Long,
         subCategoryPk: Long?,
+        brokerPk: Long? = null,
         holdingType: HoldingType,
         ticker: String,
         externalCmpSymbol: String,
@@ -333,6 +335,7 @@ class PortfolioService(
                 put("ZNAME", cleanName)
                 put("ZCATEGORY", categoryPk)
                 if (holdingType == HoldingType.INVESTMENT && subCategoryPk != null) put("ZSUBCATEGORY", subCategoryPk) else putNull("ZSUBCATEGORY")
+                if (holdingType == HoldingType.BROKER_CASH && brokerPk != null) put("ZBROKER", brokerPk) else putNull("ZBROKER")
                 put("ZHOLDINGTYPERAW", holdingType.rawValue)
                 put("ZTICKERRAW", ticker.trim())
                 put("ZEXTERNALCMPSYMBOLRAW", externalCmpSymbol.trim())
@@ -369,6 +372,40 @@ class PortfolioService(
                 putTimestamp("ZLASTUPDATEDDATERAW", cmpRetrievedAtMillis ?: now)
                 if (externalCmpDateMillis != null) putTimestamp("ZEXTERNALCMPDATERAW", externalCmpDateMillis)
                 if (cmpRetrievedAtMillis != null) putTimestamp("ZCMPLASTRETRIEVEDATRAW", cmpRetrievedAtMillis)
+            })
+        }
+    }
+
+    fun updateCashBalance(
+        asset: AssetEntity,
+        category: CategoryEntity?,
+        transactions: List<AssetTransactionEntity>,
+        newBalance: Double
+    ) {
+        val hType = asset.holdingType(category)
+        val hasValueTxs = transactions.any { it.config(hType).affectsAssetValue }
+        val currentLocal = PortfolioMetrics.currentValue(asset, category, transactions)
+        store.inTransaction { db ->
+            val now = System.currentTimeMillis()
+            if (hasValueTxs) {
+                val delta = newBalance - currentLocal
+                if (kotlin.math.abs(delta) > 0.0001) {
+                    store.insertRow(db, "AssetTransaction", "ZASSETTRANSACTION", ContentValues().apply {
+                        put("ZTYPE", if (delta > 0) TransactionType.BUY.rawValue else TransactionType.SELL.rawValue)
+                        put("ZRAWTYPERAW", if (delta > 0) "DEPOSIT" else "WITHDRAWAL")
+                        put("ZUNITS", 0.0)
+                        put("ZPRICEPERUNIT", kotlin.math.abs(delta))
+                        putTimestamp("ZDATE", now)
+                        put("ZNOTES", "Cash balance adjustment")
+                        putTimestamp("ZCREATEDAT", now)
+                        put("ZASSET", asset.pk)
+                        if (asset.brokerPk != null) put("ZBROKER", asset.brokerPk) else putNull("ZBROKER")
+                    })
+                }
+            }
+            store.updateRow(db, "ZASSET", asset.pk, ContentValues().apply {
+                put("ZCURRENTPRICE", newBalance)
+                putTimestamp("ZLASTUPDATEDDATERAW", now)
             })
         }
     }

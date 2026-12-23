@@ -24,9 +24,9 @@ import com.portfoliotracker.domain.*
 import com.portfoliotracker.domain.Formatters.formattedComma
 import com.portfoliotracker.domain.Formatters.formattedCompact
 import com.portfoliotracker.domain.Formatters.formattedINR
+import com.portfoliotracker.ui.components.AllocationChartOrTableCard
 import com.portfoliotracker.ui.components.AssetLastUpdatedBadge
 import com.portfoliotracker.ui.components.FICalculationCard
-import com.portfoliotracker.ui.components.PieChartView
 import com.portfoliotracker.ui.components.PieSlice
 import com.portfoliotracker.ui.theme.AppCard
 import com.portfoliotracker.ui.theme.AppTheme
@@ -322,17 +322,16 @@ fun DashboardScreen(
             }
         }
 
-        // Asset Allocation Pie Card
+        // Asset Allocation Card (Chart & Table Toggle)
         if (allocations.isNotEmpty()) {
             item {
-                AppCard {
-                    Text("Asset Allocation", fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                    Text("Category-wise distribution of investments", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.height(10.dp))
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-                    Spacer(Modifier.height(12.dp))
-                    PieChartView(slices = allocations, modifier = Modifier.defaultMinSize(minHeight = 200.dp))
-                }
+                AllocationChartOrTableCard(
+                    title = "Asset Allocation",
+                    subtitle = "Category-wise distribution of investments",
+                    slices = allocations,
+                    currencyCode = "INR",
+                    pieSize = 140.dp
+                )
             }
         }
 

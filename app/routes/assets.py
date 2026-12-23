@@ -11,6 +11,7 @@ from app.repositories.analysis_repository import AnalysisRepository
 from app.repositories.buy_decision_repository import BuyDecisionRepository
 
 from app.services.portfolio_service import PortfolioService, InvestmentRecencyStatus
+from app.services.transaction_registry import TransactionTypeRegistry as TxConfigRegistry
 from app.services.fifo_service import FifoService
 from app.services.stock_analysis_service import StockAnalysisService
 from app.utils.date_utils import parse_iso_date
@@ -136,11 +137,14 @@ def list_assets():
     for c in categories:
         subcategories_by_cat[str(c['id'])] = CategoryRepository.get_subcategories(c['id'])
 
+    brokers = BrokerRepository.get_all()
+
     return render_template(
         'assets/list.html',
         assets=asset_items,
         categories=categories,
         subcategories_by_cat=subcategories_by_cat,
+        brokers=brokers,
         filter_cat=filter_cat,
         filter_type=filter_type,
         filter_recency=filter_recency,
@@ -332,15 +336,18 @@ def add_asset():
     else:
         last_updated_dt = datetime.now(timezone.utc)
 
+    holding_type = request.form.get('holding_type', 'investment')
+    broker_id = int(request.form.get('broker_id')) if holding_type == 'brokerCash' and request.form.get('broker_id') else None
+
     data = {
         'name': request.form.get('name', '').strip(),
         'current_price': float(request.form.get('current_price', 0.0) or 0.0),
         'category_id': int(request.form.get('category_id')),
         'subcategory_id': int(request.form.get('subcategory_id')) if request.form.get('subcategory_id') else None,
-        'subcategory_id': int(request.form.get('subcategory_id')) if request.form.get('subcategory_id') else None,
         'tax_country': request.form.get('tax_country', 'India'),
         'tax_asset_type': request.form.get('tax_asset_type', 'equity'),
-        'holding_type': request.form.get('holding_type', 'investment'),
+        'holding_type': holding_type,
+        'broker_id': broker_id,
         'ticker': request.form.get('ticker', '').strip(),
         'aliases_raw': request.form.get('aliases_raw', '').strip(),
         'interest_rate': float(request.form.get('interest_rate', 0.0) or 0.0),
@@ -379,6 +386,14 @@ def edit_asset(asset_id: int):
     tax_country = request.form.get('tax_country', '').strip() or existing.get('tax_country', 'India')
     tax_asset_type = request.form.get('tax_asset_type', '').strip() or existing.get('tax_asset_type', 'equity')
     holding_type = request.form.get('holding_type', '').strip() or existing.get('holding_type', 'investment')
+    if holding_type == 'brokerCash':
+        if 'broker_id' in request.form:
+            broker_id_raw = request.form.get('broker_id')
+            broker_id = int(broker_id_raw) if broker_id_raw else None
+        else:
+            broker_id = existing.get('broker_id')
+    else:
+        broker_id = None
     ticker = request.form.get('ticker', '').strip() if 'ticker' in request.form else existing.get('ticker', '')
     aliases_raw = request.form.get('aliases_raw', '').strip() if 'aliases_raw' in request.form else existing.get('aliases_raw', '')
     is_completed = bool(request.form.get('is_completed')) if 'is_completed' in request.form else existing.get('is_completed', False)
@@ -419,6 +434,7 @@ def edit_asset(asset_id: int):
         'tax_country': tax_country,
         'tax_asset_type': tax_asset_type,
         'holding_type': holding_type,
+        'broker_id': broker_id,
         'ticker': ticker,
         'aliases_raw': aliases_raw,
         'is_completed': is_completed,
@@ -441,6 +457,9 @@ def edit_asset(asset_id: int):
 def delete_asset(asset_id: int):
     AssetRepository.delete(asset_id)
     flash("Asset deleted.", "info")
+    redirect_to = request.form.get('redirect_to')
+    if redirect_to:
+        return redirect(redirect_to)
     return redirect(url_for('assets.list_assets'))
 
 @assets_bp.route('/assets/bulk-update', methods=['GET', 'POST'])
@@ -510,6 +529,28 @@ def update_balance(asset_id: int):
     if new_price_raw is not None:
         try:
             new_price = float(new_price_raw)
+            holding_type = asset.get('holding_type', 'investment')
+            txs = TransactionRepository.get_by_asset(asset_id)
+            has_value_txs = any(
+                TxConfigRegistry.config(tx.get('raw_type', tx['type']), holding_type).affects_asset_value
+                for tx in txs
+            )
+            if has_value_txs:
+                current_local = PortfolioService.current_value(asset, txs)
+                delta = new_price - current_local
+                if abs(delta) > 0.0001:
+                    now_dt = datetime.now(timezone.utc)
+                    TransactionRepository.create({
+                        'asset_id': asset_id,
+                        'broker_id': asset.get('broker_id'),
+                        'type': 'BUY' if delta > 0 else 'SELL',
+                        'raw_type': 'DEPOSIT' if delta > 0 else 'WITHDRAWAL',
+                        'units': 0.0,
+                        'price_per_unit': abs(delta),
+                        'date': now_dt,
+                        'created_at': now_dt,
+                        'notes': 'Cash balance adjustment',
+                    })
             AssetRepository.update_price(asset_id, new_price)
 
             # Update category last_updated_date matching iOS app

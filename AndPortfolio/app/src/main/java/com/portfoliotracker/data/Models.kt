@@ -29,6 +29,7 @@ enum class TaxCountry(val rawValue: String) {
 
 enum class HoldingType(val rawValue: String, val displayName: String) {
     INVESTMENT("investment", "Stocks / Mutual Funds"),
+    BROKER_CASH("brokerCash", "Broker Cash Balance"),
     BANK_BALANCE("bankBalance", "Bank Balance"),
     FIXED_DEPOSIT("fixedDeposit", "Fixed Deposit / RD"),
     POST_OFFICE("postOffice", "Post Office Scheme (PPF/NSC/MIS)"),
@@ -36,6 +37,7 @@ enum class HoldingType(val rawValue: String, val displayName: String) {
     INSURANCE_ANNUITY("insuranceAnnuity", "LIC / Insurance / Annuity");
 
     val isNonUnitized: Boolean get() = this != INVESTMENT
+    val isCashPosition: Boolean get() = this == BANK_BALANCE || this == BROKER_CASH
 
     companion object {
         fun fromRaw(raw: String?): HoldingType =
@@ -504,6 +506,7 @@ data class AssetEntity(
     val currentPrice: Double = 0.0,
     val categoryPk: Long? = null,
     val subCategoryPk: Long? = null,
+    val brokerPk: Long? = null,
     val valueAnalysisPk: Long? = null,
     val dcfAnalysisPk: Long? = null,
     val taxAssetTypeRaw: String? = "equity",

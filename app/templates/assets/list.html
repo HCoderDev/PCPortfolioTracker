@@ -137,9 +137,12 @@
                         </td>
                         <td class="py-3.5 px-4 text-slate-400">{{ item.category_name }}</td>
                         <td class="py-3.5 px-4">
-                            <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase {% if item.holding_type == 'investment' %}bg-indigo-950 text-indigo-300 border border-indigo-500/30{% else %}bg-amber-950 text-amber-300 border border-amber-500/30{% endif %}">
-                                {{ item.holding_type }}
+                            <span class="px-2 py-0.5 rounded text-[10px] font-bold uppercase {% if item.holding_type == 'investment' %}bg-indigo-950 text-indigo-300 border border-indigo-500/30{% elif item.holding_type == 'brokerCash' %}bg-teal-950 text-teal-300 border border-teal-500/30{% else %}bg-amber-950 text-amber-300 border border-amber-500/30{% endif %}">
+                                {% if item.holding_type == 'brokerCash' %}Broker Cash{% else %}{{ item.holding_type }}{% endif %}
                             </span>
+                            {% if item.asset.broker_name %}
+                            <span class="block text-[10px] text-slate-400 mt-0.5">{{ item.asset.broker_name }}</span>
+                            {% endif %}
                         </td>
                         <td class="py-3.5 px-4">
                             <span class="px-2 py-0.5 rounded text-[10px] font-medium {% if 'Active' in item.recency %}bg-emerald-950 text-emerald-400 border border-emerald-500/30{% elif 'Moderate' in item.recency %}bg-amber-950 text-amber-400 border border-amber-500/30{% elif 'Stale' in item.recency or 'Dormant' in item.recency %}bg-rose-950 text-rose-400 border border-rose-500/30{% else %}bg-slate-800 text-slate-400{% endif %}">
@@ -206,6 +209,7 @@
                     <label class="block font-semibold text-slate-300 mb-1">Holding Type</label>
                     <select name="holding_type" id="add_asset_holding_type" required onchange="onAssetHoldingTypeChange(this)" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
                         <option value="investment">Stocks / Mutual Funds</option>
+                        <option value="brokerCash">Broker Cash Balance</option>
                         <option value="bankBalance">Bank Balance</option>
                         <option value="fixedDeposit">Fixed Deposit / RD</option>
                         <option value="postOffice">Post Office Scheme (PPF/NSC/MIS)</option>
@@ -254,6 +258,18 @@
                 </div>
             </div>
 
+            <!-- Broker selector (Broker Cash Balance) -->
+            <div id="field_group_broker" class="hidden space-y-1.5">
+                <label class="block font-semibold text-slate-300 mb-1">Broker (Optional)</label>
+                <select name="broker_id" id="add_asset_broker_id" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                    <option value="">Unassigned</option>
+                    {% for b in brokers %}
+                    <option value="{{ b.id }}">{{ b.name }}</option>
+                    {% endfor %}
+                </select>
+                <p class="text-[11px] text-slate-500">Cash balance is included in Net Worth &amp; Broker Allocation and excluded from Portfolio Inflows.</p>
+            </div>
+
             <!-- Non-unitized / Institution fields -->
             <div id="field_group_institution" class="hidden">
                 <label class="block font-semibold text-slate-300 mb-1">Institution / Bank Name (Optional)</label>
@@ -261,15 +277,18 @@
             </div>
 
             <!-- Balance / Value Field -->
-            <div id="field_group_balance" class="hidden grid grid-cols-2 gap-3">
-                <div>
-                    <label id="add_balance_label" class="block font-semibold text-slate-300 mb-1">Current Account Balance</label>
-                    <input type="number" step="any" name="current_price" id="add_asset_bal_price" value="0.0" disabled class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono">
+            <div id="field_group_balance" class="hidden space-y-2">
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label id="add_balance_label" class="block font-semibold text-slate-300 mb-1">Current Account Balance</label>
+                        <input type="number" step="any" name="current_price" id="add_asset_bal_price" value="0.0" disabled class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono">
+                    </div>
+                    <div id="field_interest_rate" class="hidden">
+                        <label class="block font-semibold text-slate-300 mb-1">Interest Rate (% p.a.)</label>
+                        <input type="number" step="any" name="interest_rate" placeholder="e.g. 7.5" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono">
+                    </div>
                 </div>
-                <div id="field_interest_rate" class="hidden">
-                    <label class="block font-semibold text-slate-300 mb-1">Interest Rate (% p.a.)</label>
-                    <input type="number" step="any" name="interest_rate" placeholder="e.g. 7.5" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono">
-                </div>
+                <p id="field_cash_helper" class="hidden text-[11px] text-slate-500">Balance can be updated directly or via cash deposits &amp; withdrawals.</p>
             </div>
 
             <!-- FD / Post Office specific fields -->
@@ -343,9 +362,11 @@
         const val = selectEl.value;
 
         const groupInv = document.getElementById('field_group_investment');
+        const groupBroker = document.getElementById('field_group_broker');
         const groupInst = document.getElementById('field_group_institution');
         const groupBal = document.getElementById('field_group_balance');
         const fieldInt = document.getElementById('field_interest_rate');
+        const cashHelper = document.getElementById('field_cash_helper');
         const groupFd = document.getElementById('field_group_fd');
         const groupIns = document.getElementById('field_group_insurance');
 
@@ -353,24 +374,43 @@
         const balLabel = document.getElementById('add_balance_label');
 
         if (groupInv) groupInv.classList.toggle('hidden', val !== 'investment');
-        if (groupInst) groupInst.classList.toggle('hidden', val === 'investment');
+        if (groupBroker) groupBroker.classList.toggle('hidden', val !== 'brokerCash');
+        if (groupInst) groupInst.classList.toggle('hidden', val === 'investment' || val === 'brokerCash');
         if (groupBal) groupBal.classList.toggle('hidden', val === 'investment');
         const invPrice = document.getElementById('add_asset_inv_price');
         const balPrice = document.getElementById('add_asset_bal_price');
         if (invPrice) invPrice.disabled = (val !== 'investment');
         if (balPrice) balPrice.disabled = (val === 'investment');
-        if (fieldInt) fieldInt.classList.toggle('hidden', val === 'investment' || val === 'bankBalance');
+        if (fieldInt) fieldInt.classList.toggle('hidden', val === 'investment' || val === 'bankBalance' || val === 'brokerCash');
+        if (cashHelper) cashHelper.classList.toggle('hidden', val !== 'brokerCash' && val !== 'bankBalance');
         if (groupFd) groupFd.classList.toggle('hidden', val !== 'fixedDeposit' && val !== 'postOffice');
         if (groupIns) groupIns.classList.toggle('hidden', val !== 'insuranceAnnuity');
 
         if (nameInput) {
             switch (val) {
                 case 'investment': nameInput.placeholder = 'e.g. Reliance, Apple Inc'; break;
+                case 'brokerCash': nameInput.placeholder = 'e.g. Zerodha Cash Balance'; break;
                 case 'bankBalance': nameInput.placeholder = 'e.g. HDFC Savings Account'; break;
                 case 'fixedDeposit': nameInput.placeholder = 'e.g. SBI 1-Yr FD, HDFC Tax Saver'; break;
+                case 'postOffice': nameInput.placeholder = 'e.g. PPF Account, NSC V'; break;
+                case 'epf': nameInput.placeholder = 'e.g. EPFO Account / UAN'; break;
+                case 'insuranceAnnuity': nameInput.placeholder = 'e.g. LIC Jeevan Umang'; break;
+            }
+        }
+
+        if (balLabel) {
+            switch (val) {
+                case 'brokerCash': balLabel.innerText = 'Current Cash Balance'; break;
+                case 'bankBalance': balLabel.innerText = 'Current Account Balance'; break;
+                case 'fixedDeposit': balLabel.innerText = 'Current FD Value / Total Balance'; break;
+                case 'postOffice': balLabel.innerText = 'Current Scheme Balance'; break;
+                case 'epf': balLabel.innerText = 'Accumulated EPF Balance'; break;
+                case 'insuranceAnnuity': balLabel.innerText = 'Current Cash / Surrender Value'; break;
+                default: balLabel.innerText = 'Current Price / Value'; break;
             }
         }
     }
+
     const ADD_ASSET_SUBCATS = {{ (subcategories_by_cat or {}) | tojson }};
     function onAssetCategoryChange() {
         const catSel = document.getElementById('add_asset_category_id');
@@ -389,23 +429,6 @@
         onAssetCategoryChange();
         onAssetHoldingTypeChange(document.getElementById('add_asset_holding_type'));
     });
-                case 'postOffice': nameInput.placeholder = 'e.g. PPF Account, NSC V'; break;
-                case 'epf': nameInput.placeholder = 'e.g. EPFO Account / UAN'; break;
-                case 'insuranceAnnuity': nameInput.placeholder = 'e.g. LIC Jeevan Umang'; break;
-            }
-        }
-
-        if (balLabel) {
-            switch (val) {
-                case 'bankBalance': balLabel.innerText = 'Current Account Balance'; break;
-                case 'fixedDeposit': balLabel.innerText = 'Current FD Value / Total Balance'; break;
-                case 'postOffice': balLabel.innerText = 'Current Scheme Balance'; break;
-                case 'epf': balLabel.innerText = 'Accumulated EPF Balance'; break;
-                case 'insuranceAnnuity': balLabel.innerText = 'Current Cash / Surrender Value'; break;
-                default: balLabel.innerText = 'Current Price / Value'; break;
-            }
-        }
-    }
 
     let searchTimer = null;
     function onAssetSearchInput(input) {

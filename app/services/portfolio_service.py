@@ -56,6 +56,13 @@ class PortfolioService:
             return True
         holding_type = asset.get('holding_type', 'investment')
         if holding_type != 'investment':
+            if holding_type in ('brokerCash', 'bankBalance'):
+                for tx in transactions:
+                    raw_u = (tx.get('raw_type') or tx.get('type') or '').upper()
+                    cfg = TransactionTypeRegistry.config(raw_u, holding_type)
+                    if cfg.closes_asset:
+                        return True
+                return False
             for tx in transactions:
                 raw_u = (tx.get('raw_type') or tx.get('type') or '').upper()
                 cfg = TransactionTypeRegistry.config(raw_u, holding_type)
@@ -124,9 +131,6 @@ class PortfolioService:
 
         holding_type = asset.get('holding_type', 'investment')
         if holding_type != 'investment':
-            if asset.get('current_price', 0.0) > 0:
-                return asset['current_price']
-
             tx_bal = 0.0
             has_val_tx = False
             for tx in transactions:
@@ -140,7 +144,14 @@ class PortfolioService:
                         tx_bal -= amt
 
             if has_val_tx:
-                return max(0.0, tx_bal)
+                if tx_bal > 0:
+                    if holding_type in ('brokerCash', 'bankBalance'):
+                        return tx_bal
+                    return max(tx_bal, asset.get('current_price', 0.0))
+                return 0.0
+
+            if asset.get('current_price', 0.0) > 0:
+                return asset['current_price']
             if asset.get('principal_amount', 0.0) > 0:
                 return asset['principal_amount']
             if asset.get('premium_amount', 0.0) > 0:
@@ -584,4 +595,119 @@ class PortfolioService:
             if 'INTEREST' in raw or 'BONUS' in raw:
                 total += tx['price_per_unit'] * (tx['units'] if tx['units'] > 0 else 1.0)
         return total
+
+    @staticmethod
+    def broker_allocation(assets: list, tx_by_asset: dict, rate: float = 1.0, is_conversion_active: bool = False) -> list:
+        """
+        Compute FIFO-accurate broker-level value allocation across active assets.
+        Matches iOS PortfolioMetrics.brokerAllocation:
+          - Non-unitized: asset.broker_name -> latest tx broker_name -> institution_name -> 'Unassigned'
+          - Unitized (investment): FIFO buy lots, sells match sell broker_id first then spillover;
+            lot value uses lot.broker_name -> asset.broker_name -> 'Unassigned'.
+        """
+        factor = rate if is_conversion_active else 1.0
+        broker_totals = {}
+        broker_assets_map = {}
+
+        for asset in assets:
+            txs = tx_by_asset.get(asset['id'], [])
+            if PortfolioService.is_sold_off(asset, txs):
+                continue
+
+            holding_type = asset.get('holding_type', 'investment')
+            if holding_type != 'investment':
+                val = PortfolioService.current_value(asset, txs) * factor
+                if val <= 0:
+                    continue
+                resolved_broker = (asset.get('broker_name') or '').strip()
+                if not resolved_broker:
+                    ordered = sorted(txs, key=lambda x: (x['date'], x.get('created_at') or x['date'], x.get('id', 0)))
+                    for tx in reversed(ordered):
+                        bn = (tx.get('broker_name') or '').strip()
+                        if bn:
+                            resolved_broker = bn
+                            break
+                if not resolved_broker:
+                    resolved_broker = (asset.get('institution_name') or '').strip()
+                if not resolved_broker:
+                    resolved_broker = 'Unassigned'
+
+                broker_totals[resolved_broker] = broker_totals.get(resolved_broker, 0.0) + val
+                b_map = broker_assets_map.setdefault(resolved_broker, {})
+                entry = b_map.get(asset['id'])
+                if entry is None:
+                    b_map[asset['id']] = {'asset': asset, 'value': val}
+                else:
+                    entry['value'] += val
+                continue
+
+            curr_price = float(asset.get('current_price') or 0.0)
+            if curr_price <= 0:
+                continue
+
+            ordered = sorted(txs, key=lambda x: (x['date'], x.get('created_at') or x['date'], x.get('id', 0)))
+            lots = []
+            for tx in ordered:
+                tx_type = (tx.get('type') or 'BUY').upper()
+                if tx_type == 'BUY':
+                    u = float(tx.get('units') or 0.0)
+                    if u <= 0:
+                        continue
+                    lots.append({
+                        'remaining_units': u,
+                        'broker_id': tx.get('broker_id'),
+                        'broker_name': (tx.get('broker_name') or '').strip(),
+                    })
+                elif tx_type == 'SELL':
+                    units_to_sell = float(tx.get('units') or 0.0)
+                    if units_to_sell <= 0:
+                        continue
+                    sell_broker_id = tx.get('broker_id')
+                    if sell_broker_id is not None:
+                        for lot in lots:
+                            if units_to_sell <= 0:
+                                break
+                            if lot['remaining_units'] > 0 and lot['broker_id'] == sell_broker_id:
+                                taken = min(units_to_sell, lot['remaining_units'])
+                                lot['remaining_units'] -= taken
+                                units_to_sell -= taken
+                    for lot in lots:
+                        if units_to_sell <= 0:
+                            break
+                        if lot['remaining_units'] > 0:
+                            taken = min(units_to_sell, lot['remaining_units'])
+                            lot['remaining_units'] -= taken
+                            units_to_sell -= taken
+
+            per_asset_broker_val = {}
+            asset_broker = (asset.get('broker_name') or '').strip()
+            for lot in lots:
+                if lot['remaining_units'] > 1e-6:
+                    val = lot['remaining_units'] * curr_price * factor
+                    if val <= 0:
+                        continue
+                    b_name = lot['broker_name'] or asset_broker or 'Unassigned'
+                    per_asset_broker_val[b_name] = per_asset_broker_val.get(b_name, 0.0) + val
+
+            for b_name, val in per_asset_broker_val.items():
+                broker_totals[b_name] = broker_totals.get(b_name, 0.0) + val
+                b_map = broker_assets_map.setdefault(b_name, {})
+                entry = b_map.get(asset['id'])
+                if entry is None:
+                    b_map[asset['id']] = {'asset': asset, 'value': val}
+                else:
+                    entry['value'] += val
+
+        result = []
+        for b_name, total in broker_totals.items():
+            if total <= 0:
+                continue
+            items = sorted(broker_assets_map.get(b_name, {}).values(), key=lambda x: x['value'], reverse=True)
+            result.append({
+                'broker_name': b_name,
+                'total_value': total,
+                'assets': items,
+            })
+        result.sort(key=lambda x: x['total_value'], reverse=True)
+        return result
 

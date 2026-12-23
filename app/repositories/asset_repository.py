@@ -9,10 +9,11 @@ class AssetRepository:
         db = get_db()
         rows = db.execute("""
             SELECT a.*, c.ZNAME as category_name, c.ZCURRENCYCODE as category_currency,
-                   sc.ZNAME as subcategory_name
+                   sc.ZNAME as subcategory_name, b.ZNAME as broker_name
             FROM ZASSET a
             LEFT JOIN ZCATEGORY c ON a.ZCATEGORY = c.Z_PK
             LEFT JOIN ZSUBCATEGORY sc ON a.ZSUBCATEGORY = sc.Z_PK
+            LEFT JOIN ZBROKER b ON a.ZBROKER = b.Z_PK
             ORDER BY a.ZNAME ASC;
         """).fetchall()
         return [AssetRepository._map_row(r) for r in rows]
@@ -22,10 +23,11 @@ class AssetRepository:
         db = get_db()
         row = db.execute("""
             SELECT a.*, c.ZNAME as category_name, c.ZCURRENCYCODE as category_currency,
-                   sc.ZNAME as subcategory_name
+                   sc.ZNAME as subcategory_name, b.ZNAME as broker_name
             FROM ZASSET a
             LEFT JOIN ZCATEGORY c ON a.ZCATEGORY = c.Z_PK
             LEFT JOIN ZSUBCATEGORY sc ON a.ZSUBCATEGORY = sc.Z_PK
+            LEFT JOIN ZBROKER b ON a.ZBROKER = b.Z_PK
             WHERE a.Z_PK = ?;
         """, (asset_id,)).fetchone()
         return AssetRepository._map_row(row) if row else None
@@ -35,10 +37,11 @@ class AssetRepository:
         db = get_db()
         rows = db.execute("""
             SELECT a.*, c.ZNAME as category_name, c.ZCURRENCYCODE as category_currency,
-                   sc.ZNAME as subcategory_name
+                   sc.ZNAME as subcategory_name, b.ZNAME as broker_name
             FROM ZASSET a
             LEFT JOIN ZCATEGORY c ON a.ZCATEGORY = c.Z_PK
             LEFT JOIN ZSUBCATEGORY sc ON a.ZSUBCATEGORY = sc.Z_PK
+            LEFT JOIN ZBROKER b ON a.ZBROKER = b.Z_PK
             WHERE a.ZCATEGORY = ?
             ORDER BY a.ZNAME ASC;
         """, (category_id,)).fetchall()
@@ -56,12 +59,12 @@ class AssetRepository:
 
         db.execute("""
             INSERT INTO ZASSET (
-                Z_PK, Z_ENT, Z_OPT, ZNAME, ZCURRENTPRICE, ZCATEGORY, ZSUBCATEGORY,
+                Z_PK, Z_ENT, Z_OPT, ZNAME, ZCURRENTPRICE, ZCATEGORY, ZSUBCATEGORY, ZBROKER,
                 ZTAXCOUNTRYRAW, ZTAXASSETTYPERAW, ZHOLDINGTYPERAW, ZTICKERRAW, ZALIASESRAW,
                 ZISCOMPLETEDRAW, ZINTERESTRATERAW, ZPRINCIPALAMOUNTRAW, ZMATURITYDATERAW,
                 ZPAYOUTFREQUENCYRAW, ZPREMIUMAMOUNTRAW, ZPREMIUMTERMYEARSRAW, ZPOLICYNUMBERRAW, ZINSTITUTIONNAMERAW,
                 ZTARGETALLOCATIONRAW, ZEXTERNALCMPSYMBOLRAW, ZLASTUPDATEDDATERAW
-            ) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+            ) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """, (
             new_pk,
             ent_id,
@@ -69,6 +72,7 @@ class AssetRepository:
             data.get('current_price', 0.0),
             data.get('category_id'),
             data.get('subcategory_id'),
+            data.get('broker_id'),
             data.get('tax_country', 'India'),
             data.get('tax_asset_type', 'equity'),
             data.get('holding_type', 'investment'),
@@ -100,7 +104,7 @@ class AssetRepository:
         if has_upd:
             db.execute("""
                 UPDATE ZASSET SET
-                    ZNAME = ?, ZCURRENTPRICE = ?, ZCATEGORY = ?, ZSUBCATEGORY = ?,
+                    ZNAME = ?, ZCURRENTPRICE = ?, ZCATEGORY = ?, ZSUBCATEGORY = ?, ZBROKER = ?,
                     ZTAXCOUNTRYRAW = ?, ZTAXASSETTYPERAW = ?, ZHOLDINGTYPERAW = ?, ZTICKERRAW = ?,
                     ZALIASESRAW = ?, ZISCOMPLETEDRAW = ?, ZINTERESTRATERAW = ?, ZPRINCIPALAMOUNTRAW = ?,
                     ZMATURITYDATERAW = ?, ZPAYOUTFREQUENCYRAW = ?, ZPREMIUMAMOUNTRAW = ?,
@@ -112,6 +116,7 @@ class AssetRepository:
                 data.get('current_price', 0.0),
                 data.get('category_id'),
                 data.get('subcategory_id'),
+                data.get('broker_id'),
                 data.get('tax_country', 'India'),
                 data.get('tax_asset_type', 'equity'),
                 data.get('holding_type', 'investment'),
@@ -134,7 +139,7 @@ class AssetRepository:
         else:
             db.execute("""
                 UPDATE ZASSET SET
-                    ZNAME = ?, ZCURRENTPRICE = ?, ZCATEGORY = ?, ZSUBCATEGORY = ?,
+                    ZNAME = ?, ZCURRENTPRICE = ?, ZCATEGORY = ?, ZSUBCATEGORY = ?, ZBROKER = ?,
                     ZTAXCOUNTRYRAW = ?, ZTAXASSETTYPERAW = ?, ZHOLDINGTYPERAW = ?, ZTICKERRAW = ?,
                     ZALIASESRAW = ?, ZISCOMPLETEDRAW = ?, ZINTERESTRATERAW = ?, ZPRINCIPALAMOUNTRAW = ?,
                     ZMATURITYDATERAW = ?, ZPAYOUTFREQUENCYRAW = ?, ZPREMIUMAMOUNTRAW = ?,
@@ -146,6 +151,7 @@ class AssetRepository:
                 data.get('current_price', 0.0),
                 data.get('category_id'),
                 data.get('subcategory_id'),
+                data.get('broker_id'),
                 data.get('tax_country', 'India'),
                 data.get('tax_asset_type', 'equity'),
                 data.get('holding_type', 'investment'),
@@ -283,6 +289,9 @@ class AssetRepository:
             'category_currency': d.get('category_currency', 'INR'),
             'subcategory_id': d.get('ZSUBCATEGORY'),
             'subcategory_name': subcategory_name,
+            'broker_id': d.get('ZBROKER'),
+            'broker_name': (d.get('broker_name') or '').strip(),
+            'is_cash_position': holding_type in ('brokerCash', 'bankBalance'),
             'tax_country': d.get('ZTAXCOUNTRYRAW') or ('India' if d.get('category_currency') == 'INR' else 'United States'),
             'tax_asset_type': tax_asset_type,
             'holding_type': holding_type,

@@ -29,13 +29,15 @@
                 <div class="flex items-center space-x-3 flex-wrap gap-y-2">
                     <h2 class="text-2xl md:text-3xl font-extrabold text-white tracking-tight">{{ asset.name }}</h2>
                     <span class="px-2.5 py-1 bg-amber-500/15 border border-amber-500/30 text-amber-300 font-mono text-xs font-bold rounded-xl uppercase">
-                        {{ asset.holding_type }}
+                        {% if asset.holding_type == 'brokerCash' %}BROKER CASH BALANCE{% else %}{{ asset.holding_type }}{% endif %}
                     </span>
                     <span class="px-2.5 py-1 text-xs font-bold rounded-xl {% if is_sold_off %}bg-slate-800 text-slate-400 border border-slate-700{% else %}bg-emerald-500/15 text-emerald-300 border border-emerald-500/30{% endif %}">
-                        {% if is_sold_off %}COMPLETED / MATURED{% else %}ACTIVE POLICY{% endif %}
+                        {% if is_sold_off %}COMPLETED / MATURED{% elif asset.is_cash_position %}ACTIVE CASH{% else %}ACTIVE POLICY{% endif %}
                     </span>
                 </div>
-                {% if asset.institution_name %}
+                {% if asset.broker_name %}
+                <p class="text-xs text-indigo-300 mt-1.5 font-semibold">Broker: {{ asset.broker_name }}</p>
+                {% elif asset.institution_name %}
                 <p class="text-xs text-slate-400 mt-1.5 font-medium">{{ asset.institution_name }}</p>
                 {% endif %}
             </div>
@@ -82,6 +84,12 @@
             </div>
 
             <div class="md:text-right">
+                {% if asset.is_cash_position %}
+                <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 text-xs font-semibold">
+                    <i class="fa-solid fa-wallet text-[11px]"></i>
+                    <span>Net Worth Only &middot; Excl. from Inflows</span>
+                </span>
+                {% else %}
                 <div class="flex items-center md:justify-end space-x-2">
                     <span class="text-xs font-semibold uppercase tracking-widest text-slate-400">XIRR Return</span>
                     <div class="text-[10px] bg-slate-900 border border-slate-800 p-0.5 rounded-lg flex space-x-1">
@@ -92,6 +100,7 @@
                 <p class="text-2xl font-extrabold font-mono mt-0.5 {% if xirr_val and xirr_val >= 0 %}text-emerald-400{% else %}text-rose-400{% endif %}">
                     {% if xirr_val is not none %}{{ "%.2f"|format(xirr_val) }}%{% else %}N/A{% endif %}
                 </p>
+                {% endif %}
             </div>
         </div>
 
@@ -110,10 +119,28 @@
     </div>
 
     <!-- CONTRACT METADATA BANNER -->
-    {% if asset.interest_rate > 0 or asset.maturity_date or asset.policy_number or asset.premium_amount > 0 %}
+    {% if asset.is_cash_position or asset.interest_rate > 0 or asset.maturity_date or asset.policy_number or asset.premium_amount > 0 %}
     <div class="apple-card rounded-2xl p-4">
-        <p class="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-3">Contract Metadata</p>
+        <p class="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-3">
+            {% if asset.is_cash_position %}Cash Position Details{% else %}Contract Metadata{% endif %}
+        </p>
         <div class="grid grid-cols-2 md:grid-cols-4 gap-4 text-xs">
+            {% if asset.is_cash_position %}
+            {% if asset.broker_name %}
+            <div>
+                <p class="text-slate-400">Broker</p>
+                <p class="font-bold text-white mt-0.5">{{ asset.broker_name }}</p>
+            </div>
+            {% endif %}
+            <div>
+                <p class="text-slate-400">Net Worth</p>
+                <p class="font-bold text-emerald-400 mt-0.5">Included</p>
+            </div>
+            <div>
+                <p class="text-slate-400">Inflows</p>
+                <p class="font-bold text-slate-300 mt-0.5">Excluded (Cash)</p>
+            </div>
+            {% endif %}
             {% if asset.interest_rate > 0 %}
             <div>
                 <p class="text-slate-400">Interest Rate</p>
@@ -155,9 +182,11 @@
         <button onclick="switchTab('transactions')" id="tab-transactions" class="tab-btn px-4 py-2 text-xs font-semibold rounded-xl transition-all text-slate-400 hover:text-slate-200 shrink-0">
             Contract Entries ({{ transactions|length }})
         </button>
+        {% if not asset.is_cash_position %}
         <button onclick="switchTab('inflows')" id="tab-inflows" class="tab-btn px-4 py-2 text-xs font-semibold rounded-xl transition-all text-slate-400 hover:text-slate-200 shrink-0">
             Inflows
         </button>
+        {% endif %}
         <button onclick="switchTab('notes')" id="tab-notes" class="tab-btn px-4 py-2 text-xs font-semibold rounded-xl transition-all text-slate-400 hover:text-slate-200 shrink-0">
             Notes ({{ notes|length }})
         </button>
@@ -656,6 +685,7 @@
                     <label class="block font-semibold text-slate-300 mb-1">Holding Type</label>
                     <select name="holding_type" id="contract_edit_asset_holding_type" required onchange="onContractEditAssetHoldingTypeChange(this)" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
                         <option value="investment" {% if asset.holding_type == 'investment' %}selected{% endif %}>Stocks / Mutual Funds</option>
+                        <option value="brokerCash" {% if asset.holding_type == 'brokerCash' %}selected{% endif %}>Broker Cash Balance</option>
                         <option value="bankBalance" {% if asset.holding_type == 'bankBalance' %}selected{% endif %}>Bank Balance</option>
                         <option value="fixedDeposit" {% if asset.holding_type == 'fixedDeposit' %}selected{% endif %}>Fixed Deposit / RD</option>
                         <option value="postOffice" {% if asset.holding_type == 'postOffice' %}selected{% endif %}>Post Office Scheme (PPF/NSC/MIS)</option>
@@ -704,8 +734,19 @@
                 </div>
             </div>
 
+            <!-- Broker Selector (Broker Cash Balance) -->
+            <div id="contract_edit_group_broker" class="{% if asset.holding_type != 'brokerCash' %}hidden{% endif %}">
+                <label class="block font-semibold text-slate-300 mb-1">Broker (Optional)</label>
+                <select name="broker_id" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                    <option value="">Unassigned</option>
+                    {% for b in brokers %}
+                    <option value="{{ b.id }}" {% if asset.broker_id == b.id %}selected{% endif %}>{{ b.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
             <!-- Non-unitized / Institution fields -->
-            <div id="contract_edit_group_institution" class="{% if asset.holding_type == 'investment' %}hidden{% endif %}">
+            <div id="contract_edit_group_institution" class="{% if asset.holding_type == 'investment' or asset.holding_type == 'brokerCash' %}hidden{% endif %}">
                 <label class="block font-semibold text-slate-300 mb-1">Institution / Bank Name (Optional)</label>
                 <input type="text" name="institution_name" value="{{ asset.institution_name or '' }}" placeholder="e.g. HDFC Bank, SBI, LIC" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
             </div>
@@ -716,7 +757,7 @@
                     <label id="contract_edit_balance_label" class="block font-semibold text-slate-300 mb-1">Current Balance / Valuation</label>
                     <input type="number" step="any" name="current_price" id="contract_edit_bal_price" value="{{ asset.current_price or 0.0 }}" class="w-full bg-slate-950 border border-slate-800 text-white font-mono rounded-xl p-2.5">
                 </div>
-                <div id="contract_edit_field_interest_rate" class="{% if asset.holding_type == 'investment' or asset.holding_type == 'bankBalance' %}hidden{% endif %}">
+                <div id="contract_edit_field_interest_rate" class="{% if asset.holding_type == 'investment' or asset.holding_type == 'bankBalance' or asset.holding_type == 'brokerCash' %}hidden{% endif %}">
                     <label class="block font-semibold text-slate-300 mb-1">Interest Rate (% p.a.)</label>
                     <input type="number" step="any" name="interest_rate" value="{{ asset.interest_rate or 0.0 }}" placeholder="e.g. 7.5" class="w-full bg-slate-950 border border-slate-800 text-white font-mono rounded-xl p-2.5">
                 </div>
@@ -827,6 +868,7 @@
         const val = selectEl.value;
 
         const groupInv = document.getElementById('contract_edit_group_investment');
+        const groupBroker = document.getElementById('contract_edit_group_broker');
         const groupInst = document.getElementById('contract_edit_group_institution');
         const groupBal = document.getElementById('contract_edit_group_balance');
         const fieldInt = document.getElementById('contract_edit_field_interest_rate');
@@ -835,18 +877,20 @@
         const balLabel = document.getElementById('contract_edit_balance_label');
 
         if (groupInv) groupInv.classList.toggle('hidden', val !== 'investment');
-        if (groupInst) groupInst.classList.toggle('hidden', val === 'investment');
+        if (groupBroker) groupBroker.classList.toggle('hidden', val !== 'brokerCash');
+        if (groupInst) groupInst.classList.toggle('hidden', val === 'investment' || val === 'brokerCash');
         if (groupBal) groupBal.classList.toggle('hidden', val === 'investment');
         const invPrice = document.getElementById('contract_edit_inv_price');
         const balPrice = document.getElementById('contract_edit_bal_price');
         if (invPrice) invPrice.disabled = (val !== 'investment');
         if (balPrice) balPrice.disabled = (val === 'investment');
-        if (fieldInt) fieldInt.classList.toggle('hidden', val === 'investment' || val === 'bankBalance');
+        if (fieldInt) fieldInt.classList.toggle('hidden', val === 'investment' || val === 'bankBalance' || val === 'brokerCash');
         if (groupFd) groupFd.classList.toggle('hidden', val !== 'fixedDeposit' && val !== 'postOffice');
         if (groupIns) groupIns.classList.toggle('hidden', val !== 'insuranceAnnuity');
 
         if (balLabel) {
             switch (val) {
+                case 'brokerCash': balLabel.innerText = 'Current Cash Balance'; break;
                 case 'bankBalance': balLabel.innerText = 'Current Account Balance'; break;
                 case 'fixedDeposit': balLabel.innerText = 'Current FD Value / Total Balance'; break;
                 case 'postOffice': balLabel.innerText = 'Current Scheme Balance'; break;

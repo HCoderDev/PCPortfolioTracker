@@ -155,6 +155,16 @@ class TransactionTypeRegistry:
             ]
         )
 
+        # 7. Broker Cash Balance (held in Indian/US stock broker accounts)
+        self._configs["brokerCash"] = InvestmentTypeConfig(
+            holding_type="brokerCash", display_name="Broker Cash Balance", default_transaction_type="DEPOSIT", is_unitized=False,
+            allowed_transactions=[
+                TransactionTypeConfig("broker_cash_deposit", "DEPOSIT", "Cash Added / Transfer In", "plus-circle", CashDirection.OUTFLOW, True, True, False, False, False, "Broker cash top-up / sale proceeds"),
+                TransactionTypeConfig("broker_cash_interest", "INTEREST", "Cash Interest Credited", "percent", CashDirection.INTERNAL_ACCRUAL, False, True, True, False, False),
+                TransactionTypeConfig("broker_cash_withdrawal", "WITHDRAWAL", "Cash Withdrawn / Used", "minus-circle", CashDirection.INFLOW, True, True, False, False, False, "Withdrawn to bank or deployed")
+            ]
+        )
+
     def _default_market_config(self) -> InvestmentTypeConfig:
         return InvestmentTypeConfig(
             holding_type="investment", display_name="Stocks / Mutual Funds", default_transaction_type="BUY", is_unitized=True,

@@ -971,6 +971,7 @@
                     <label class="block font-semibold text-slate-300 mb-1">Holding Type</label>
                     <select name="holding_type" id="edit_asset_holding_type" required onchange="onEditAssetHoldingTypeChange(this)" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
                         <option value="investment" {% if asset.holding_type == 'investment' %}selected{% endif %}>Stocks / Mutual Funds</option>
+                        <option value="brokerCash" {% if asset.holding_type == 'brokerCash' %}selected{% endif %}>Broker Cash Balance</option>
                         <option value="bankBalance" {% if asset.holding_type == 'bankBalance' %}selected{% endif %}>Bank Balance</option>
                         <option value="fixedDeposit" {% if asset.holding_type == 'fixedDeposit' %}selected{% endif %}>Fixed Deposit / RD</option>
                         <option value="postOffice" {% if asset.holding_type == 'postOffice' %}selected{% endif %}>Post Office Scheme (PPF/NSC/MIS)</option>
@@ -1027,8 +1028,19 @@
                 </div>
             </div>
 
+            <!-- Broker Selector (Broker Cash Balance) -->
+            <div id="edit_group_broker" class="{% if asset.holding_type != 'brokerCash' %}hidden{% endif %}">
+                <label class="block font-semibold text-slate-300 mb-1">Broker (Optional)</label>
+                <select name="broker_id" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                    <option value="">Unassigned</option>
+                    {% for b in brokers %}
+                    <option value="{{ b.id }}" {% if asset.broker_id == b.id %}selected{% endif %}>{{ b.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
             <!-- Non-unitized / Institution fields -->
-            <div id="edit_group_institution" class="{% if asset.holding_type == 'investment' %}hidden{% endif %}">
+            <div id="edit_group_institution" class="{% if asset.holding_type == 'investment' or asset.holding_type == 'brokerCash' %}hidden{% endif %}">
                 <label class="block font-semibold text-slate-300 mb-1">Institution / Bank Name (Optional)</label>
                 <input type="text" name="institution_name" value="{{ asset.institution_name or '' }}" placeholder="e.g. HDFC Bank, SBI, LIC" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
             </div>
@@ -1039,7 +1051,7 @@
                     <label id="edit_balance_label" class="block font-semibold text-slate-300 mb-1">Current Balance / Valuation</label>
                     <input type="number" step="any" name="current_price" id="edit_asset_bal_price" value="{{ asset.current_price or 0.0 }}" class="w-full bg-slate-950 border border-slate-800 text-white font-mono rounded-xl p-2.5">
                 </div>
-                <div id="edit_field_interest_rate" class="{% if asset.holding_type == 'investment' or asset.holding_type == 'bankBalance' %}hidden{% endif %}">
+                <div id="edit_field_interest_rate" class="{% if asset.holding_type == 'investment' or asset.holding_type == 'bankBalance' or asset.holding_type == 'brokerCash' %}hidden{% endif %}">
                     <label class="block font-semibold text-slate-300 mb-1">Interest Rate (% p.a.)</label>
                     <input type="number" step="any" name="interest_rate" value="{{ asset.interest_rate or 0.0 }}" placeholder="e.g. 7.5" class="w-full bg-slate-950 border border-slate-800 text-white font-mono rounded-xl p-2.5">
                 </div>
@@ -1150,6 +1162,7 @@
         const val = selectEl.value;
 
         const groupInv = document.getElementById('edit_group_investment');
+        const groupBroker = document.getElementById('edit_group_broker');
         const groupInst = document.getElementById('edit_group_institution');
         const groupBal = document.getElementById('edit_group_balance');
         const fieldInt = document.getElementById('edit_field_interest_rate');
@@ -1158,18 +1171,20 @@
         const balLabel = document.getElementById('edit_balance_label');
 
         if (groupInv) groupInv.classList.toggle('hidden', val !== 'investment');
-        if (groupInst) groupInst.classList.toggle('hidden', val === 'investment');
+        if (groupBroker) groupBroker.classList.toggle('hidden', val !== 'brokerCash');
+        if (groupInst) groupInst.classList.toggle('hidden', val === 'investment' || val === 'brokerCash');
         if (groupBal) groupBal.classList.toggle('hidden', val === 'investment');
         const invPrice = document.getElementById('edit_asset_inv_price');
         const balPrice = document.getElementById('edit_asset_bal_price');
         if (invPrice) invPrice.disabled = (val !== 'investment');
         if (balPrice) balPrice.disabled = (val === 'investment');
-        if (fieldInt) fieldInt.classList.toggle('hidden', val === 'investment' || val === 'bankBalance');
+        if (fieldInt) fieldInt.classList.toggle('hidden', val === 'investment' || val === 'bankBalance' || val === 'brokerCash');
         if (groupFd) groupFd.classList.toggle('hidden', val !== 'fixedDeposit' && val !== 'postOffice');
         if (groupIns) groupIns.classList.toggle('hidden', val !== 'insuranceAnnuity');
 
         if (balLabel) {
             switch (val) {
+                case 'brokerCash': balLabel.innerText = 'Current Cash Balance'; break;
                 case 'bankBalance': balLabel.innerText = 'Current Account Balance'; break;
                 case 'fixedDeposit': balLabel.innerText = 'Current FD Value / Total Balance'; break;
                 case 'postOffice': balLabel.innerText = 'Current Scheme Balance'; break;

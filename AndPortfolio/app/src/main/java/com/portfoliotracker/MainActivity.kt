@@ -433,7 +433,12 @@ private fun MainPortfolioScaffold(
                         arguments = listOf(navArgument("pk") { type = NavType.LongType })
                     ) { entry ->
                         val pk = entry.arguments?.getLong("pk") ?: -1L
-                        AssetDetailScreen(assetPk = pk, state = state, portfolioService = vm.portfolioService)
+                        AssetDetailScreen(
+                            assetPk = pk,
+                            state = state,
+                            portfolioService = vm.portfolioService,
+                            onDeleted = { navController.popBackStack() }
+                        )
                     }
                     composable(
                         route = Routes.BANK_ACCOUNT_DETAIL,

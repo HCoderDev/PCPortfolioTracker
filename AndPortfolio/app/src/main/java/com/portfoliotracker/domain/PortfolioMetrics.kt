@@ -72,6 +72,9 @@ object PortfolioMetrics {
         val txs = if (asOfMillis != null) transactions.filter { it.dateMillis <= asOfMillis } else transactions
         val hType = asset.holdingType(category)
         if (hType.isNonUnitized) {
+            if (hType.isCashPosition) {
+                return txs.any { it.config(hType).closesAsset }
+            }
             if (txs.any {
                     val cfg = it.config(hType)
                     val u = it.rawType.uppercase(Locale.US)
@@ -179,7 +182,9 @@ object PortfolioMetrics {
                         CashDirection.INFLOW -> -tx.amount(hType)
                     }
                 }
-                return if (txBal > 0) max(txBal, asset.currentPrice) else 0.0
+                return if (txBal > 0) {
+                    if (hType.isCashPosition) txBal else max(txBal, asset.currentPrice)
+                } else 0.0
             }
             if (asset.currentPrice > 0) return asset.currentPrice
             if (asset.principalAmount > 0) return asset.principalAmount
@@ -756,5 +761,132 @@ object PortfolioMetrics {
         }
         val bankingTotal = BankingPortfolioIntegration.totalBankingAssetsINR(state)
         return assetsTotal + bankingTotal
+    }
+
+    // MARK: - Broker Allocation Breakdown
+
+    data class BrokerAllocationAssetItem(
+        val asset: AssetEntity,
+        val value: Double
+    )
+
+    data class BrokerAllocationItem(
+        val brokerName: String,
+        val totalValue: Double,
+        val assets: List<BrokerAllocationAssetItem>
+    )
+
+    private data class MutableBrokerLot(
+        var remainingUnits: Double,
+        val brokerPk: Long?,
+        val brokerName: String?
+    )
+
+    fun brokerAllocation(
+        state: PortfolioState,
+        assets: List<AssetEntity>,
+        isConversionActive: Boolean,
+        rate: Double
+    ): List<BrokerAllocationItem> {
+        val factor = if (isConversionActive) rate else 1.0
+        val brokerTotals = mutableMapOf<String, Double>()
+        val brokerAssetsMap = mutableMapOf<String, MutableMap<Long, Pair<AssetEntity, Double>>>()
+
+        for (asset in assets) {
+            val cat = state.categoryFor(asset)
+            val txs = state.transactionsForAsset(asset.pk)
+            if (isSoldOff(asset, cat, txs)) continue
+
+            val hType = asset.holdingType(cat)
+            if (hType.isNonUnitized) {
+                val value = currentValue(asset, cat, txs) * factor
+                if (value <= 0.0) continue
+
+                val resolvedBroker = state.brokerFor(asset)?.name?.takeIf { it.isNotBlank() }
+                    ?: orderedTransactions(txs).lastOrNull { state.brokerFor(it)?.name?.isNotBlank() == true }
+                        ?.let { state.brokerFor(it)?.name }
+                    ?: asset.institutionName.takeIf { it.isNotBlank() }
+                    ?: "Unassigned"
+
+                brokerTotals[resolvedBroker] = (brokerTotals[resolvedBroker] ?: 0.0) + value
+                val assetMap = brokerAssetsMap.getOrPut(resolvedBroker) { mutableMapOf() }
+                val prev = assetMap[asset.pk]
+                assetMap[asset.pk] = asset to ((prev?.second ?: 0.0) + value)
+                continue
+            }
+
+            if (asset.currentPrice <= 0.0) continue
+            val sortedTxs = orderedTransactions(txs)
+            val lots = mutableListOf<MutableBrokerLot>()
+
+            for (tx in sortedTxs) {
+                when (tx.type) {
+                    TransactionType.BUY -> {
+                        if (tx.units <= 0.0) continue
+                        lots.add(
+                            MutableBrokerLot(
+                                remainingUnits = tx.units,
+                                brokerPk = tx.brokerPk,
+                                brokerName = state.brokerFor(tx)?.name
+                            )
+                        )
+                    }
+                    TransactionType.SELL -> {
+                        var unitsToSell = tx.units
+                        if (unitsToSell <= 0.0) continue
+                        val sellBrokerPk = tx.brokerPk
+                        if (sellBrokerPk != null) {
+                            for (lot in lots) {
+                                if (unitsToSell <= 0.0) break
+                                if (lot.remainingUnits > 0.0 && lot.brokerPk == sellBrokerPk) {
+                                    val taken = minOf(unitsToSell, lot.remainingUnits)
+                                    lot.remainingUnits -= taken
+                                    unitsToSell -= taken
+                                }
+                            }
+                        }
+                        for (lot in lots) {
+                            if (unitsToSell <= 0.0) break
+                            if (lot.remainingUnits > 0.0) {
+                                val taken = minOf(unitsToSell, lot.remainingUnits)
+                                lot.remainingUnits -= taken
+                                unitsToSell -= taken
+                            }
+                        }
+                    }
+                    TransactionType.DIVIDEND -> Unit
+                }
+            }
+
+            val perAssetBrokerVal = mutableMapOf<String, Double>()
+            val assetBrokerName = state.brokerFor(asset)?.name?.takeIf { it.isNotBlank() }
+            for (lot in lots) {
+                if (lot.remainingUnits > 0.000001) {
+                    val value = lot.remainingUnits * asset.currentPrice * factor
+                    if (value <= 0.0) continue
+                    val bName = lot.brokerName?.takeIf { it.isNotBlank() }
+                        ?: assetBrokerName
+                        ?: "Unassigned"
+                    perAssetBrokerVal[bName] = (perAssetBrokerVal[bName] ?: 0.0) + value
+                }
+            }
+
+            for ((bName, value) in perAssetBrokerVal) {
+                brokerTotals[bName] = (brokerTotals[bName] ?: 0.0) + value
+                val assetMap = brokerAssetsMap.getOrPut(bName) { mutableMapOf() }
+                val prev = assetMap[asset.pk]
+                assetMap[asset.pk] = asset to ((prev?.second ?: 0.0) + value)
+            }
+        }
+
+        return brokerTotals.entries
+            .filter { it.value > 0.0 }
+            .map { (bName, total) ->
+                val items = (brokerAssetsMap[bName]?.values ?: emptyList())
+                    .map { (asset, v) -> BrokerAllocationAssetItem(asset = asset, value = v) }
+                    .sortedByDescending { it.value }
+                BrokerAllocationItem(brokerName = bName, totalValue = total, assets = items)
+            }
+            .sortedByDescending { it.totalValue }
     }
 }

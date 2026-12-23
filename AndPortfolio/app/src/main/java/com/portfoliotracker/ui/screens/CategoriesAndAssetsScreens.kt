@@ -405,6 +405,9 @@ fun CategoryDetailScreen(
     var showSubCategoryAlloc by remember { mutableStateOf(false) }
     var showAddAsset by remember { mutableStateOf(false) }
     var assetToEdit by remember { mutableStateOf<AssetEntity?>(null) }
+    var assetToDelete by remember { mutableStateOf<AssetEntity?>(null) }
+    var selectedSubCatDrilldown by remember { mutableStateOf<String?>(null) }
+    var selectedBrokerDrilldown by remember { mutableStateOf<PortfolioMetrics.BrokerAllocationItem?>(null) }
     var showAddBank by remember { mutableStateOf(false) }
     var showCmpConfig by remember { mutableStateOf(false) }
     var showBulkCmp by remember { mutableStateOf(false) }
@@ -443,20 +446,22 @@ fun CategoryDetailScreen(
             val cur = if (useInr) PortfolioMetrics.currentValueInINR(asset, category, txs, inrRate) else PortfolioMetrics.currentValue(asset, category, txs)
             invested += inv
             current += cur
-            if (useInr) {
-                val fifo = FifoCalculator.calculateInINR(txs, inrRate, hType)
-                realizedPL += fifo.realizedProfitLoss
-                lifeInv += fifo.lifetimeInvested
-                lifeRet += fifo.lifetimeRetrieved
-                lifeDiv += PortfolioMetrics.lifetimeDividendInINR(asset, category, txs, inrRate)
-                allCfs.addAll(PortfolioMetrics.cashFlowsInINR(asset, category, txs, inrRate, xirrMode))
-            } else {
-                val fifo = FifoCalculator.calculate(txs, hType)
-                realizedPL += fifo.realizedProfitLoss
-                lifeInv += fifo.lifetimeInvested
-                lifeRet += fifo.lifetimeRetrieved
-                lifeDiv += PortfolioMetrics.lifetimeDividend(asset, category, txs)
-                allCfs.addAll(PortfolioMetrics.cashFlows(asset, category, txs, xirrMode))
+            if (!hType.isCashPosition) {
+                if (useInr) {
+                    val fifo = FifoCalculator.calculateInINR(txs, inrRate, hType)
+                    realizedPL += fifo.realizedProfitLoss
+                    lifeInv += fifo.lifetimeInvested
+                    lifeRet += fifo.lifetimeRetrieved
+                    lifeDiv += PortfolioMetrics.lifetimeDividendInINR(asset, category, txs, inrRate)
+                    allCfs.addAll(PortfolioMetrics.cashFlowsInINR(asset, category, txs, inrRate, xirrMode))
+                } else {
+                    val fifo = FifoCalculator.calculate(txs, hType)
+                    realizedPL += fifo.realizedProfitLoss
+                    lifeInv += fifo.lifetimeInvested
+                    lifeRet += fifo.lifetimeRetrieved
+                    lifeDiv += PortfolioMetrics.lifetimeDividend(asset, category, txs)
+                    allCfs.addAll(PortfolioMetrics.cashFlows(asset, category, txs, xirrMode))
+                }
             }
         }
         for (asset in activeAssets) {
@@ -532,6 +537,22 @@ fun CategoryDetailScreen(
     }
     val activePassive = remember(category, allAssets, state.transactions) {
         PortfolioMetrics.passiveTransactionTypes(category, allAssets, allAssets.flatMap { state.transactionsForAsset(it.pk) })
+    }
+    val brokerAllocItems = remember(activeAssets, state, useInr, inrRate, category.isBankCategory) {
+        if (category.isBankCategory) emptyList()
+        else PortfolioMetrics.brokerAllocation(state, activeAssets, useInr, inrRate)
+    }
+    val subDrillMap = remember(activeAssets, subCategories, state, useInr, inrRate, category) {
+        val grouped = linkedMapOf<String, MutableList<Pair<AssetEntity, Double>>>()
+        activeAssets.forEach { a ->
+            val txs = state.transactionsForAsset(a.pk)
+            val v = if (useInr) PortfolioMetrics.currentValueInINR(a, category, txs, inrRate) else PortfolioMetrics.currentValue(a, category, txs)
+            if (v > 0) {
+                val label = a.subCategoryPk?.let { state.subCategoriesByPk[it]?.name } ?: "Unassigned"
+                grouped.getOrPut(label) { mutableListOf() }.add(a to v)
+            }
+        }
+        grouped
     }
 
     LazyColumn(
@@ -783,35 +804,42 @@ fun CategoryDetailScreen(
             }
         }
 
-        // Allocation Pie Charts & Timeline & Holding Age
+        // Allocation Charts & Tables, Broker Allocation, Timeline & Holding Age
         if (summary.pieSlices.isNotEmpty()) {
             item {
-                AppCard {
-                    Text("Asset Allocation", fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(8.dp))
-                    PieChartView(slices = summary.pieSlices)
+                AllocationChartOrTableCard(
+                    title = "Asset Allocation",
+                    subtitle = "Individual asset distribution in ${category.name}",
+                    slices = summary.pieSlices,
+                    currencyCode = activeCurrencyCode
+                )
+            }
+        }
+        if (subCategories.isNotEmpty() && subDrillMap.isNotEmpty()) {
+            val subSlices = subDrillMap.entries.map { PieSlice(it.key, it.value.sumOf { p -> p.second }) }.sortedByDescending { it.value }
+            if (subSlices.isNotEmpty()) {
+                item {
+                    AllocationChartOrTableCard(
+                        title = "Subcategory Allocation",
+                        subtitle = "Tap a slice or row to view assets",
+                        slices = subSlices,
+                        currencyCode = activeCurrencyCode,
+                        onSelectSlice = { slice -> selectedSubCatDrilldown = slice.label }
+                    )
                 }
             }
         }
-        if (subCategories.isNotEmpty()) {
-            val subSliceMap = linkedMapOf<String, Double>()
-            activeAssets.forEach { a ->
-                val txs = state.transactionsForAsset(a.pk)
-                val v = if (useInr) PortfolioMetrics.currentValueInINR(a, category, txs, inrRate) else PortfolioMetrics.currentValue(a, category, txs)
-                if (v > 0) {
-                    val label = a.subCategoryPk?.let { state.subCategoriesByPk[it]?.name } ?: "Unassigned"
-                    subSliceMap[label] = (subSliceMap[label] ?: 0.0) + v
-                }
-            }
-            val subSlices = subSliceMap.entries.map { PieSlice(it.key, it.value) }.sortedByDescending { it.value }
-            if (subSlices.isNotEmpty()) {
-                item {
-                    AppCard {
-                        Text("Subcategory Allocation", fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(8.dp))
-                        PieChartView(slices = subSlices)
+        if (!category.isBankCategory && brokerAllocItems.isNotEmpty()) {
+            item {
+                AllocationChartOrTableCard(
+                    title = "Broker Allocation",
+                    subtitle = "Distribution by broker & cash custodian",
+                    slices = brokerAllocItems.map { PieSlice(it.brokerName, it.totalValue) },
+                    currencyCode = activeCurrencyCode,
+                    onSelectSlice = { slice ->
+                        selectedBrokerDrilldown = brokerAllocItems.firstOrNull { it.brokerName == slice.label }
                     }
-                }
+                )
             }
         }
         if (allAssets.any { state.transactionsForAsset(it.pk).isNotEmpty() }) {
@@ -943,12 +971,12 @@ fun CategoryDetailScreen(
                         }
                     }
                     items(subAssets, key = { it.pk }) { asset ->
-                        CategoryAssetRowCard(asset, category, state, useInr, inrRate, sym, activeCurrencyCode, { onOpenAsset(asset.pk) }, { assetToEdit = asset }, { portfolioService.deleteAsset(asset.pk) })
+                        CategoryAssetRowCard(asset, category, state, useInr, inrRate, sym, activeCurrencyCode, { onOpenAsset(asset.pk) }, { assetToEdit = asset }, { assetToDelete = asset })
                     }
                 }
             } else {
                 items(filteredActive, key = { it.pk }) { asset ->
-                    CategoryAssetRowCard(asset, category, state, useInr, inrRate, sym, activeCurrencyCode, { onOpenAsset(asset.pk) }, { assetToEdit = asset }, { portfolioService.deleteAsset(asset.pk) })
+                    CategoryAssetRowCard(asset, category, state, useInr, inrRate, sym, activeCurrencyCode, { onOpenAsset(asset.pk) }, { assetToEdit = asset }, { assetToDelete = asset })
                 }
             }
 
@@ -965,7 +993,7 @@ fun CategoryDetailScreen(
                         currencyCode = activeCurrencyCode,
                         onClick = { onOpenAsset(asset.pk) },
                         onEdit = { assetToEdit = asset },
-                        onDelete = { portfolioService.deleteAsset(asset.pk) }
+                        onDelete = { assetToDelete = asset }
                     )
                 }
             }
@@ -1000,6 +1028,59 @@ fun CategoryDetailScreen(
             text = { Text("CMP Auto Update is not configured or enabled for '${category.name}'. Configure it now?") },
             confirmButton = { TextButton(onClick = { showConfigureCmpAlert = false; showCmpConfig = true }) { Text("Configure Now") } },
             dismissButton = { TextButton(onClick = { showConfigureCmpAlert = false }) { Text("Cancel") } }
+        )
+    }
+    assetToDelete?.let { a ->
+        AlertDialog(
+            onDismissRequest = { assetToDelete = null },
+            title = { Text("Delete ${a.name}?") },
+            text = { Text("This will permanently remove '${a.name}' and its transactions, notes, and reminders.") },
+            confirmButton = {
+                TextButton(
+                    colors = ButtonDefaults.textButtonColors(contentColor = AppTheme.Loss),
+                    onClick = { portfolioService.deleteAsset(a.pk); assetToDelete = null }
+                ) { Text("Delete Asset") }
+            },
+            dismissButton = { TextButton(onClick = { assetToDelete = null }) { Text("Cancel") } }
+        )
+    }
+    selectedSubCatDrilldown?.let { scName ->
+        val itemsForSub = remember(scName, activeAssets, state.transactions, useInr, inrRate) {
+            activeAssets.mapNotNull { a ->
+                val label = a.subCategoryPk?.let { state.subCategoriesByPk[it]?.name } ?: "Unassigned"
+                if (label != scName) return@mapNotNull null
+                val txs = state.transactionsForAsset(a.pk)
+                val v = if (useInr) PortfolioMetrics.currentValueInINR(a, category, txs, inrRate) else PortfolioMetrics.currentValue(a, category, txs)
+                if (v > 0) PortfolioMetrics.BrokerAllocationAssetItem(a, v) else null
+            }.sortedByDescending { it.value }
+        }
+        DrillDownAllocationDialog(
+            eyebrow = "${category.name.uppercase()} · SUBCATEGORY",
+            title = scName,
+            heading = "ASSETS (${itemsForSub.size})",
+            totalValue = itemsForSub.sumOf { it.value },
+            categoryTotalValue = summary.cur,
+            categoryName = category.name,
+            currencyCode = activeCurrencyCode,
+            items = itemsForSub,
+            state = state,
+            onOpenAsset = { pk -> selectedSubCatDrilldown = null; onOpenAsset(pk) },
+            onDismiss = { selectedSubCatDrilldown = null }
+        )
+    }
+    selectedBrokerDrilldown?.let { bi ->
+        DrillDownAllocationDialog(
+            eyebrow = "${category.name.uppercase()} · BROKER",
+            title = bi.brokerName,
+            heading = "HOLDINGS & CASH (${bi.assets.size})",
+            totalValue = bi.totalValue,
+            categoryTotalValue = summary.cur,
+            categoryName = category.name,
+            currencyCode = activeCurrencyCode,
+            items = bi.assets,
+            state = state,
+            onOpenAsset = { pk -> selectedBrokerDrilldown = null; onOpenAsset(pk) },
+            onDismiss = { selectedBrokerDrilldown = null }
         )
     }
     if (showDeleteConfirm) {
@@ -1074,6 +1155,9 @@ private fun CategoryAssetRowCard(
                     IconButton(onClick = onEdit, modifier = Modifier.size(28.dp)) {
                         Icon(Icons.Default.Edit, contentDescription = "Edit", tint = AppTheme.Accent, modifier = Modifier.size(16.dp))
                     }
+                    IconButton(onClick = onDelete, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.Delete, contentDescription = "Delete", tint = AppTheme.Loss, modifier = Modifier.size(16.dp))
+                    }
                     Box {
                         IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(28.dp)) {
                             Icon(Icons.Default.MoreVert, contentDescription = "More", modifier = Modifier.size(16.dp))
@@ -1100,13 +1184,22 @@ private fun CategoryAssetRowCard(
 
             if (hType.isNonUnitized) {
                 when (hType) {
-                    HoldingType.BANK_BALANCE -> {
+                    HoldingType.BANK_BALANCE, HoldingType.BROKER_CASH -> {
+                        val brokerName = state.brokerFor(asset)?.name
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Column {
-                                Text("CURRENT BALANCE", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    if (hType == HoldingType.BROKER_CASH) "BROKER CASH BALANCE" else "CURRENT BALANCE",
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                                 Text("$sym${cur.formattedCompact(currencyCode)}", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = AppTheme.Accent)
+                                if (!brokerName.isNullOrBlank()) {
+                                    Text("Broker: $brokerName", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
                             }
-                            PillBadge("Liquid Cash", AppTheme.Profit)
+                            PillBadge("Cash (Net Worth Only)", AppTheme.Profit)
                         }
                     }
                     HoldingType.FIXED_DEPOSIT -> {
@@ -1315,6 +1408,9 @@ private fun SoldOffCategoryAssetRowCard(
                     }
                     IconButton(onClick = onEdit, modifier = Modifier.size(28.dp)) {
                         Icon(Icons.Default.Edit, contentDescription = "Edit", tint = AppTheme.Accent, modifier = Modifier.size(16.dp))
+                    }
+                    IconButton(onClick = onDelete, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.Delete, contentDescription = "Delete", tint = AppTheme.Loss, modifier = Modifier.size(16.dp))
                     }
                     Box {
                         IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(28.dp)) {
@@ -1801,6 +1897,11 @@ private fun ManageAssetRowCard(
     val curVal = PortfolioMetrics.currentValue(asset, category, txs)
     val subtitleText = when (hType) {
         HoldingType.INVESTMENT -> "Units: ${units.formatted2()} · Cur Price: ${asset.currentPrice.formattedComma()}"
+        HoldingType.BROKER_CASH -> {
+            val bName = state.brokerFor(asset)?.name
+            if (!bName.isNullOrBlank()) "$bName · Cash Balance: ${curVal.formattedComma()}"
+            else "Broker Cash Balance: ${curVal.formattedComma()}"
+        }
         HoldingType.BANK_BALANCE -> "Account Balance: ${curVal.formattedComma()}"
         HoldingType.FIXED_DEPOSIT -> buildString {
             append("Current Value: ${curVal.formattedComma()}")
@@ -2218,6 +2319,7 @@ fun AssetFormDialog(
     var selectedHoldingType by remember(assetToEdit?.pk) { mutableStateOf(assetToEdit?.holdingType(initCat) ?: HoldingType.INVESTMENT) }
     var selectedCategoryPk by remember(assetToEdit?.pk) { mutableStateOf(initCat?.pk) }
     var selectedSubCatPk by remember(assetToEdit?.pk) { mutableStateOf(assetToEdit?.subCategoryPk) }
+    var selectedBrokerPk by remember(assetToEdit?.pk) { mutableStateOf(assetToEdit?.brokerPk) }
     var name by remember(assetToEdit?.pk) { mutableStateOf(assetToEdit?.name ?: "") }
     var ticker by remember(assetToEdit?.pk) { mutableStateOf(assetToEdit?.ticker ?: "") }
     var externalCmpSymbol by remember(assetToEdit?.pk) { mutableStateOf(assetToEdit?.externalCmpSymbol ?: "") }
@@ -2243,6 +2345,7 @@ fun AssetFormDialog(
     }
     val namePlaceholder = when (selectedHoldingType) {
         HoldingType.INVESTMENT -> "Asset Name (e.g. Reliance, Apple Inc)"
+        HoldingType.BROKER_CASH -> "Broker Cash Name (e.g. Zerodha Cash Balance)"
         HoldingType.BANK_BALANCE -> "Account Name (e.g. HDFC Savings)"
         HoldingType.FIXED_DEPOSIT -> "FD Name (e.g. SBI 1-Yr FD)"
         HoldingType.POST_OFFICE -> "Scheme Name (e.g. PPF Account, NSC V)"
@@ -2300,6 +2403,28 @@ fun AssetFormDialog(
                         OutlinedTextField(value = institutionName, onValueChange = { institutionName = it }, label = { Text("Institution / Bank Name (Optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     }
                     when (selectedHoldingType) {
+                        HoldingType.BROKER_CASH -> {
+                            val selectedBroker = selectedBrokerPk?.let { state.brokersByPk[it] }
+                            DropdownSelector(
+                                label = "Broker",
+                                selectedLabel = selectedBroker?.name ?: "Unassigned",
+                                options = listOf("Unassigned" to null) + state.brokers.map { it.name to it.pk },
+                                onSelect = { selectedBrokerPk = it }
+                            )
+                            OutlinedTextField(
+                                value = currentBalanceStr,
+                                onValueChange = { currentBalanceStr = it },
+                                label = { Text("Current Cash Balance") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Text(
+                                "Balance can be updated directly or via cash deposits and withdrawals.",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                         HoldingType.BANK_BALANCE -> {
                             OutlinedTextField(value = currentBalanceStr, onValueChange = { currentBalanceStr = it }, label = { Text("Current Account Balance") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.fillMaxWidth())
                         }
@@ -2389,6 +2514,7 @@ fun AssetFormDialog(
                         name = name,
                         categoryPk = selectedCategoryPk!!,
                         subCategoryPk = selectedSubCatPk,
+                        brokerPk = if (selectedHoldingType == HoldingType.BROKER_CASH) selectedBrokerPk else null,
                         holdingType = selectedHoldingType,
                         ticker = ticker,
                         externalCmpSymbol = externalCmpSymbol,
@@ -2461,4 +2587,81 @@ fun AssetMoreToolsScreen(onNavigateTool: (MoreToolRoute) -> Unit) {
             }
         }
     }
+}
+
+@Composable
+private fun DrillDownAllocationDialog(
+    eyebrow: String,
+    title: String,
+    heading: String,
+    totalValue: Double,
+    categoryTotalValue: Double,
+    categoryName: String,
+    currencyCode: String,
+    items: List<PortfolioMetrics.BrokerAllocationAssetItem>,
+    state: PortfolioState,
+    onOpenAsset: (Long) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sym = Formatters.currencySymbol(currencyCode)
+    val catPct = if (categoryTotalValue > 0.0) (totalValue / categoryTotalValue) * 100.0 else 0.0
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(eyebrow, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("$sym${totalValue.formattedCompact(currencyCode)}", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = AppTheme.Accent)
+                    PillBadge("${catPct.formatted1()}% of $categoryName", AppTheme.Accent)
+                }
+
+                AllocationChartOrTableCard(
+                    title = "$title Breakdown",
+                    subtitle = "Share within $title",
+                    slices = items.map { PieSlice(it.asset.name, it.value) },
+                    currencyCode = currencyCode,
+                    pieSize = 90.dp
+                )
+
+                Text(heading, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                items.forEach { item ->
+                    val sharePct = if (totalValue > 0.0) (item.value / totalValue) * 100.0 else 0.0
+                    val hType = state.holdingTypeFor(item.asset)
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth().clickable { onOpenAsset(item.asset.pk) }
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(item.asset.name, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(hType.displayName, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text("$sym${item.value.formattedCompact(currencyCode)}", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Text("${sharePct.formatted1()}% of $title", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = AppTheme.Accent)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } }
+    )
 }

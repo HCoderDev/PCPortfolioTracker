@@ -73,6 +73,8 @@ data class PortfolioState(
 
     fun categoryFor(asset: AssetEntity): CategoryEntity? = asset.categoryPk?.let { categoriesByPk[it] }
     fun subCategoryFor(asset: AssetEntity): SubCategoryEntity? = asset.subCategoryPk?.let { subCategoriesByPk[it] }
+    fun brokerFor(asset: AssetEntity): BrokerEntity? = asset.brokerPk?.let { brokersByPk[it] }
+    fun brokerFor(tx: AssetTransactionEntity): BrokerEntity? = tx.brokerPk?.let { brokersByPk[it] }
     fun holdingTypeFor(asset: AssetEntity): HoldingType = asset.holdingType(categoryFor(asset))
     fun taxCountryFor(asset: AssetEntity): TaxCountry = asset.taxCountry(categoryFor(asset))
 

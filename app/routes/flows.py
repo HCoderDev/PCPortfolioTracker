@@ -20,7 +20,7 @@ def index():
 
     tx_years = [tx['date'].year for tx in all_txs if tx.get('date')]
     current_year = datetime.now(timezone.utc).year
-    starting_year = min(tx_years) if tx_years else current_year
+    starting_year = min(min(tx_years), current_year) if tx_years else current_year
     available_years = sorted(list(set(tx_years + [current_year])), reverse=True)
 
     # Attach INR exchange rate to every transaction for multi-currency processing
