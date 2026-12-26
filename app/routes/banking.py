@@ -1,5 +1,5 @@
-from datetime import datetime, timezone
-from flask import Blueprint, render_template, request, redirect, url_for, flash, jsonify
+from datetime import datetime, timezone, timedelta
+from flask import Blueprint, render_template, request, redirect, url_for, flash, jsonify, Response
 from app.repositories.banking_repository import (
     BankAccountRepository,
     BankTransactionRepository,
@@ -19,6 +19,12 @@ from app.services.banking_service import (
     BankingService,
     BankingPortfolioIntegration,
     BankingValidationError,
+    BANK_ALL_CREDIT_TYPES,
+    BANK_ALL_DEBIT_TYPES,
+    EXPENSE_LINKABLE_BANK_TYPES,
+    BANK_DEFAULT_DEBIT_TYPES,
+    manual_bank_credit_types,
+    manual_bank_debit_types,
     run_banking_diagnostics,
 )
 from app.services.cmp_service import run_cmp_diagnostics
@@ -68,7 +74,7 @@ def dashboard():
     accounts = BankAccountRepository.get_all(include_archived=False)
     fds = FixedDepositRepository.get_all()
     cards = CreditCardRepository.get_all()
-    pi_entries = PassiveIncomeEntryRepository.get_all()
+    pi_entries = BankingPortfolioIntegration.filter_valid_passive_income(PassiveIncomeEntryRepository.get_all())
     expenses = ExpenseEntryRepository.get_all()
     exp_cats = ExpenseCategoryRepository.get_all()
 
@@ -309,7 +315,32 @@ def account_detail(acc_id: int):
     balance = BankingCalculator.account_balance(acc, txs)
     history = BankingCalculator.balance_history(acc, txs)
 
-    filtered_txs = [t for t in txs if tx_type_filter == 'all' or t['transaction_type'] == tx_type_filter]
+    pi_by_tx = {e['linked_bank_tx_uuid']: e for e in PassiveIncomeEntryRepository.get_all() if e.get('linked_bank_tx_uuid')}
+    fd_int_by_tx = {fi['linked_bank_tx_uuid']: fi for f in FixedDepositRepository.get_by_account(acc_id) for fi in FDInterestRepository.get_by_fd(f['id']) if fi.get('linked_bank_tx_uuid')}
+    exp_uuids = {e['uuid']: e for e in ExpenseEntryRepository.get_all() if e.get('uuid')}
+    is_cash_acc = bool(acc.get('is_cash_in_hand') or acc.get('account_type') == 'Cash in Hand')
+
+    filtered_txs = []
+    for t in txs:
+        if tx_type_filter != 'all' and t['transaction_type'] != tx_type_filter:
+            continue
+        pi_e = pi_by_tx.get(t['uuid'])
+        fi_e = fd_int_by_tx.get(t['uuid'])
+        exp_e = exp_uuids.get(t.get('linked_expense_uuid'))
+        t['gross_amount'] = float(pi_e['gross_amount']) if pi_e else (float(fi_e['gross_interest']) if fi_e else float(t['amount']))
+        t['tds_amount'] = float(pi_e['tds_amount']) if pi_e else (float(fi_e['tds_amount']) if fi_e else 0.0)
+        t['is_marked_as_expense'] = bool(exp_e)
+        t['expense_category_id'] = exp_e.get('expense_category_id') if exp_e else None
+        t['expense_merchant'] = exp_e.get('merchant', '') if exp_e else ''
+        t['is_type_locked'] = bool(
+            t.get('transfer_group_uuid')
+            or fi_e
+            or t.get('linked_fd_uuid')
+            or t.get('linked_credit_card_tx_uuid')
+            or t.get('transaction_type') in ('Opening Balance', 'FD Renewal')
+        )
+        t['is_valid_passive_badge'] = bool((not is_cash_acc) and t.get('transaction_type') in ('Interest Credit', 'FD Interest Payout'))
+        filtered_txs.append(t)
 
     fds = FixedDepositRepository.get_by_account(acc_id)
     fd_rows = []
@@ -344,6 +375,12 @@ def account_detail(acc_id: int):
         exp_cats=exp_cats,
         all_active_accounts=all_active_accs,
         bank_categories=bank_categories,
+        credit_types=manual_bank_credit_types(is_cash_acc),
+        debit_types=manual_bank_debit_types(is_cash_acc),
+        all_credit_types=BANK_ALL_CREDIT_TYPES,
+        all_debit_types=BANK_ALL_DEBIT_TYPES,
+        expense_linkable_types=sorted(EXPENSE_LINKABLE_BANK_TYPES),
+        default_debit_types=sorted(BANK_DEFAULT_DEBIT_TYPES),
     )
 
 
@@ -375,25 +412,27 @@ def add_account_transaction(acc_id: int):
         ref = request.form.get('reference_number', '').strip()
         exp_cat_raw = request.form.get('expense_category_id', '').strip()
 
-        if tx_type == 'Withdrawal' and bool(request.form.get('move_to_cash')):
+        if tx_type in ('Withdrawal', 'ATM / Branch Cash Withdrawal') and bool(request.form.get('move_to_cash')):
             BankingService.withdraw_cash_to_hand(
                 acc_id, amt, tx_dt,
-                description=desc or 'Cash withdrawal to Cash in Hand',
+                description=desc or tx_type,
                 notes=notes,
             )
             flash("Cash withdrawn to Cash in Hand.", "success")
         elif tx_type == 'Interest Credit':
-            tds = float(request.form.get('tds_amount') or 0.0)
-            if tds > 0:
+            acc = BankAccountRepository.get_by_id(acc_id)
+            if acc and (acc.get('is_cash_in_hand') or acc.get('account_type') == 'Cash in Hand'):
+                BankingService.record_bank_transaction(
+                    account_id=acc_id, tx_type=tx_type, amount=amt, tx_date=tx_dt,
+                    description=desc, notes=notes, reference_number=ref,
+                )
+                flash("Bank transaction recorded.", "success")
+            else:
+                tds = float(request.form.get('tds_amount') or 0.0)
                 BankingService.record_savings_interest(
                     acc_id, amt, tds, tx_dt, notes=notes, ref=ref
                 )
-                flash("Interest credit and TDS recorded.", "success")
-            else:
-                BankingService.record_savings_interest(
-                    acc_id, amt, 0.0, tx_dt, notes=notes, ref=ref
-                )
-                flash("Interest credit recorded and added to Passive Income.", "success")
+                flash("Interest credit recorded and added to Passive Income." if tds <= 0 else "Interest credit and TDS recorded.", "success")
         else:
             BankingService.record_bank_transaction(
                 account_id=acc_id,
@@ -481,6 +520,15 @@ def ledger():
     accounts = BankAccountRepository.get_all()
     exp_cats = ExpenseCategoryRepository.get_all()
 
+    acc_map = {a['id']: a for a in accounts}
+    pi_by_tx = {e['linked_bank_tx_uuid']: e for e in PassiveIncomeEntryRepository.get_all() if e.get('linked_bank_tx_uuid')}
+    fd_int_by_tx = {}
+    for f in FixedDepositRepository.get_all():
+        for fi in FDInterestRepository.get_by_fd(f['id']):
+            if fi.get('linked_bank_tx_uuid'):
+                fd_int_by_tx[fi['linked_bank_tx_uuid']] = fi
+    exp_uuids = {e['uuid']: e for e in ExpenseEntryRepository.get_all() if e.get('uuid')}
+
     filtered = []
     for t in txs:
         if acc_filter and str(t['account_id']) != acc_filter:
@@ -491,6 +539,23 @@ def ledger():
             hay = f"{t['description']} {t['account_label']} {t['linked_fd_name']} {t['reference_number']}".lower()
             if q not in hay:
                 continue
+        pi_e = pi_by_tx.get(t['uuid'])
+        fi_e = fd_int_by_tx.get(t['uuid'])
+        exp_e = exp_uuids.get(t.get('linked_expense_uuid'))
+        acc_obj = acc_map.get(t['account_id'])
+        t['is_cash_acc'] = bool(acc_obj and (acc_obj.get('is_cash_in_hand') or acc_obj.get('account_type') == 'Cash in Hand'))
+        t['gross_amount'] = float(pi_e['gross_amount']) if pi_e else (float(fi_e['gross_interest']) if fi_e else float(t['amount']))
+        t['tds_amount'] = float(pi_e['tds_amount']) if pi_e else (float(fi_e['tds_amount']) if fi_e else 0.0)
+        t['is_marked_as_expense'] = bool(exp_e)
+        t['expense_category_id'] = exp_e.get('expense_category_id') if exp_e else None
+        t['expense_merchant'] = exp_e.get('merchant', '') if exp_e else ''
+        t['is_type_locked'] = bool(
+            t.get('transfer_group_uuid')
+            or fi_e
+            or t.get('linked_fd_uuid')
+            or t.get('linked_credit_card_tx_uuid')
+            or t.get('transaction_type') in ('Opening Balance', 'FD Renewal')
+        )
         filtered.append(t)
 
     return render_template(
@@ -501,6 +566,14 @@ def ledger():
         acc_filter=acc_filter,
         type_filter=type_filter,
         search_q=request.args.get('q', '').strip(),
+        credit_types_non_cash=manual_bank_credit_types(False),
+        debit_types_non_cash=manual_bank_debit_types(False),
+        credit_types_cash=manual_bank_credit_types(True),
+        debit_types_cash=manual_bank_debit_types(True),
+        all_credit_types=BANK_ALL_CREDIT_TYPES,
+        all_debit_types=BANK_ALL_DEBIT_TYPES,
+        expense_linkable_types=sorted(EXPENSE_LINKABLE_BANK_TYPES),
+        default_debit_types=sorted(BANK_DEFAULT_DEBIT_TYPES),
     )
 
 
@@ -516,6 +589,7 @@ def edit_bank_tx(tx_id: int):
             description=request.form.get('description', '').strip(),
             notes=request.form.get('notes', '').strip(),
             reference_number=request.form.get('reference_number', '').strip(),
+            transaction_type=request.form.get('transaction_type') or None,
             entry_side=request.form.get('entry_side') or None,
             tds_amount=float(tds_raw) if tds_raw else None,
             link_as_expense=bool(request.form.get('link_as_expense')),
@@ -1136,7 +1210,7 @@ def interest_income():
     fy_filter = request.args.get('fy', 'all')
     type_filter = request.args.get('type', 'all')  # all, savings, fd
 
-    entries = PassiveIncomeEntryRepository.get_all()
+    entries = BankingPortfolioIntegration.filter_valid_passive_income(PassiveIncomeEntryRepository.get_all())
     fds = FixedDepositRepository.get_all()
     accounts = BankAccountRepository.get_all(include_archived=False)
     due_payouts = _due_fd_payouts(fds)
@@ -1262,3 +1336,244 @@ def diagnostics():
     all_checks = bank_checks + cmp_checks
     passed = sum(1 for c in all_checks if c['passed'])
     return render_template('banking/diagnostics.html', checks=all_checks, passed_count=passed, total_count=len(all_checks))
+
+
+# ==================== STATEMENT IMPORT (EXCEL / CSV + LLM) ====================
+
+@banking_bp.route('/banking/accounts/<int:acc_id>/import')
+def import_statement_wizard(acc_id: int):
+    acc = BankAccountRepository.get_by_id(acc_id)
+    if not acc:
+        flash("Bank account not found.", "danger")
+        return redirect(url_for('banking.accounts_list'))
+    from app.services.bank_statement_import_service import (
+        BANK_IMPORT_FIELDS,
+        ALL_BANK_TX_TYPES,
+        generate_llm_prompt,
+    )
+    txs = BankTransactionRepository.get_by_account(acc_id)
+    now = datetime.now(timezone.utc)
+    default_from = now - timedelta(days=30)
+    accounts = BankAccountRepository.get_all(include_archived=False)
+    prompt = generate_llm_prompt(acc, txs, default_from, now)
+    return render_template(
+        'banking/statement_import.html',
+        account=acc,
+        accounts=accounts,
+        import_fields=BANK_IMPORT_FIELDS,
+        all_tx_types=ALL_BANK_TX_TYPES,
+        default_debit_types=sorted(BANK_DEFAULT_DEBIT_TYPES),
+        default_from=default_from.strftime('%Y-%m-%d'),
+        default_to=now.strftime('%Y-%m-%d'),
+        initial_prompt=prompt,
+    )
+
+
+@banking_bp.route('/banking/accounts/<int:acc_id>/import/sample-csv')
+def import_sample_csv(acc_id: int):
+    from app.services.bank_statement_import_service import sample_csv
+    return Response(
+        sample_csv(),
+        mimetype='text/csv',
+        headers={'Content-Disposition': 'attachment; filename=sample_bank_statement.csv'},
+    )
+
+
+@banking_bp.route('/banking/accounts/<int:acc_id>/import/prompt', methods=['POST'])
+def import_llm_prompt(acc_id: int):
+    acc = BankAccountRepository.get_by_id(acc_id)
+    if not acc:
+        return jsonify({'success': False, 'error': 'Account not found'}), 404
+    from app.services.bank_statement_import_service import generate_llm_prompt, parse_import_date
+    data = request.get_json(silent=True) or {}
+    now = datetime.now(timezone.utc)
+    from_dt = parse_import_date(data.get('from_date')) or (now - timedelta(days=30))
+    to_dt = parse_import_date(data.get('to_date')) or now
+    txs = BankTransactionRepository.get_by_account(acc_id)
+    return jsonify({'success': True, 'prompt': generate_llm_prompt(acc, txs, from_dt, to_dt)})
+
+
+@banking_bp.route('/banking/accounts/<int:acc_id>/import/parse', methods=['POST'])
+def import_parse_statement(acc_id: int):
+    acc = BankAccountRepository.get_by_id(acc_id)
+    if not acc:
+        return jsonify({'success': False, 'error': 'Account not found'}), 404
+    from app.services.bank_statement_import_service import (
+        parse_uploaded_statement_file,
+        detect_initial_header_offset,
+        auto_detect_columns,
+        build_parsed_rows,
+        detect_duplicates,
+    )
+    import json
+
+    if request.is_json:
+        payload = request.get_json(silent=True) or {}
+        if 'rows_to_recheck' in payload:
+            rows = payload['rows_to_recheck'] or []
+            existing = BankTransactionRepository.get_by_account(acc_id)
+            detect_duplicates(rows, existing)
+            return jsonify({'success': True, 'rows': rows})
+        grid = payload.get('grid') or []
+        header_offset = int(payload.get('header_offset') or 0)
+        headers = grid[header_offset] if 0 <= header_offset < len(grid) else []
+        col_map = payload.get('col_map') or auto_detect_columns(headers)
+        type_overrides = payload.get('type_overrides') or {}
+        built = build_parsed_rows(grid, header_offset, col_map, type_overrides, acc)
+        return jsonify({
+            'success': True,
+            'headers': built['headers'],
+            'col_map': col_map,
+            'rows': built['rows'],
+            'unique_raw_types': built['unique_raw_types'],
+            'header_offset': header_offset,
+        })
+
+    f = request.files.get('file')
+    if not f or not f.filename:
+        return jsonify({'success': False, 'error': 'No file uploaded.'}), 400
+    raw = f.read()
+    sheet_name = request.form.get('sheet_name') or None
+    parsed_file = parse_uploaded_statement_file(f.filename, raw, sheet_name=sheet_name)
+    grid = parsed_file['grid']
+    offset_raw = request.form.get('header_offset')
+    header_offset = int(offset_raw) if (offset_raw is not None and offset_raw.isdigit()) else detect_initial_header_offset(grid)
+    headers = grid[header_offset] if 0 <= header_offset < len(grid) else []
+    col_map_raw = request.form.get('col_map_json')
+    col_map = json.loads(col_map_raw) if col_map_raw else auto_detect_columns(headers)
+    overrides_raw = request.form.get('type_overrides_json')
+    type_overrides = json.loads(overrides_raw) if overrides_raw else {}
+    built = build_parsed_rows(grid, header_offset, col_map, type_overrides, acc)
+    return jsonify({
+        'success': True,
+        'filename': f.filename,
+        'sheet_names': parsed_file['sheet_names'],
+        'selected_sheet': parsed_file['selected_sheet'],
+        'grid': grid,
+        'header_offset': header_offset,
+        'headers': built['headers'],
+        'col_map': col_map,
+        'rows': built['rows'],
+        'unique_raw_types': built['unique_raw_types'],
+    })
+
+
+@banking_bp.route('/banking/accounts/<int:acc_id>/import/execute', methods=['POST'])
+def import_execute_statement(acc_id: int):
+    from app.services.bank_statement_import_service import execute_statement_import
+    payload = request.get_json(silent=True) or {}
+    rows = payload.get('rows') or []
+    try:
+        report = execute_statement_import(acc_id, rows)
+        return jsonify({'success': True, 'report': report})
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 400
+
+
+@banking_bp.route('/banking/accounts/<int:acc_id>/import/undo', methods=['POST'])
+def import_undo_statement(acc_id: int):
+    from app.services.bank_statement_import_service import undo_statement_import
+    payload = request.get_json(silent=True) or {}
+    deleted = undo_statement_import(payload.get('inserted_ids') or [])
+    return jsonify({'success': True, 'deleted_count': deleted})
+
+
+# ==================== STATEMENT EXPORT (XLSX + LLM RECONCILIATION) ====================
+
+@banking_bp.route('/banking/accounts/<int:acc_id>/export')
+def export_statement_wizard(acc_id: int):
+    acc = BankAccountRepository.get_by_id(acc_id)
+    if not acc:
+        flash("Bank account not found.", "danger")
+        return redirect(url_for('banking.accounts_list'))
+    from app.services.bank_statement_export_service import (
+        compute_export_period,
+        build_export_snapshot,
+        generate_llm_reconciliation_prompt,
+        default_export_filename,
+    )
+    now = datetime.now(timezone.utc)
+    txs = BankTransactionRepository.get_by_account(acc_id)
+    dated = [t['transaction_date'] for t in txs if t.get('transaction_date')]
+    earliest = min(dated) if dated else (acc.get('opening_balance_date') or now)
+    if acc.get('opening_balance_date') and acc['opening_balance_date'] < earliest:
+        earliest = acc['opening_balance_date']
+    years = sorted(list({d.year for d in dated} | {now.year, now.year - 1}), reverse=True)
+    period_info = compute_export_period('monthly', year=now.year, month=now.month)
+    snap = build_export_snapshot(acc, txs, period_info)
+    prompt = generate_llm_reconciliation_prompt(acc, snap)
+    accounts = BankAccountRepository.get_all(include_archived=False)
+    return render_template(
+        'banking/statement_export.html',
+        account=acc,
+        accounts=accounts,
+        years=years,
+        current_year=now.year,
+        current_month=now.month,
+        earliest_date=earliest.strftime('%Y-%m-%d'),
+        today_date=now.strftime('%Y-%m-%d'),
+        initial_snapshot=snap,
+        initial_prompt=prompt,
+        initial_filename=default_export_filename(acc, snap),
+    )
+
+
+@banking_bp.route('/banking/accounts/<int:acc_id>/export/preview', methods=['POST'])
+def export_statement_preview(acc_id: int):
+    acc = BankAccountRepository.get_by_id(acc_id)
+    if not acc:
+        return jsonify({'success': False, 'error': 'Account not found'}), 404
+    from app.services.bank_statement_export_service import (
+        compute_export_period,
+        build_export_snapshot,
+        generate_llm_reconciliation_prompt,
+        default_export_filename,
+    )
+    d = request.get_json(silent=True) or {}
+    p_info = compute_export_period(
+        mode=d.get('mode', 'monthly'),
+        year=d.get('year'),
+        month=d.get('month'),
+        yearly_basis=d.get('yearly_basis', 'fy'),
+        start_str=d.get('start_date', ''),
+        end_str=d.get('end_date', ''),
+    )
+    txs = BankTransactionRepository.get_by_account(acc_id)
+    snap = build_export_snapshot(acc, txs, p_info)
+    return jsonify({
+        'success': True,
+        'snapshot': snap,
+        'prompt': generate_llm_reconciliation_prompt(acc, snap),
+        'filename': default_export_filename(acc, snap),
+    })
+
+
+@banking_bp.route('/banking/accounts/<int:acc_id>/export/download')
+def export_statement_download(acc_id: int):
+    acc = BankAccountRepository.get_by_id(acc_id)
+    if not acc:
+        flash("Bank account not found.", "danger")
+        return redirect(url_for('banking.accounts_list'))
+    from app.services.bank_statement_export_service import (
+        compute_export_period,
+        build_export_snapshot,
+        generate_xlsx_bytes,
+        default_export_filename,
+    )
+    p_info = compute_export_period(
+        mode=request.args.get('mode', 'monthly'),
+        year=request.args.get('year', type=int),
+        month=request.args.get('month', type=int),
+        yearly_basis=request.args.get('yearly_basis', 'fy'),
+        start_str=request.args.get('start_date', ''),
+        end_str=request.args.get('end_date', ''),
+    )
+    txs = BankTransactionRepository.get_by_account(acc_id)
+    snap = build_export_snapshot(acc, txs, p_info)
+    xlsx_bytes = generate_xlsx_bytes(acc, snap)
+    fname = default_export_filename(acc, snap)
+    return Response(
+        xlsx_bytes,
+        mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        headers={'Content-Disposition': f'attachment; filename="{fname}"'},
+    )

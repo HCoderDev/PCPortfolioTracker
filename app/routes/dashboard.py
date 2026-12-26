@@ -177,7 +177,8 @@ def index():
     banking_totals = BankingPortfolioIntegration.total_banking_assets_inr()
     now_dt = datetime.now(timezone.utc)
     cur_fy = BankingCalculator.indian_financial_year(now_dt)
-    fy_interest = sum(float(p['gross_amount'] or 0.0) for p in PassiveIncomeEntryRepository.get_all() if p['financial_year'] == cur_fy)
+    valid_pi_entries = BankingPortfolioIntegration.filter_valid_passive_income(PassiveIncomeEntryRepository.get_all())
+    fy_interest = sum(float(p['gross_amount'] or 0.0) for p in valid_pi_entries if p['financial_year'] == cur_fy)
     month_spend = sum(
         float(e['amount'] or 0.0)
         for e in ExpenseEntryRepository.get_all()

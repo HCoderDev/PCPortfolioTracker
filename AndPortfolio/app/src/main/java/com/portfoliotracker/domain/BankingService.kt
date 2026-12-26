@@ -200,15 +200,47 @@ class BankingService(private val store: SwiftDataSqliteStore) {
         expenseMerchant: String? = null,
         idempotencyKey: String? = null
     ) {
+        recordBankTransactionReturningId(
+            account = account,
+            displayTitle = displayTitle,
+            type = type,
+            amount = amount,
+            dateMillis = dateMillis,
+            description = description,
+            referenceNumber = referenceNumber,
+            notes = notes,
+            entrySideOverride = entrySideOverride,
+            expenseCategoryPk = expenseCategoryPk,
+            linkAsExpense = linkAsExpense,
+            expenseMerchant = expenseMerchant,
+            idempotencyKey = idempotencyKey
+        )
+    }
+
+    fun recordBankTransactionReturningId(
+        account: BankAccountEntity,
+        displayTitle: String,
+        type: BankTransactionType,
+        amount: BigDecimal,
+        dateMillis: Long = System.currentTimeMillis(),
+        description: String,
+        referenceNumber: String? = null,
+        notes: String? = null,
+        entrySideOverride: LedgerEntrySide? = null,
+        expenseCategoryPk: Long? = null,
+        linkAsExpense: Boolean = false,
+        expenseMerchant: String? = null,
+        idempotencyKey: String? = null
+    ): UUID? {
         if (amount <= BigDecimal.ZERO) throw BankingException("Transaction amount must be greater than zero.")
         val side = entrySideOverride ?: type.defaultSide
         if (linkAsExpense && !(type.canLinkAsExpense && side == LedgerEntrySide.DEBIT)) {
             throw BankingException("${type.rawValue} cannot be marked as an expense.")
         }
-        store.inTransaction { db ->
+        return store.inTransaction { db ->
             if (!idempotencyKey.isNullOrEmpty()) {
                 db.rawQuery("SELECT Z_PK FROM ZBANKTRANSACTION WHERE ZIDEMPOTENCYKEY = ?", arrayOf(idempotencyKey)).use { c ->
-                    if (c.moveToFirst()) return@inTransaction
+                    if (c.moveToFirst()) return@inTransaction null
                 }
             }
             val now = System.currentTimeMillis()
@@ -252,6 +284,7 @@ class BankingService(private val store: SwiftDataSqliteStore) {
             }
             store.insertRow(db, "BankTransaction", "ZBANKTRANSACTION", txCv)
             store.updateRow(db, "ZBANKACCOUNT", account.pk, ContentValues().apply { putTimestamp("ZUPDATEDAT", now) })
+            txId
         }
     }
 
@@ -262,13 +295,16 @@ class BankingService(private val store: SwiftDataSqliteStore) {
         description: String,
         referenceNumber: String?,
         notes: String?,
+        transactionType: BankTransactionType? = null,
         entrySide: LedgerEntrySide? = null,
         tdsAmount: BigDecimal? = null,
         linkAsExpense: Boolean? = null,
         expenseCategoryPk: Long? = null,
         expenseMerchant: String? = null
     ) {
-        if (tx.transactionType == BankTransactionType.FD_RENEWAL) {
+        val oldType = tx.transactionType
+        val effectiveType = transactionType ?: oldType
+        if (effectiveType == BankTransactionType.FD_RENEWAL) {
             if (amount < BigDecimal.ZERO) throw BankingException("Amount cannot be negative.")
         } else {
             if (amount <= BigDecimal.ZERO) throw BankingException("Transaction amount must be greater than zero.")
@@ -276,17 +312,28 @@ class BankingService(private val store: SwiftDataSqliteStore) {
         val state = store.state.value
         store.inTransaction { db ->
             val now = System.currentTimeMillis()
-            val cleanDesc = description.trim().ifEmpty { tx.transactionType.rawValue }
+            val descTrim = description.trim()
+            val cleanDesc = when {
+                descTrim.isEmpty() -> effectiveType.rawValue
+                transactionType != null && transactionType != oldType && descTrim == oldType.rawValue -> effectiveType.rawValue
+                else -> descTrim
+            }
             val cleanRef = referenceNumber?.trim()?.takeIf { it.isNotEmpty() }
             val cleanNotes = notes?.trim()?.takeIf { it.isNotEmpty() }
-            val resolvedSide = entrySide ?: tx.entrySide
+            val resolvedSide = when {
+                entrySide != null -> entrySide
+                transactionType != null && transactionType != oldType && transactionType != BankTransactionType.ADJUSTMENT -> transactionType.defaultSide
+                else -> tx.entrySide
+            }
 
             val linkedIncome = state.passiveIncomeEntries.firstOrNull { it.linkedBankTransactionId == tx.id }
             val linkedFDInt = state.fdInterestTransactions.firstOrNull { it.linkedBankTransactionId == tx.id }
+            val txAccount = tx.accountPk?.let { state.bankAccountsByPk[it] }
+            val isCashAccount = txAccount?.let { it.isCashInHand || it.accountType == BankAccountType.CASH } == true
             val finalAmount: BigDecimal
-            if (linkedIncome != null || linkedFDInt != null) {
+            if (linkedFDInt != null) {
                 val gross = amount
-                val baseTds = tdsAmount ?: linkedIncome?.tdsAmount ?: linkedFDInt?.tdsAmount ?: BigDecimal.ZERO
+                val baseTds = tdsAmount ?: linkedIncome?.tdsAmount ?: linkedFDInt.tdsAmount
                 val safeTds = maxOf(BigDecimal.ZERO, minOf(baseTds, gross))
                 val netCredit = maxOf(BigDecimal.ZERO, gross.subtract(safeTds)).rounded(2)
                 finalAmount = netCredit
@@ -300,31 +347,65 @@ class BankingService(private val store: SwiftDataSqliteStore) {
                         put("ZNOTES", cleanNotes)
                     })
                 }
-                if (linkedFDInt != null) {
-                    val oldTds = linkedFDInt.tdsAmount
-                    store.updateRow(db, "ZFDINTERESTTRANSACTION", linkedFDInt.pk, ContentValues().apply {
-                        putDecimal("ZGROSSINTEREST", gross)
+                val oldTds = linkedFDInt.tdsAmount
+                store.updateRow(db, "ZFDINTERESTTRANSACTION", linkedFDInt.pk, ContentValues().apply {
+                    putDecimal("ZGROSSINTEREST", gross)
+                    putDecimal("ZTDSAMOUNT", safeTds)
+                    putDecimal("ZNETINTEREST", netCredit)
+                    putTimestamp("ZCREDITDATE", dateMillis)
+                    put("ZFINANCIALYEAR", BankingCalculator.indianFinancialYear(dateMillis))
+                    put("ZNOTES", cleanNotes)
+                })
+                linkedFDInt.fixedDepositPk?.let { fdPk ->
+                    state.fixedDepositsByPk[fdPk]?.let { fd ->
+                        val newTotalTds = maxOf(BigDecimal.ZERO, fd.tdsDeductedTotal.subtract(oldTds).add(safeTds))
+                        store.updateRow(db, "ZFIXEDDEPOSIT", fdPk, ContentValues().apply {
+                            putDecimal("ZTDSDEDUCTEDTOTAL", newTotalTds)
+                            putTimestamp("ZUPDATEDAT", now)
+                        })
+                    }
+                }
+            } else if (effectiveType == BankTransactionType.INTEREST_CREDIT && !isCashAccount && txAccount != null) {
+                val gross = amount
+                val baseTds = tdsAmount ?: linkedIncome?.tdsAmount ?: BigDecimal.ZERO
+                val safeTds = maxOf(BigDecimal.ZERO, minOf(baseTds, gross))
+                val netCredit = maxOf(BigDecimal.ZERO, gross.subtract(safeTds)).rounded(2)
+                finalAmount = netCredit
+                if (linkedIncome != null) {
+                    store.updateRow(db, "ZPASSIVEINCOMEENTRY", linkedIncome.pk, ContentValues().apply {
+                        putDecimal("ZGROSSAMOUNT", gross)
                         putDecimal("ZTDSAMOUNT", safeTds)
-                        putDecimal("ZNETINTEREST", netCredit)
+                        putDecimal("ZNETAMOUNT", netCredit)
                         putTimestamp("ZCREDITDATE", dateMillis)
                         put("ZFINANCIALYEAR", BankingCalculator.indianFinancialYear(dateMillis))
                         put("ZNOTES", cleanNotes)
                     })
-                    linkedFDInt.fixedDepositPk?.let { fdPk ->
-                        state.fixedDepositsByPk[fdPk]?.let { fd ->
-                            val newTotalTds = maxOf(BigDecimal.ZERO, fd.tdsDeductedTotal.subtract(oldTds).add(safeTds))
-                            store.updateRow(db, "ZFIXEDDEPOSIT", fdPk, ContentValues().apply {
-                                putDecimal("ZTDSDEDUCTEDTOTAL", newTotalTds)
-                                putTimestamp("ZUPDATEDAT", now)
-                            })
-                        }
-                    }
+                } else {
+                    store.insertRow(db, "PassiveIncomeEntry", "ZPASSIVEINCOMEENTRY", ContentValues().apply {
+                        putUuid("ZID", UUID.randomUUID())
+                        put("ZINCOMESOURCERAW", "Bank Interest Income")
+                        put("ZINCOMETYPERAW", BankIncomeType.SAVINGS_INTEREST.rawValue)
+                        put("ZBANKNAME", state.bankNameFor(txAccount))
+                        put("ZBANKACCOUNT", txAccount.pk)
+                        putUuid("ZLINKEDBANKTRANSACTIONID", tx.id)
+                        putDecimal("ZGROSSAMOUNT", gross)
+                        putDecimal("ZTDSAMOUNT", safeTds)
+                        putDecimal("ZNETAMOUNT", netCredit)
+                        putTimestamp("ZCREDITDATE", dateMillis)
+                        put("ZFINANCIALYEAR", BankingCalculator.indianFinancialYear(dateMillis))
+                        put("ZIDEMPOTENCYKEY", "bank-int-${tx.id}")
+                        put("ZNOTES", cleanNotes)
+                        putTimestamp("ZCREATEDAT", now)
+                    })
                 }
             } else {
+                if (linkedIncome != null) {
+                    store.deleteRow(db, "ZPASSIVEINCOMEENTRY", linkedIncome.pk)
+                }
                 finalAmount = amount.rounded(2)
             }
 
-            if (tx.transactionType == BankTransactionType.OPENING_BALANCE && tx.accountPk != null) {
+            if (effectiveType == BankTransactionType.OPENING_BALANCE && tx.accountPk != null) {
                 store.updateRow(db, "ZBANKACCOUNT", tx.accountPk, ContentValues().apply {
                     putDecimal("ZOPENINGBALANCE", finalAmount)
                     putTimestamp("ZOPENINGBALANCEDATE", dateMillis)
@@ -370,8 +451,8 @@ class BankingService(private val store: SwiftDataSqliteStore) {
                 if (existingExp != null) store.deleteRow(db, "ZEXPENSEENTRY", existingExp.pk)
                 linkedExpId = null
             } else if (linkAsExpense == true) {
-                if (!(tx.transactionType.canLinkAsExpense && resolvedSide == LedgerEntrySide.DEBIT)) {
-                    throw BankingException("${tx.transactionType.rawValue} cannot be marked as an expense.")
+                if (!(effectiveType.canLinkAsExpense && resolvedSide == LedgerEntrySide.DEBIT)) {
+                    throw BankingException("${effectiveType.rawValue} cannot be marked as an expense.")
                 }
                 if (existingExp != null) {
                     store.updateRow(db, "ZEXPENSEENTRY", existingExp.pk, ContentValues().apply {
@@ -403,18 +484,25 @@ class BankingService(private val store: SwiftDataSqliteStore) {
                     })
                 }
             } else if (existingExp != null) {
-                store.updateRow(db, "ZEXPENSEENTRY", existingExp.pk, ContentValues().apply {
-                    putDecimal("ZAMOUNT", finalAmount)
-                    putTimestamp("ZEXPENSEDATE", dateMillis)
-                    put("ZTITLE", cleanDesc)
-                    put("ZNOTES", cleanNotes)
-                })
+                if (!(effectiveType.canLinkAsExpense && resolvedSide == LedgerEntrySide.DEBIT)) {
+                    store.deleteRow(db, "ZEXPENSEENTRY", existingExp.pk)
+                    linkedExpId = null
+                } else {
+                    store.updateRow(db, "ZEXPENSEENTRY", existingExp.pk, ContentValues().apply {
+                        putDecimal("ZAMOUNT", finalAmount)
+                        putTimestamp("ZEXPENSEDATE", dateMillis)
+                        put("ZTITLE", cleanDesc)
+                        put("ZNOTES", cleanNotes)
+                    })
+                }
             }
 
             val stamp = Formatters.formatDateTimeAbbreviated(now)
-            val newLog = (tx.auditLog ?: "") + "\nEdited on $stamp (prev ${tx.amount.formattedINR()} → ${finalAmount.formattedINR()})"
+            val typeNote = if (oldType != effectiveType) ", ${oldType.rawValue} → ${effectiveType.rawValue}" else ""
+            val newLog = (tx.auditLog ?: "") + "\nEdited on $stamp (prev ${tx.amount.formattedINR()} → ${finalAmount.formattedINR()}$typeNote)"
             store.updateRow(db, "ZBANKTRANSACTION", tx.pk, ContentValues().apply {
                 putTimestamp("ZTRANSACTIONDATE", dateMillis)
+                put("ZTRANSACTIONTYPERAW", effectiveType.rawValue)
                 put("ZTXDESCRIPTION", cleanDesc)
                 put("ZREFERENCENUMBER", cleanRef)
                 put("ZNOTES", cleanNotes)
@@ -427,6 +515,11 @@ class BankingService(private val store: SwiftDataSqliteStore) {
                 store.updateRow(db, "ZBANKACCOUNT", accPk, ContentValues().apply { putTimestamp("ZUPDATEDAT", now) })
             }
         }
+    }
+
+    fun deleteBankTransactionById(txId: UUID) {
+        val tx = store.state.value.bankTransactions.firstOrNull { it.id == txId } ?: return
+        deleteBankTransaction(tx)
     }
 
     fun deleteBankTransaction(tx: BankTransactionEntity) {
@@ -488,10 +581,39 @@ class BankingService(private val store: SwiftDataSqliteStore) {
         notes: String? = null,
         idempotencyKey: String? = null
     ) {
+        recordSavingsInterestReturningId(
+            account = account,
+            displayTitle = displayTitle,
+            bankName = bankName,
+            grossInterest = grossInterest,
+            tdsAmount = tdsAmount,
+            creditDateMillis = creditDateMillis,
+            incomeType = incomeType,
+            referenceNumber = referenceNumber,
+            notes = notes,
+            idempotencyKey = idempotencyKey
+        )
+    }
+
+    fun recordSavingsInterestReturningId(
+        account: BankAccountEntity,
+        displayTitle: String,
+        bankName: String,
+        grossInterest: BigDecimal,
+        tdsAmount: BigDecimal = BigDecimal.ZERO,
+        creditDateMillis: Long = System.currentTimeMillis(),
+        incomeType: BankIncomeType = BankIncomeType.SAVINGS_INTEREST,
+        referenceNumber: String? = null,
+        notes: String? = null,
+        idempotencyKey: String? = null
+    ): UUID {
+        if (account.isCashInHand || account.accountType == BankAccountType.CASH) {
+            throw BankingException("Cash in Hand wallets cannot record bank passive interest.")
+        }
         if (grossInterest <= BigDecimal.ZERO) throw BankingException("Interest amount must be greater than zero.")
         val safeTds = maxOf(BigDecimal.ZERO, minOf(tdsAmount, grossInterest))
         val netCredit = grossInterest.subtract(safeTds).rounded(2)
-        store.inTransaction { db ->
+        return store.inTransaction { db ->
             if (!idempotencyKey.isNullOrEmpty()) {
                 db.rawQuery("SELECT Z_PK FROM ZPASSIVEINCOMEENTRY WHERE ZIDEMPOTENCYKEY = ?", arrayOf(idempotencyKey)).use { c ->
                     if (c.moveToFirst()) throw BankingException("This interest credit has already been recorded.")
@@ -531,6 +653,7 @@ class BankingService(private val store: SwiftDataSqliteStore) {
                 putTimestamp("ZCREATEDAT", now)
             })
             store.updateRow(db, "ZBANKACCOUNT", account.pk, ContentValues().apply { putTimestamp("ZUPDATEDAT", now) })
+            txId
         }
     }
 

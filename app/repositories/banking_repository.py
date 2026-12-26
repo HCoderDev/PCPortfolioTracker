@@ -406,6 +406,7 @@ class BankTransactionRepository:
         db.execute("""
             UPDATE ZBANKTRANSACTION SET
                 ZAMOUNT = ?, ZTRANSACTIONDATE = ?, ZENTRYSIDERAW = ?,
+                ZTRANSACTIONTYPERAW = COALESCE(?, ZTRANSACTIONTYPERAW),
                 ZTXDESCRIPTION = ?, ZNOTES = ?, ZREFERENCENUMBER = ?,
                 ZAUDITLOG = ?, ZLINKEDEXPENSEID = ?
             WHERE Z_PK = ?;
@@ -413,6 +414,7 @@ class BankTransactionRepository:
             round(float(data.get('amount') or 0.0), 2),
             _ts(data.get('transaction_date')),
             data.get('entry_side'),
+            data.get('transaction_type'),
             data.get('description') or '',
             data.get('notes') or '',
             data.get('reference_number') or '',

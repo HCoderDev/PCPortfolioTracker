@@ -749,8 +749,11 @@ private fun BankingDashboardView(
     val cardDebt = remember(state) { BankingPortfolioIntegration.totalCreditCardOutstanding(state) }
     val totalBankingAssets = bankBal.add(fdCurrentVal)
     val fyNow = remember { BankingCalculator.indianFinancialYear(System.currentTimeMillis()) }
-    val fyInterest = remember(state) { BankingPortfolioIntegration.totalInterestEarned(state.passiveIncomeEntries, fyNow) }
-    val lifetimeInterest = remember(state) { BankingPortfolioIntegration.totalInterestEarned(state.passiveIncomeEntries, null) }
+    val validPassiveEntries = remember(state.passiveIncomeEntries, state.bankAccounts, state.bankTransactions) {
+        BankingPortfolioIntegration.validPassiveIncomeEntries(state)
+    }
+    val fyInterest = remember(validPassiveEntries, fyNow) { BankingPortfolioIntegration.totalInterestEarned(validPassiveEntries, fyNow) }
+    val lifetimeInterest = remember(validPassiveEntries) { BankingPortfolioIntegration.totalInterestEarned(validPassiveEntries, null) }
 
     val maturingFDs = remember(state, prefs.fdAlertWindowDays) {
         BankingPortfolioIntegration.fdsMaturingWithin(prefs.fdAlertWindowDays, state.fixedDeposits)
@@ -780,22 +783,22 @@ private fun BankingDashboardView(
         }
         map.entries.filter { it.value > 0 }.sortedByDescending { it.value }.map { it.key to it.value }
     }
-    val monthlyIntFYBars = remember(state.passiveIncomeEntries) {
+    val monthlyIntFYBars = remember(validPassiveEntries) {
         val cal = Calendar.getInstance()
         val startYear = BankingCalculator.indianFYStartYear(System.currentTimeMillis())
         val shortMonths = DateFormatSymbols(Locale.US).shortMonths
         listOf(4, 5, 6, 7, 8, 9, 10, 11, 12, 1, 2, 3).map { m ->
             val yr = if (m >= 4) startYear else startYear + 1
-            val tot = state.passiveIncomeEntries.filter { e ->
+            val tot = validPassiveEntries.filter { e ->
                 cal.timeInMillis = e.creditDateMillis
                 cal.get(Calendar.YEAR) == yr && (cal.get(Calendar.MONTH) + 1) == m
             }.sumOf { it.grossAmount.toDouble() }
             shortMonths[m - 1] to tot
         }
     }
-    val fyWiseIntBars = remember(state.passiveIncomeEntries) {
+    val fyWiseIntBars = remember(validPassiveEntries) {
         val map = mutableMapOf<String, Double>()
-        state.passiveIncomeEntries.forEach { e ->
+        validPassiveEntries.forEach { e ->
             if (e.financialYear.isNotBlank()) map[e.financialYear] = (map[e.financialYear] ?: 0.0) + e.grossAmount.toDouble()
         }
         map.entries.sortedBy { it.key }.map { it.key to it.value }
@@ -987,7 +990,7 @@ private fun BankingDashboardView(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         KpiMiniCard("Interest ($fyNow)", fyInterest.formattedINRCompact(), "Credited & realized", Icons.Default.CurrencyRupee, AppTheme.Profit, Modifier.weight(1f)) { onOpenSection(BankingSectionTab.INTEREST) }
-                        KpiMiniCard("Lifetime Interest", lifetimeInterest.formattedINRCompact(), "${state.passiveIncomeEntries.size} entries", Icons.Default.Inventory2, Color(0xFF5856D6), Modifier.weight(1f)) { onOpenSection(BankingSectionTab.INTEREST) }
+                        KpiMiniCard("Lifetime Interest", lifetimeInterest.formattedINRCompact(), "${validPassiveEntries.size} entries", Icons.Default.Inventory2, Color(0xFF5856D6), Modifier.weight(1f)) { onOpenSection(BankingSectionTab.INTEREST) }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         KpiMiniCard(
@@ -1208,7 +1211,7 @@ private fun BankAccountsListView(
         items(filtered, key = { it.pk }) { acct ->
             val txs = state.transactionsForBankAccount(acct.pk)
             val bal = BankingCalculator.accountBalance(acct, txs)
-            val fyInt = BankingPortfolioIntegration.interestEarnedForAccount(acct, state.passiveIncomeEntries, fyNow)
+            val fyInt = BankingPortfolioIntegration.interestEarnedForAccount(acct, state.passiveIncomeEntries, fyNow, state = state)
             val openFDCount = state.fixedDepositsForAccount(acct.pk).count { it.status.isOpen }
             val isCash = acct.isCashInHand || acct.accountType == BankAccountType.CASH
             AppCard(modifier = Modifier.clickable { onOpenBankAccount(acct.pk) }) {
@@ -1401,7 +1404,9 @@ fun BankAccountDetailScreen(
     state: PortfolioState,
     bankingService: BankingService,
     onOpenFixedDeposit: (Long) -> Unit,
-    onOpenCreditCard: (Long) -> Unit
+    onOpenCreditCard: (Long) -> Unit,
+    onOpenImportStatement: () -> Unit = {},
+    onOpenExportStatement: () -> Unit = {}
 ) {
     val account = state.bankAccountsByPk[accountPk] ?: return
     val isCash = account.isCashInHand || account.accountType == BankAccountType.CASH
@@ -1422,7 +1427,7 @@ fun BankAccountDetailScreen(
     val historyPoints = remember(account, txs) { BankingCalculator.balanceHistory(account, txs) }
     val fyNow = remember { BankingCalculator.indianFinancialYear(System.currentTimeMillis()) }
     val fyInt = remember(state.passiveIncomeEntries, accountPk) {
-        BankingPortfolioIntegration.interestEarnedForAccount(account, state.passiveIncomeEntries, fyNow)
+        BankingPortfolioIntegration.interestEarnedForAccount(account, state.passiveIncomeEntries, fyNow, state = state)
     }
 
     var txSheetType by remember { mutableStateOf<BankTransactionType?>(null) }
@@ -1460,6 +1465,7 @@ fun BankAccountDetailScreen(
                     Button(onClick = { txSheetType = BankTransactionType.CASH_SPEND }) { Text("Spend Cash") }
                     OutlinedButton(onClick = { txSheetType = BankTransactionType.DEPOSIT }) { Text("+ Add Cash") }
                     OutlinedButton(onClick = { showTransfer = true }) { Text("Transfer") }
+                    OutlinedButton(onClick = onOpenExportStatement) { Text("Export XLSX") }
                 } else {
                     Button(onClick = { txSheetType = BankTransactionType.DEPOSIT }) { Text("+ Add Money") }
                     OutlinedButton(onClick = { txSheetType = BankTransactionType.WITHDRAWAL }) { Text("- Withdraw") }
@@ -1467,6 +1473,8 @@ fun BankAccountDetailScreen(
                     OutlinedButton(onClick = { txSheetType = BankTransactionType.INTEREST_CREDIT }) { Text("+ Interest") }
                     OutlinedButton(onClick = { showCreateFD = true }) { Text("+ FD/RD") }
                     OutlinedButton(onClick = { showCreateCard = true }) { Text("+ Card") }
+                    OutlinedButton(onClick = onOpenImportStatement) { Text("Import / LLM") }
+                    OutlinedButton(onClick = onOpenExportStatement) { Text("Export XLSX") }
                 }
                 OutlinedButton(onClick = { showEditAccount = true }) { Text("Edit") }
                 if (!isCash) {
@@ -1542,10 +1550,15 @@ fun BankAccountDetailScreen(
         items(filteredTxs, key = { it.pk }) { tx ->
             val isCredit = tx.entrySide == LedgerEntrySide.CREDIT
             AppCard(modifier = Modifier.clickable { txToEdit = tx }, contentPadding = PaddingValues(12.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(tx.txDescription.ifBlank { tx.transactionType.rawValue }, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${Formatters.formatDateAbbreviated(tx.transactionDateMillis)} • ${tx.transactionType.rawValue}${tx.referenceNumber?.takeIf { it.isNotBlank() }?.let { " • Ref: $it" } ?: ""}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("${Formatters.formatDateAbbreviated(tx.transactionDateMillis)} • ${tx.transactionType.rawValue}${tx.referenceNumber?.takeIf { it.isNotBlank() }?.let { " • Ref: $it" } ?: ""}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f, fill = false))
+                            if (!isCash && tx.transactionType.isInterestIncome) {
+                                PillBadge("PASSIVE INCOME", AppTheme.Profit)
+                            }
+                        }
                     }
                     Text(
                         "${if (isCredit) "+" else "-"}${tx.amount.formattedINR()}",
@@ -1650,26 +1663,63 @@ private fun BankTransactionSheetDialog(
     var err by remember { mutableStateOf<String?>(null) }
 
     val isCash = account.isCashInHand || account.accountType == BankAccountType.CASH
-    val availableTypes = if (isCash) {
-        listOf(BankTransactionType.CASH_SPEND, BankTransactionType.DEPOSIT, BankTransactionType.WITHDRAWAL, BankTransactionType.ADJUSTMENT)
-    } else {
-        listOf(
-            BankTransactionType.DEPOSIT, BankTransactionType.WITHDRAWAL,
-            BankTransactionType.INTEREST_CREDIT, BankTransactionType.BANK_CHARGES, BankTransactionType.TDS_DEDUCTION,
-            BankTransactionType.INVESTMENT_OUTFLOW, BankTransactionType.INVESTMENT_REDEMPTION, BankTransactionType.ADJUSTMENT
-        )
+    val creditTypes = remember(isCash) { BankTransactionType.manualCreditTypes(isCash) }
+    val debitTypes = remember(isCash) { BankTransactionType.manualDebitTypes(isCash) }
+    val availableTypes = remember(creditTypes, debitTypes) {
+        creditTypes + debitTypes + listOf(BankTransactionType.ADJUSTMENT)
     }
+    var withdrawToCashInHand by remember { mutableStateOf(false) }
+    val supportsCashToHand = (txType == BankTransactionType.WITHDRAWAL || txType == BankTransactionType.ATM_CASH_WITHDRAWAL) && !isCash
     val effectiveSide = if (txType == BankTransactionType.ADJUSTMENT) adjustmentSide else txType.defaultSide
-    val canExpenseLink = txType.canLinkAsExpense && effectiveSide == LedgerEntrySide.DEBIT
+    val canExpenseLink = txType.canLinkAsExpense && effectiveSide == LedgerEntrySide.DEBIT && !withdrawToCashInHand
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Record ${txType.rawValue}") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                DropdownSelector("Transaction Type", txType.rawValue, availableTypes, { it.rawValue }) {
-                    txType = it
-                    if (it == BankTransactionType.CASH_SPEND) linkAsExpense = true
+                DropdownSelector(
+                    "Transaction Type",
+                    txType.rawValue,
+                    availableTypes,
+                    { t ->
+                        when {
+                            t == BankTransactionType.ADJUSTMENT -> "${t.rawValue} (Flexible)"
+                            t.defaultSide == LedgerEntrySide.CREDIT -> "+ ${t.rawValue} (Credit)"
+                            else -> "− ${t.rawValue} (Debit)"
+                        }
+                    }
+                ) { nextType ->
+                    txType = nextType
+                    if (nextType == BankTransactionType.CASH_SPEND) linkAsExpense = true
+                    if (!nextType.canLinkAsExpense || nextType.defaultSide != LedgerEntrySide.DEBIT) linkAsExpense = false
+                    if (nextType != BankTransactionType.WITHDRAWAL && nextType != BankTransactionType.ATM_CASH_WITHDRAWAL) withdrawToCashInHand = false
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Effect on Balance", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    PillBadge(
+                        if (effectiveSide == LedgerEntrySide.CREDIT) "Credit (+ Balance)" else "Debit (− Balance)",
+                        if (effectiveSide == LedgerEntrySide.CREDIT) AppTheme.Profit else AppTheme.Loss
+                    )
+                }
+                if (effectiveSide == LedgerEntrySide.CREDIT && txType != BankTransactionType.INTEREST_CREDIT && txType != BankTransactionType.INVESTMENT_REDEMPTION) {
+                    Text(
+                        "Statement credit only — not counted as Bank Passive Income (dividends & other passive incomes are tracked separately).",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (supportsCashToHand) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Withdraw to Cash in Hand", fontSize = 13.sp)
+                            Text("Credits your Cash in Hand wallet (net-worth neutral)", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = withdrawToCashInHand, onCheckedChange = {
+                            withdrawToCashInHand = it
+                            if (it) linkAsExpense = false
+                        })
+                    }
                 }
                 if (txType == BankTransactionType.ADJUSTMENT) {
                     Text("Adjustment Direction", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1716,7 +1766,16 @@ private fun BankTransactionSheetDialog(
                 val amt = parseBigDec(amountStr) ?: BigDecimal.ZERO
                 if (amt <= BigDecimal.ZERO) { err = "Enter positive amount"; return@Button }
                 try {
-                    if (txType == BankTransactionType.INTEREST_CREDIT) {
+                    if (withdrawToCashInHand && supportsCashToHand) {
+                        bankingService.withdrawCashToHand(
+                            fromAccount = account,
+                            fromDisplayTitle = state.displayTitleFor(account),
+                            amount = amt,
+                            dateMillis = dateMillis,
+                            referenceNumber = refNo,
+                            notes = notes
+                        )
+                    } else if (txType == BankTransactionType.INTEREST_CREDIT && !isCash) {
                         bankingService.recordSavingsInterest(
                             account = account,
                             displayTitle = state.displayTitleFor(account),
@@ -1771,6 +1830,7 @@ private fun EditBankTransactionDialog(
     val initialAmt = linkedIncome?.grossAmount ?: linkedFDInt?.grossInterest ?: tx.amount
     val initialTds = linkedIncome?.tdsAmount ?: linkedFDInt?.tdsAmount ?: BigDecimal.ZERO
 
+    var txType by remember(tx.pk) { mutableStateOf(tx.transactionType) }
     var amountStr by remember { mutableStateOf(initialAmt.toPlainString()) }
     var tdsStr by remember { mutableStateOf(initialTds.toPlainString()) }
     var dateMillis by remember { mutableStateOf(tx.transactionDateMillis) }
@@ -1784,29 +1844,83 @@ private fun EditBankTransactionDialog(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var err by remember { mutableStateOf<String?>(null) }
 
-    val canExpenseLink = if (tx.transactionType == BankTransactionType.ADJUSTMENT) {
+    val txAccount = tx.accountPk?.let { state.bankAccountsByPk[it] }
+    val isCashAccount = txAccount?.let { it.isCashInHand || it.accountType == BankAccountType.CASH } == true
+    val isTypeLocked = tx.transferGroupId != null ||
+        linkedFDInt != null ||
+        tx.linkedFDId != null ||
+        tx.linkedCreditCardTransactionId != null ||
+        tx.transactionType == BankTransactionType.OPENING_BALANCE ||
+        tx.transactionType == BankTransactionType.FD_RENEWAL
+
+    val editableTypes = remember(isCashAccount, tx.transactionType) {
+        val list = (BankTransactionType.manualCreditTypes(isCashAccount) +
+            BankTransactionType.manualDebitTypes(isCashAccount) +
+            listOf(BankTransactionType.ADJUSTMENT)).toMutableList()
+        if (!list.contains(tx.transactionType)) list.add(0, tx.transactionType)
+        list
+    }
+    val effectiveSide = if (isTypeLocked) tx.entrySide else if (txType == BankTransactionType.ADJUSTMENT) entrySide else txType.defaultSide
+    val showsTDSField = (linkedFDInt != null) || (txType == BankTransactionType.INTEREST_CREDIT && !isCashAccount)
+    val canExpenseLink = if (txType == BankTransactionType.ADJUSTMENT) {
         entrySide == LedgerEntrySide.DEBIT
-    } else tx.transactionType.canLinkAsExpense
+    } else (txType.canLinkAsExpense && effectiveSide == LedgerEntrySide.DEBIT)
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Edit ${tx.transactionType.rawValue}") },
+        title = { Text("Edit ${txType.rawValue}") },
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (tx.transferGroupId != null) {
                     Text("Paired transfer: edits to amount/date sync to the counterparty account.", fontSize = 11.sp, color = AppTheme.Accent)
                 }
-                if (isInterestLinked) {
+                if (isTypeLocked) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Transaction Type", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        PillBadge("${tx.transactionType.rawValue} (Locked)", MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text("Type cannot be changed for system-linked or opening entries.", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    DropdownSelector(
+                        "Type",
+                        txType.rawValue,
+                        editableTypes,
+                        { t ->
+                            when {
+                                t == BankTransactionType.ADJUSTMENT -> "${t.rawValue} (Flexible)"
+                                t.defaultSide == LedgerEntrySide.CREDIT -> "+ ${t.rawValue} (Credit)"
+                                else -> "− ${t.rawValue} (Debit)"
+                            }
+                        }
+                    ) { newType ->
+                        val prevType = txType
+                        txType = newType
+                        if (newType != BankTransactionType.ADJUSTMENT) entrySide = newType.defaultSide
+                        if (!newType.canLinkAsExpense || entrySide != LedgerEntrySide.DEBIT) linkAsExpense = false
+                        if (desc.trim() == prevType.rawValue) desc = newType.rawValue
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Effect on Balance", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    PillBadge(
+                        if (effectiveSide == LedgerEntrySide.CREDIT) "Credit (+ Balance)" else "Debit (− Balance)",
+                        if (effectiveSide == LedgerEntrySide.CREDIT) AppTheme.Profit else AppTheme.Loss
+                    )
+                }
+                if (!isTypeLocked && effectiveSide == LedgerEntrySide.CREDIT && txType != BankTransactionType.INTEREST_CREDIT && txType != BankTransactionType.FD_INTEREST_PAYOUT && txType != BankTransactionType.INVESTMENT_REDEMPTION) {
+                    Text("Statement credit only — not counted as Bank Passive Income (dividends & other passive incomes are tracked separately).", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (showsTDSField) {
                     Text("Linked to Passive Income: edits sync gross interest, TDS, and net credit.", fontSize = 11.sp, color = AppTheme.Profit)
                 }
-                if (tx.transactionType == BankTransactionType.ADJUSTMENT) {
+                if (!isTypeLocked && txType == BankTransactionType.ADJUSTMENT) {
                     SegmentedControl(
                         listOf("Credit (+ Balance)", "Debit (- Balance)"),
                         if (entrySide == LedgerEntrySide.CREDIT) 0 else 1
                     ) { entrySide = if (it == 0) LedgerEntrySide.CREDIT else LedgerEntrySide.DEBIT }
                 }
-                OutlinedTextField(amountStr, { amountStr = it }, label = { Text(if (isInterestLinked) "Gross Interest Amount (₹)" else "Amount (₹)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
-                if (isInterestLinked) {
+                OutlinedTextField(amountStr, { amountStr = it }, label = { Text(if (showsTDSField) "Gross Interest Amount (₹)" else "Amount (₹)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
+                if (showsTDSField) {
                     OutlinedTextField(tdsStr, { tdsStr = it }, label = { Text("TDS Deducted (₹)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
                 }
                 DatePickerRow("Date", dateMillis, { dateMillis = it })
@@ -1835,7 +1949,7 @@ private fun EditBankTransactionDialog(
         confirmButton = {
             Button(onClick = {
                 val amt = parseBigDec(amountStr) ?: BigDecimal.ZERO
-                val tdsAmt = if (isInterestLinked) parseBigDec(tdsStr) ?: BigDecimal.ZERO else null
+                val tdsAmt = if (showsTDSField) parseBigDec(tdsStr) ?: BigDecimal.ZERO else null
                 try {
                     bankingService.updateBankTransaction(
                         tx = tx,
@@ -1844,9 +1958,10 @@ private fun EditBankTransactionDialog(
                         description = desc,
                         referenceNumber = refNo,
                         notes = notes,
-                        entrySide = if (tx.transactionType == BankTransactionType.ADJUSTMENT) entrySide else null,
+                        transactionType = if (isTypeLocked) null else txType,
+                        entrySide = if (isTypeLocked) null else if (txType == BankTransactionType.ADJUSTMENT) entrySide else txType.defaultSide,
                         tdsAmount = tdsAmt,
-                        linkAsExpense = if (canExpenseLink) linkAsExpense else null,
+                        linkAsExpense = if (canExpenseLink) linkAsExpense else false,
                         expenseCategoryPk = if (canExpenseLink && linkAsExpense) expCatPk else null,
                         expenseMerchant = if (canExpenseLink && linkAsExpense) expMerchant else null
                     )
@@ -3653,11 +3768,14 @@ private fun BankInterestIncomeView(state: PortfolioState, bankingService: Bankin
     var showAddInterest by remember { mutableStateOf(false) }
     var alertMessage by remember { mutableStateOf<String?>(null) }
 
-    val fYs = remember(state.passiveIncomeEntries) {
-        listOf("All FYs") + state.passiveIncomeEntries.map { it.financialYear }.filter { it.isNotEmpty() }.distinct().sortedDescending()
+    val validEntries = remember(state.passiveIncomeEntries, state.bankAccounts, state.bankTransactions) {
+        BankingPortfolioIntegration.validPassiveIncomeEntries(state)
     }
-    val filtered = remember(state.passiveIncomeEntries, selectedFY, selectedTypeFilter) {
-        state.passiveIncomeEntries.filter { entry ->
+    val fYs = remember(validEntries) {
+        listOf("All FYs") + validEntries.map { it.financialYear }.filter { it.isNotEmpty() }.distinct().sortedDescending()
+    }
+    val filtered = remember(validEntries, selectedFY, selectedTypeFilter) {
+        validEntries.filter { entry ->
             if (selectedFY != "All FYs" && entry.financialYear != selectedFY) return@filter false
             if (selectedTypeFilter == "Savings Interest" && entry.incomeType.categoryBucket != "Bank Savings Interest") return@filter false
             if (selectedTypeFilter == "FD Interest" && entry.incomeType.categoryBucket != "FD Interest") return@filter false

@@ -4,8 +4,11 @@ import com.portfoliotracker.data.*
 import com.portfoliotracker.domain.*
 import org.junit.Assert.*
 import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.math.BigDecimal
 import java.util.Calendar
 import java.util.UUID
+import java.util.zip.ZipInputStream
 
 class PortfolioAndDbTests {
 
@@ -133,5 +136,229 @@ class PortfolioAndDbTests {
         assertTrue(names.contains("CreditCard"))
         assertTrue(names.contains("ExpenseEntry"))
         assertEquals(27, SwiftDataSchema.entities.map { it.entId }.distinct().size)
+    }
+
+    @Test
+    fun xlsxWriterGeneratesValidMultiSheetOpenXmlZip() {
+        val bytes = XLSXWriter.generateWorkbook(
+            listOf(
+                XLSXWorksheetSpec(
+                    name = "Transactions",
+                    rows = listOf(
+                        listOf(XLSXCellValue.Text("Date"), XLSXCellValue.Text("Amount")),
+                        listOf(XLSXCellValue.Text("2026-12-10"), XLSXCellValue.Currency(15420.50))
+                    ),
+                    columnWidths = listOf(14.0, 16.0),
+                    hasHeaderRow = true
+                ),
+                XLSXWorksheetSpec(
+                    name = "Summary & Totals",
+                    rows = listOf(
+                        listOf(XLSXCellValue.Text("Field"), XLSXCellValue.Text("Value")),
+                        listOf(XLSXCellValue.Text("Total"), XLSXCellValue.Number(15420.50))
+                    )
+                )
+            )
+        )
+        assertTrue(bytes.size > 200)
+        assertEquals('P'.code.toByte(), bytes[0])
+        assertEquals('K'.code.toByte(), bytes[1])
+
+        val entryNames = mutableSetOf<String>()
+        var sheet1Xml = ""
+        ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
+            while (true) {
+                val entry = zis.nextEntry ?: break
+                entryNames.add(entry.name)
+                if (entry.name == "xl/worksheets/sheet1.xml") {
+                    sheet1Xml = zis.readBytes().toString(Charsets.UTF_8)
+                }
+            }
+        }
+        assertTrue(entryNames.contains("[Content_Types].xml"))
+        assertTrue(entryNames.contains("xl/workbook.xml"))
+        assertTrue(entryNames.contains("xl/sharedStrings.xml"))
+        assertTrue(entryNames.contains("xl/worksheets/sheet1.xml"))
+        assertTrue(entryNames.contains("xl/worksheets/sheet2.xml"))
+        assertTrue(sheet1Xml.contains("15420.50"))
+    }
+
+    @Test
+    fun bankStatement4PassDedupDetectsAllDuplicateKinds() {
+        fun dateAt(y: Int, m: Int, d: Int): Long =
+            Calendar.getInstance().apply { set(y, m - 1, d, 0, 0, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
+
+        val existing = listOf(
+            BankTransactionEntity(
+                pk = 1L,
+                id = UUID.randomUUID(),
+                transactionDateMillis = dateAt(2026, 12, 1),
+                transactionTypeRaw = BankTransactionType.SALARY_CREDIT.rawValue,
+                entrySideRaw = LedgerEntrySide.CREDIT.rawValue,
+                amount = BigDecimal("145000.00"),
+                referenceNumber = "NEFT000918273",
+                txDescription = "Salary Acme"
+            ),
+            BankTransactionEntity(
+                pk = 2L,
+                id = UUID.randomUUID(),
+                transactionDateMillis = dateAt(2026, 12, 5),
+                transactionTypeRaw = BankTransactionType.BILL_UTILITY_PAYMENT.rawValue,
+                entrySideRaw = LedgerEntrySide.DEBIT.rawValue,
+                amount = BigDecimal("2480.00"),
+                txDescription = "BESCOM Bill"
+            ),
+            BankTransactionEntity(
+                pk = 3L,
+                id = UUID.randomUUID(),
+                transactionDateMillis = dateAt(2026, 12, 10),
+                transactionTypeRaw = BankTransactionType.UPI_TRANSFER.rawValue,
+                entrySideRaw = LedgerEntrySide.DEBIT.rawValue,
+                amount = BigDecimal("500.00"),
+                txDescription = "Swiggy Dinner Order"
+            )
+        )
+
+        val rows = listOf(
+            // Pass 1: Ref match (date +2 days, matching ref NEFT000918273)
+            ParsedBankImportRow(
+                rowIndex = 2, rawData = emptyList(),
+                dateMillis = dateAt(2026, 12, 3),
+                transactionType = BankTransactionType.SALARY_CREDIT,
+                entrySide = LedgerEntrySide.CREDIT,
+                amount = BigDecimal("145000.00"),
+                descriptionText = "Payroll Credit",
+                referenceNumber = "neft000918273"
+            ),
+            // Pass 2: Exact same day/side/amount match
+            ParsedBankImportRow(
+                rowIndex = 3, rawData = emptyList(),
+                dateMillis = dateAt(2026, 12, 5),
+                transactionType = BankTransactionType.BILL_UTILITY_PAYMENT,
+                entrySide = LedgerEntrySide.DEBIT,
+                amount = BigDecimal("2480.00"),
+                descriptionText = "Electricity"
+            ),
+            // Pass 3: Fuzzy shifted +1 day with matching description substring
+            ParsedBankImportRow(
+                rowIndex = 4, rawData = emptyList(),
+                dateMillis = dateAt(2026, 12, 11),
+                transactionType = BankTransactionType.UPI_TRANSFER,
+                entrySide = LedgerEntrySide.DEBIT,
+                amount = BigDecimal("500.00"),
+                descriptionText = "Swiggy Dinner Order"
+            ),
+            // Clean new transaction
+            ParsedBankImportRow(
+                rowIndex = 5, rawData = emptyList(),
+                dateMillis = dateAt(2026, 12, 15),
+                transactionType = BankTransactionType.UPI_TRANSFER,
+                entrySide = LedgerEntrySide.DEBIT,
+                amount = BigDecimal("320.00"),
+                descriptionText = "Metro Recharge",
+                referenceNumber = "UPI999111"
+            ),
+            // Pass 4: Intra-file duplicate of rowIndex 5
+            ParsedBankImportRow(
+                rowIndex = 6, rawData = emptyList(),
+                dateMillis = dateAt(2026, 12, 15),
+                transactionType = BankTransactionType.UPI_TRANSFER,
+                entrySide = LedgerEntrySide.DEBIT,
+                amount = BigDecimal("320.00"),
+                descriptionText = "Metro Recharge",
+                referenceNumber = "UPI999111"
+            )
+        )
+
+        val checked = BankStatementImportEngine.detectDuplicates(rows, existing)
+        assertTrue(checked[0].duplicateStatus is BankDuplicateStatus.ReferenceMatch)
+        assertFalse(checked[0].isSelected)
+        assertTrue(checked[1].duplicateStatus is BankDuplicateStatus.Exact)
+        assertFalse(checked[1].isSelected)
+        assertTrue(checked[2].duplicateStatus is BankDuplicateStatus.FuzzyDateShift)
+        assertFalse(checked[2].isSelected)
+        assertEquals(BankDuplicateStatus.None, checked[3].duplicateStatus)
+        assertTrue(checked[3].isSelected)
+        assertTrue(checked[4].duplicateStatus is BankDuplicateStatus.InFileDuplicate)
+        assertFalse(checked[4].isSelected)
+    }
+
+    @Test
+    fun bankStatementExportComputesOpeningRunningAndClosingBalances() {
+        fun dateAt(y: Int, m: Int, d: Int): Long =
+            Calendar.getInstance().apply { set(y, m - 1, d, 0, 0, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
+
+        val acc = BankAccountEntity(
+            pk = 10L,
+            bankNameSnapshot = "HDFC Bank",
+            nickname = "Salary",
+            openingBalance = BigDecimal("10000.00"),
+            openingBalanceDateMillis = dateAt(2026, 11, 1)
+        )
+        val txs = listOf(
+            BankTransactionEntity(
+                pk = 1L,
+                transactionDateMillis = dateAt(2026, 11, 20),
+                transactionTypeRaw = BankTransactionType.DEPOSIT.rawValue,
+                entrySideRaw = LedgerEntrySide.CREDIT.rawValue,
+                amount = BigDecimal("5000.00"),
+                accountPk = 10L,
+                txDescription = "Prior Credit"
+            ),
+            BankTransactionEntity(
+                pk = 2L,
+                transactionDateMillis = dateAt(2026, 12, 5),
+                transactionTypeRaw = BankTransactionType.SALARY_CREDIT.rawValue,
+                entrySideRaw = LedgerEntrySide.CREDIT.rawValue,
+                amount = BigDecimal("50000.00"),
+                accountPk = 10L,
+                txDescription = "Dec Salary"
+            ),
+            BankTransactionEntity(
+                pk = 3L,
+                transactionDateMillis = dateAt(2026, 12, 12),
+                transactionTypeRaw = BankTransactionType.UPI_TRANSFER.rawValue,
+                entrySideRaw = LedgerEntrySide.DEBIT.rawValue,
+                amount = BigDecimal("1200.00"),
+                accountPk = 10L,
+                txDescription = "Groceries"
+            )
+        )
+        val range = BankStatementExportEngine.monthDateRange(2026, 12)
+        val snap = BankStatementExportEngine.buildSnapshot(
+            account = acc,
+            bankName = "HDFC Bank",
+            accountTransactions = txs,
+            currentAccountBalance = BankingCalculator.accountBalance(acc, txs),
+            periodMode = BankExportPeriodMode.MONTHLY,
+            periodLabel = range.label,
+            filenameSlug = range.slug,
+            startMillis = range.startMillis,
+            endMillis = range.endMillis
+        )
+        assertEquals(0, BigDecimal("15000.00").compareTo(snap.openingBalance))
+        assertEquals(0, BigDecimal("50000.00").compareTo(snap.totalCredits))
+        assertEquals(0, BigDecimal("1200.00").compareTo(snap.totalDebits))
+        assertEquals(0, BigDecimal("63800.00").compareTo(snap.closingBalance))
+        assertEquals(2, snap.rows.size)
+        assertEquals(0, BigDecimal("65000.00").compareTo(snap.rows[0].runningBalance))
+        assertEquals(0, BigDecimal("63800.00").compareTo(snap.rows[1].runningBalance))
+
+        val xlsx = BankStatementExportEngine.generateXLSXData(snap)
+        assertEquals('P'.code.toByte(), xlsx[0])
+        assertEquals('K'.code.toByte(), xlsx[1])
+    }
+
+    @Test
+    fun passiveIncomeExcludesCashInHandAccounts() {
+        val bankAcc = BankAccountEntity(pk = 1L, bankNameSnapshot = "HDFC", nickname = "Savings", isCashInHand = false, accountTypeRaw = BankAccountType.SAVINGS.rawValue)
+        val cashAcc = BankAccountEntity(pk = 2L, bankNameSnapshot = "Wallet", nickname = "Cash", isCashInHand = true, accountTypeRaw = BankAccountType.CASH.rawValue)
+        val validEntry = PassiveIncomeEntryEntity(pk = 10L, incomeSourceRaw = "Bank Interest Income", bankAccountPk = 1L, grossAmount = BigDecimal("500"), netAmount = BigDecimal("500"))
+        val cashEntry = PassiveIncomeEntryEntity(pk = 11L, incomeSourceRaw = "Bank Interest Income", bankAccountPk = 2L, grossAmount = BigDecimal("300"), netAmount = BigDecimal("300"))
+        val fdEntry = PassiveIncomeEntryEntity(pk = 12L, incomeSourceRaw = "FD Interest", linkedFDId = UUID.randomUUID(), grossAmount = BigDecimal("1000"), netAmount = BigDecimal("900"))
+        val state = PortfolioState(bankAccounts = listOf(bankAcc, cashAcc))
+        assertTrue(BankingPortfolioIntegration.isValidBankPassiveIncome(validEntry, state))
+        assertFalse(BankingPortfolioIntegration.isValidBankPassiveIncome(cashEntry, state))
+        assertTrue(BankingPortfolioIntegration.isValidBankPassiveIncome(fdEntry, state))
     }
 }

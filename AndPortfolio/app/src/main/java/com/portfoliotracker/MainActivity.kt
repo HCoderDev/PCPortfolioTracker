@@ -103,6 +103,8 @@ private object Routes {
     const val CATEGORY_DETAIL = "categoryDetail/{pk}"
     const val ASSET_DETAIL = "assetDetail/{pk}"
     const val BANK_ACCOUNT_DETAIL = "bankAccountDetail/{pk}"
+    const val BANK_STATEMENT_IMPORT = "bankStatementImport/{pk}"
+    const val BANK_STATEMENT_EXPORT = "bankStatementExport/{pk}"
     const val FIXED_DEPOSIT_DETAIL = "fixedDepositDetail/{pk}"
     const val CREDIT_CARD_DETAIL = "creditCardDetail/{pk}"
     const val SNAPSHOT_DETAIL = "snapshotDetail/{pk}"
@@ -179,6 +181,7 @@ private fun MainPortfolioScaffold(
     val selectedNavItem = remember(currentRoute) {
         when {
             currentRoute.startsWith(Routes.BANKING) || currentRoute.startsWith("bankAccountDetail") ||
+                currentRoute.startsWith("bankStatementImport") || currentRoute.startsWith("bankStatementExport") ||
                 currentRoute.startsWith("fixedDepositDetail") || currentRoute.startsWith("creditCardDetail") -> NavigationItem.BANKING
             currentRoute.startsWith(Routes.EXPENSES) -> NavigationItem.EXPENSES
             currentRoute.startsWith(Routes.ASSETS) || currentRoute.startsWith("assetDetail") -> NavigationItem.ASSETS
@@ -217,6 +220,8 @@ private fun MainPortfolioScaffold(
             val pk = backStackEntry?.arguments?.getLong("pk") ?: -1L
             state.bankAccountsByPk[pk]?.let { state.displayTitleFor(it) } ?: "Bank Account"
         }
+        currentRoute.startsWith("bankStatementImport") -> "Import Bank Statement"
+        currentRoute.startsWith("bankStatementExport") -> "Export Bank Statement"
         currentRoute.startsWith("fixedDepositDetail") -> {
             val pk = backStackEntry?.arguments?.getLong("pk") ?: -1L
             state.fixedDepositsByPk[pk]?.displayName() ?: "Fixed Deposit"
@@ -450,7 +455,31 @@ private fun MainPortfolioScaffold(
                             state = state,
                             bankingService = vm.bankingService,
                             onOpenFixedDeposit = { fdPk -> navController.navigate("fixedDepositDetail/$fdPk") },
-                            onOpenCreditCard = { ccPk -> navController.navigate("creditCardDetail/$ccPk") }
+                            onOpenCreditCard = { ccPk -> navController.navigate("creditCardDetail/$ccPk") },
+                            onOpenImportStatement = { navController.navigate("bankStatementImport/$pk") },
+                            onOpenExportStatement = { navController.navigate("bankStatementExport/$pk") }
+                        )
+                    }
+                    composable(
+                        route = Routes.BANK_STATEMENT_IMPORT,
+                        arguments = listOf(navArgument("pk") { type = NavType.LongType })
+                    ) { entry ->
+                        val pk = entry.arguments?.getLong("pk") ?: -1L
+                        BankStatementImportScreen(
+                            initialAccountPk = pk.takeIf { it > 0L },
+                            state = state,
+                            bankingService = vm.bankingService,
+                            onDone = { navController.popBackStack() }
+                        )
+                    }
+                    composable(
+                        route = Routes.BANK_STATEMENT_EXPORT,
+                        arguments = listOf(navArgument("pk") { type = NavType.LongType })
+                    ) { entry ->
+                        val pk = entry.arguments?.getLong("pk") ?: -1L
+                        BankStatementExportScreen(
+                            initialAccountPk = pk.takeIf { it > 0L },
+                            state = state
                         )
                     }
                     composable(

@@ -476,7 +476,7 @@ fun CategoryDetailScreen(
                 val activeFds = state.fixedDepositsForAccount(bank.pk).filter { it.status.isOpen }
                 val fdVal = activeFds.sumOf { BankingCalculator.currentFDValue(it, state.interestTransactionsForFD(it.pk)).toDouble() }
                 val fdPrin = activeFds.sumOf { it.principalAmount.toDouble() }
-                val bankInt = state.passiveIncomeEntries.filter { it.bankAccountPk == bank.pk }.sumOf { it.grossAmount.toDouble() }
+                val bankInt = state.passiveIncomeEntries.filter { it.bankAccountPk == bank.pk && BankingPortfolioIntegration.isValidBankPassiveIncome(it, state) }.sumOf { it.grossAmount.toDouble() }
                 invested += bal + fdPrin
                 current += bal + fdVal
                 lifeDiv += bankInt

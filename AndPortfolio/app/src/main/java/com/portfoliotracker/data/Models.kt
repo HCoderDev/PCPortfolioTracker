@@ -193,8 +193,21 @@ enum class LedgerEntrySide(val rawValue: String, val signMultiplier: BigDecimal)
 enum class BankTransactionType(val rawValue: String, val defaultSide: LedgerEntrySide) {
     OPENING_BALANCE("Opening Balance", LedgerEntrySide.CREDIT),
     DEPOSIT("Deposit", LedgerEntrySide.CREDIT),
+    SALARY_CREDIT("Salary / Income Credit", LedgerEntrySide.CREDIT),
+    DIVIDEND_CREDIT("Dividend / Payout Credit", LedgerEntrySide.CREDIT),
+    REFUND_CASHBACK("Refund / Cashback", LedgerEntrySide.CREDIT),
+    REIMBURSEMENT("Reimbursement", LedgerEntrySide.CREDIT),
+    RENTAL_INCOME("Rental / Side Income", LedgerEntrySide.CREDIT),
+    LOAN_PROCEEDS("Loan / Borrowed Credit", LedgerEntrySide.CREDIT),
     WITHDRAWAL("Withdrawal", LedgerEntrySide.DEBIT),
+    UPI_TRANSFER("UPI / Online Transfer Out", LedgerEntrySide.DEBIT),
+    BILL_UTILITY_PAYMENT("Bill / Utility Payment", LedgerEntrySide.DEBIT),
     CASH_SPEND("Cash Spend", LedgerEntrySide.DEBIT),
+    ATM_CASH_WITHDRAWAL("ATM / Branch Cash Withdrawal", LedgerEntrySide.DEBIT),
+    EMI_LOAN_PAYMENT("EMI / Loan Repayment", LedgerEntrySide.DEBIT),
+    SUBSCRIPTION_PAYMENT("Subscription / Auto-Debit", LedgerEntrySide.DEBIT),
+    INSURANCE_PREMIUM("Insurance Premium", LedgerEntrySide.DEBIT),
+    TAX_PAYMENT("Tax / Advance Tax", LedgerEntrySide.DEBIT),
     INTEREST_CREDIT("Interest Credit", LedgerEntrySide.CREDIT),
     BANK_TRANSFER_IN("Bank Transfer In", LedgerEntrySide.CREDIT),
     BANK_TRANSFER_OUT("Bank Transfer Out", LedgerEntrySide.DEBIT),
@@ -213,11 +226,28 @@ enum class BankTransactionType(val rawValue: String, val defaultSide: LedgerEntr
     val isInterestIncome: Boolean get() = this == INTEREST_CREDIT || this == FD_INTEREST_PAYOUT
     val isInvestmentFlow: Boolean get() = this == INVESTMENT_OUTFLOW || this == INVESTMENT_REDEMPTION
     val canLinkAsExpense: Boolean
-        get() = this == WITHDRAWAL || this == CASH_SPEND || this == BANK_CHARGES || this == ADJUSTMENT
+        get() = this == WITHDRAWAL || this == UPI_TRANSFER || this == BILL_UTILITY_PAYMENT ||
+            this == CASH_SPEND || this == EMI_LOAN_PAYMENT || this == SUBSCRIPTION_PAYMENT ||
+            this == INSURANCE_PREMIUM || this == TAX_PAYMENT || this == BANK_CHARGES ||
+            this == ADJUSTMENT
 
     companion object {
         fun fromRaw(raw: String?): BankTransactionType =
             values().firstOrNull { it.rawValue == raw } ?: DEPOSIT
+
+        fun manualCreditTypes(forCashAccount: Boolean): List<BankTransactionType> =
+            if (forCashAccount) {
+                listOf(DEPOSIT, SALARY_CREDIT, REFUND_CASHBACK, REIMBURSEMENT, RENTAL_INCOME, LOAN_PROCEEDS)
+            } else {
+                listOf(DEPOSIT, SALARY_CREDIT, INTEREST_CREDIT, DIVIDEND_CREDIT, REFUND_CASHBACK, REIMBURSEMENT, RENTAL_INCOME, LOAN_PROCEEDS, INVESTMENT_REDEMPTION)
+            }
+
+        fun manualDebitTypes(forCashAccount: Boolean): List<BankTransactionType> =
+            if (forCashAccount) {
+                listOf(CASH_SPEND, WITHDRAWAL, UPI_TRANSFER, BILL_UTILITY_PAYMENT, EMI_LOAN_PAYMENT, SUBSCRIPTION_PAYMENT, BANK_CHARGES)
+            } else {
+                listOf(WITHDRAWAL, UPI_TRANSFER, BILL_UTILITY_PAYMENT, ATM_CASH_WITHDRAWAL, CASH_SPEND, EMI_LOAN_PAYMENT, SUBSCRIPTION_PAYMENT, INSURANCE_PREMIUM, TAX_PAYMENT, TDS_DEDUCTION, BANK_CHARGES, INVESTMENT_OUTFLOW)
+            }
     }
 }
 

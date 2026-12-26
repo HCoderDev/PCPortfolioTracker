@@ -8,7 +8,7 @@ from app.repositories.broker_repository import BrokerRepository
 from app.repositories.banking_repository import PassiveIncomeEntryRepository
 from app.repositories.user_repository import UserRepository
 from app.services.portfolio_service import PortfolioService
-from app.services.banking_service import BankingCalculator
+from app.services.banking_service import BankingCalculator, BankingPortfolioIntegration
 from app.utils.date_utils import parse_iso_date
 
 passive_income_bp = Blueprint('passive_income', __name__)
@@ -223,6 +223,10 @@ def index():
     for tx in all_txs:
         cat = cat_by_name.get(tx.get('category_name')) or (cat_map.get(tx.get('category_id')) if tx.get('category_id') else None)
         asset = asset_map.get(tx['asset_id'])
+        if asset and asset.get('holding_type') == 'bankBalance':
+            raw_u = (tx.get('raw_type') or tx.get('type') or '').upper()
+            if 'INTEREST' not in raw_u:
+                continue
         pre_active = active_types_by_cat.get(cat['id']) if cat else None
         if not is_passive_income_tx(tx, cat, precomputed_active=pre_active):
             continue
@@ -273,8 +277,8 @@ def index():
             'is_banking': False,
         })
 
-    # Include Banking Module PassiveIncomeEntry (Savings Interest + FD Interest)
-    bank_pi_entries = PassiveIncomeEntryRepository.get_all()
+    # Include Banking Module PassiveIncomeEntry (Savings Interest + FD Interest only)
+    bank_pi_entries = BankingPortfolioIntegration.filter_valid_passive_income(PassiveIncomeEntryRepository.get_all())
     bank_pi_total = 0.0
     for entry in bank_pi_entries:
         c_dt = entry.get('credit_date')

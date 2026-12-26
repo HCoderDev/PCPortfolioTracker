@@ -1,0 +1,269 @@
+{% extends "base.html" %}
+{% block title %}Export Statement — {{ account.display_title }}{% endblock %}
+{% block header_title %}Export Bank Statement (.xlsx){% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+    {% include "banking/_subnav.html" %}
+
+    <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+            <a href="{{ url_for('banking.account_detail', acc_id=account.id) }}" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold">&larr; Back to Account</a>
+            <div>
+                <h2 class="text-xl font-extrabold text-white">{{ account.display_title }}</h2>
+                <p class="text-xs text-slate-400">Export formatted XLSX (Transactions + Summary &amp; Totals) with LLM comparison prompt</p>
+            </div>
+        </div>
+        <select onchange="if(this.value) window.location='/banking/accounts/' + this.value + '/export';" class="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white font-semibold">
+            {% for a in accounts %}
+            <option value="{{ a.id }}" {% if a.id == account.id %}selected{% endif %}>{{ a.display_title }}</option>
+            {% endfor %}
+        </select>
+    </div>
+
+    <!-- Period Selection Card -->
+    <div class="apple-card p-6 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="inline-flex bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs">
+                <button type="button" onclick="setExpMode('monthly')" id="exp-btn-monthly" class="px-3.5 py-1.5 rounded-lg font-bold bg-indigo-600 text-white">Monthly</button>
+                <button type="button" onclick="setExpMode('yearly')" id="exp-btn-yearly" class="px-3.5 py-1.5 rounded-lg font-semibold text-slate-400 hover:text-white">Year</button>
+                <button type="button" onclick="setExpMode('custom')" id="exp-btn-custom" class="px-3.5 py-1.5 rounded-lg font-semibold text-slate-400 hover:text-white">Custom Period</button>
+            </div>
+
+            <div class="flex flex-wrap gap-1.5 text-[11px]">
+                <button type="button" onclick="applyExpPreset('thisMonth')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold">This Month</button>
+                <button type="button" onclick="applyExpPreset('lastMonth')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold">Last Month</button>
+                <button type="button" onclick="applyExpPreset('curFy')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold">Current FY</button>
+                <button type="button" onclick="applyExpPreset('prevFy')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold">Previous FY</button>
+                <button type="button" onclick="applyExpPreset('last30d')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold">Last 30d</button>
+                <button type="button" onclick="applyExpPreset('allHistory')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold">All History</button>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs pt-2 border-t border-slate-800/70">
+            <div id="exp_year_wrap">
+                <label class="block text-slate-400 font-semibold mb-1">Year</label>
+                <select id="exp_year" onchange="refreshExportPreview()" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white">
+                    {% for y in years %}
+                    <option value="{{ y }}" {% if y == current_year %}selected{% endif %}>{{ y }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div id="exp_month_wrap">
+                <label class="block text-slate-400 font-semibold mb-1">Month</label>
+                <select id="exp_month" onchange="refreshExportPreview()" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white">
+                    {% for m, name in [(1,'January'),(2,'February'),(3,'March'),(4,'April'),(5,'May'),(6,'June'),(7,'July'),(8,'August'),(9,'September'),(10,'October'),(11,'November'),(12,'December')] %}
+                    <option value="{{ m }}" {% if m == current_month %}selected{% endif %}>{{ name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div id="exp_basis_wrap" class="hidden">
+                <label class="block text-slate-400 font-semibold mb-1">Year Basis</label>
+                <select id="exp_basis" onchange="refreshExportPreview()" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white">
+                    <option value="fy">Financial Year (Apr–Mar)</option>
+                    <option value="cy">Calendar Year (Jan–Dec)</option>
+                </select>
+            </div>
+            <div id="exp_custom_start_wrap" class="hidden">
+                <label class="block text-slate-400 font-semibold mb-1">Start Date</label>
+                <input type="date" id="exp_start" value="{{ earliest_date }}" onchange="refreshExportPreview()" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white">
+            </div>
+            <div id="exp_custom_end_wrap" class="hidden">
+                <label class="block text-slate-400 font-semibold mb-1">End Date</label>
+                <input type="date" id="exp_end" value="{{ today_date }}" onchange="refreshExportPreview()" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white">
+            </div>
+        </div>
+    </div>
+
+    <!-- Reconciliation Summary & Download Actions -->
+    <div class="apple-card p-6 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+                <p id="exp_period_label" class="text-sm font-bold text-white">{{ initial_snapshot.period_label }}</p>
+                <p id="exp_filename_label" class="text-[11px] font-mono text-slate-400">{{ initial_filename }}</p>
+            </div>
+            <a id="btn_download_xlsx" href="{{ url_for('banking.export_statement_download', acc_id=account.id, mode='monthly', year=current_year, month=current_month) }}" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-lg shadow-emerald-600/25 flex items-center gap-2">
+                <i class="fa-solid fa-file-excel"></i><span>Download Statement (.xlsx)</span>
+            </a>
+        </div>
+
+        <div class="grid grid-cols-2 md:grid-cols-5 gap-3 text-xs">
+            <div class="p-3 rounded-2xl bg-slate-900/70 border border-slate-800">
+                <p class="text-slate-400">Entries</p>
+                <p id="sum_entries" class="text-lg font-extrabold text-white font-mono mt-0.5">{{ initial_snapshot.transaction_count }}</p>
+            </div>
+            <div class="p-3 rounded-2xl bg-slate-900/70 border border-slate-800">
+                <p class="text-slate-400">Period Opening</p>
+                <p id="sum_opening" class="text-lg font-extrabold text-slate-200 font-mono mt-0.5">₹{{ "{:,.2f}".format(initial_snapshot.opening_balance) }}</p>
+            </div>
+            <div class="p-3 rounded-2xl bg-slate-900/70 border border-slate-800">
+                <p class="text-slate-400">Total Credits</p>
+                <p id="sum_credits" class="text-lg font-extrabold text-emerald-400 font-mono mt-0.5">+₹{{ "{:,.2f}".format(initial_snapshot.total_credits) }}</p>
+            </div>
+            <div class="p-3 rounded-2xl bg-slate-900/70 border border-slate-800">
+                <p class="text-slate-400">Total Debits</p>
+                <p id="sum_debits" class="text-lg font-extrabold text-rose-400 font-mono mt-0.5">-₹{{ "{:,.2f}".format(initial_snapshot.total_debits) }}</p>
+            </div>
+            <div class="p-3 rounded-2xl bg-slate-900/70 border border-slate-800">
+                <p class="text-slate-400">Period Closing</p>
+                <p id="sum_closing" class="text-lg font-extrabold text-indigo-300 font-mono mt-0.5">₹{{ "{:,.2f}".format(initial_snapshot.closing_balance) }}</p>
+            </div>
+        </div>
+        <p id="sum_implicit_note" class="{% if initial_snapshot.implicit_opening_in_period == 0 %}hidden{% endif %} text-[11px] text-amber-300">
+            Includes account opening balance (₹{{ "{:,.2f}".format(initial_snapshot.implicit_opening_in_period) }}) entered within this period.
+        </p>
+    </div>
+
+    <!-- LLM Comparison Prompt -->
+    <div class="apple-card p-6 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+                <h3 class="text-sm font-bold text-white flex items-center gap-2"><i class="fa-solid fa-robot text-sky-400"></i><span>LLM Statement Comparison Prompt</span></h3>
+                <p class="text-xs text-slate-400">Attach both your exported .xlsx and official bank statement to find missing/mismatched entries &amp; get ready-to-import CSV.</p>
+            </div>
+            <div class="flex gap-2 text-xs">
+                <button type="button" onclick="copyExpPrompt()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold"><i class="fa-solid fa-copy mr-1"></i>Copy LLM Comparison Prompt</button>
+                <button type="button" onclick="document.getElementById('exp_prompt_box').classList.toggle('hidden')" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold">Preview</button>
+            </div>
+        </div>
+        <p id="exp_prompt_copied" class="hidden text-xs font-bold text-emerald-400">Comparison prompt copied!</p>
+        <textarea id="exp_prompt_box" rows="10" readonly class="hidden w-full px-3 py-2.5 rounded-2xl bg-slate-950 border border-slate-800 text-[11px] font-mono text-slate-300">{{ initial_prompt }}</textarea>
+    </div>
+
+    <!-- Statement Preview (First 40) -->
+    <div class="apple-card p-6 space-y-3">
+        <h3 class="text-sm font-bold text-white">Statement Preview (First 40 Transactions)</h3>
+        <div class="overflow-x-auto border border-slate-800 rounded-2xl">
+            <table class="w-full text-left text-xs border-collapse">
+                <thead class="bg-slate-950 text-[10px] uppercase text-slate-400 border-b border-slate-800">
+                    <tr>
+                        <th class="p-2.5">Date</th>
+                        <th class="p-2.5">Type</th>
+                        <th class="p-2.5">Description</th>
+                        <th class="p-2.5 text-right">Amount</th>
+                        <th class="p-2.5 text-right">Running Balance</th>
+                    </tr>
+                </thead>
+                <tbody id="exp_preview_tbody" class="divide-y divide-slate-800/70">
+                    {% for r in initial_snapshot.rows[:40] %}
+                    <tr>
+                        <td class="p-2.5 font-mono text-slate-300 whitespace-nowrap">{{ r.date_display }}</td>
+                        <td class="p-2.5"><span class="px-2 py-0.5 rounded font-semibold {{ 'bg-emerald-500/15 text-emerald-400' if r.entry_side=='Credit' else 'bg-rose-500/15 text-rose-400' }}">{{ r.transaction_type }}</span></td>
+                        <td class="p-2.5 text-white">{{ r.description }}{% if r.reference_number %} <span class="text-[10px] text-slate-400 font-mono">({{ r.reference_number }})</span>{% endif %}</td>
+                        <td class="p-2.5 text-right font-mono font-bold {{ 'text-emerald-400' if r.entry_side=='Credit' else 'text-rose-400' }}">{{ '+' if r.entry_side=='Credit' else '-' }}₹{{ "{:,.2f}".format(r.amount) }}</td>
+                        <td class="p-2.5 text-right font-mono text-slate-200">₹{{ "{:,.2f}".format(r.running_balance) }}</td>
+                    </tr>
+                    {% else %}
+                    <tr><td colspan="5" class="p-6 text-center text-slate-500">No transactions in this period.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const EXP_ACC_ID = {{ account.id }};
+const EARLIEST_DATE = {{ earliest_date | tojson }};
+let _expMode = 'monthly';
+
+function setExpMode(m) {
+    _expMode = m;
+    ['monthly', 'yearly', 'custom'].forEach(k => {
+        document.getElementById('exp-btn-' + k).className = k === m
+            ? 'px-3.5 py-1.5 rounded-lg font-bold bg-indigo-600 text-white'
+            : 'px-3.5 py-1.5 rounded-lg font-semibold text-slate-400 hover:text-white';
+    });
+    document.getElementById('exp_year_wrap').classList.toggle('hidden', m === 'custom');
+    document.getElementById('exp_month_wrap').classList.toggle('hidden', m !== 'monthly');
+    document.getElementById('exp_basis_wrap').classList.toggle('hidden', m !== 'yearly');
+    document.getElementById('exp_custom_start_wrap').classList.toggle('hidden', m !== 'custom');
+    document.getElementById('exp_custom_end_wrap').classList.toggle('hidden', m !== 'custom');
+    refreshExportPreview();
+}
+
+function isoLoc(d) { return new Date(d.getTime() - d.getTimezoneOffset()*60000).toISOString().slice(0,10); }
+
+function applyExpPreset(key) {
+    const now = new Date();
+    if (key === 'thisMonth') {
+        document.getElementById('exp_year').value = now.getFullYear();
+        document.getElementById('exp_month').value = now.getMonth() + 1;
+        setExpMode('monthly');
+    } else if (key === 'lastMonth') {
+        const d = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+        document.getElementById('exp_year').value = d.getFullYear();
+        document.getElementById('exp_month').value = d.getMonth() + 1;
+        setExpMode('monthly');
+    } else if (key === 'curFy' || key === 'prevFy') {
+        const fy = (now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1) - (key === 'prevFy' ? 1 : 0);
+        document.getElementById('exp_basis').value = 'fy';
+        document.getElementById('exp_year').value = fy;
+        setExpMode('yearly');
+    } else if (key === 'last30d') {
+        const f = new Date(now.getTime() - 30*86400000);
+        document.getElementById('exp_start').value = isoLoc(f);
+        document.getElementById('exp_end').value = isoLoc(now);
+        setExpMode('custom');
+    } else if (key === 'allHistory') {
+        document.getElementById('exp_start').value = EARLIEST_DATE;
+        document.getElementById('exp_end').value = isoLoc(now);
+        setExpMode('custom');
+    }
+}
+
+async function refreshExportPreview() {
+    const params = {
+        mode: _expMode,
+        year: document.getElementById('exp_year').value,
+        month: document.getElementById('exp_month').value,
+        yearly_basis: document.getElementById('exp_basis').value,
+        start_date: document.getElementById('exp_start').value,
+        end_date: document.getElementById('exp_end').value,
+    };
+    const qs = new URLSearchParams(params).toString();
+    document.getElementById('btn_download_xlsx').href = `/banking/accounts/${EXP_ACC_ID}/export/download?` + qs;
+
+    const res = await fetch(`/banking/accounts/${EXP_ACC_ID}/export/preview`, {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(params)
+    });
+    const d = await res.json();
+    if (!d.success) return;
+    const s = d.snapshot;
+    document.getElementById('exp_period_label').textContent = s.period_label;
+    document.getElementById('exp_filename_label').textContent = d.filename;
+    document.getElementById('exp_prompt_box').value = d.prompt;
+    const fmt = v => Number(v||0).toLocaleString('en-IN',{minimumFractionDigits:2, maximumFractionDigits:2});
+    document.getElementById('sum_entries').textContent = s.transaction_count;
+    document.getElementById('sum_opening').textContent = '₹' + fmt(s.opening_balance);
+    document.getElementById('sum_credits').textContent = '+₹' + fmt(s.total_credits);
+    document.getElementById('sum_debits').textContent = '-₹' + fmt(s.total_debits);
+    document.getElementById('sum_closing').textContent = '₹' + fmt(s.closing_balance);
+
+    const impNote = document.getElementById('sum_implicit_note');
+    if (Math.abs(s.implicit_opening_in_period || 0) > 1e-6) {
+        impNote.textContent = `Includes account opening balance (₹${fmt(s.implicit_opening_in_period)}) entered within this period.`;
+        impNote.classList.remove('hidden');
+    } else impNote.classList.add('hidden');
+
+    const tbody = document.getElementById('exp_preview_tbody');
+    const rows = (s.rows || []).slice(0, 40);
+    tbody.innerHTML = rows.length ? rows.map(r => `<tr>
+        <td class="p-2.5 font-mono text-slate-300 whitespace-nowrap">${r.date_display}</td>
+        <td class="p-2.5"><span class="px-2 py-0.5 rounded font-semibold ${r.entry_side==='Credit'?'bg-emerald-500/15 text-emerald-400':'bg-rose-500/15 text-rose-400'}">${r.transaction_type}</span></td>
+        <td class="p-2.5 text-white">${r.description}${r.reference_number ? ` <span class="text-[10px] text-slate-400 font-mono">(${r.reference_number})</span>` : ''}</td>
+        <td class="p-2.5 text-right font-mono font-bold ${r.entry_side==='Credit'?'text-emerald-400':'text-rose-400'}">${r.entry_side==='Credit'?'+':'-'}₹${fmt(r.amount)}</td>
+        <td class="p-2.5 text-right font-mono text-slate-200">₹${fmt(r.running_balance)}</td>
+    </tr>`).join('') : '<tr><td colspan="5" class="p-6 text-center text-slate-500">No transactions in this period.</td></tr>';
+}
+
+function copyExpPrompt() {
+    navigator.clipboard.writeText(document.getElementById('exp_prompt_box').value);
+    const m = document.getElementById('exp_prompt_copied');
+    m.classList.remove('hidden');
+    setTimeout(() => m.classList.add('hidden'), 1800);
+}
+</script>
+{% endblock %}

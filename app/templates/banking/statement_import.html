@@ -1,0 +1,497 @@
+{% extends "base.html" %}
+{% block title %}Import Statement — {{ account.display_title }}{% endblock %}
+{% block header_title %}Bank Statement Import Wizard{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+    {% include "banking/_subnav.html" %}
+
+    <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+            <a href="{{ url_for('banking.account_detail', acc_id=account.id) }}" class="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold">&larr; Back to Account</a>
+            <div>
+                <h2 class="text-xl font-extrabold text-white">{{ account.display_title }}</h2>
+                <p class="text-xs text-slate-400">Import Excel/CSV statement with LLM normalization, multi-pass deduplication, &amp; Undo support</p>
+            </div>
+        </div>
+        <select onchange="if(this.value) window.location='/banking/accounts/' + this.value + '/import';" class="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white font-semibold">
+            {% for a in accounts %}
+            <option value="{{ a.id }}" {% if a.id == account.id %}selected{% endif %}>{{ a.display_title }}</option>
+            {% endfor %}
+        </select>
+    </div>
+
+    <!-- Stepper Navigation -->
+    <div class="apple-card p-3 flex items-center justify-between gap-2 text-xs font-bold">
+        <button type="button" onclick="setStep(1)" id="step-pill-1" class="flex-1 py-2 rounded-xl bg-indigo-600 text-white transition">1. Prompt &amp; File</button>
+        <button type="button" onclick="setStep(2)" id="step-pill-2" class="flex-1 py-2 rounded-xl bg-slate-900 text-slate-400 transition">2. Columns &amp; Types</button>
+        <button type="button" onclick="setStep(3)" id="step-pill-3" class="flex-1 py-2 rounded-xl bg-slate-900 text-slate-400 transition">3. Review &amp; Import</button>
+    </div>
+
+    <!-- STEP 1: LLM PROMPT + FILE UPLOAD -->
+    <div id="step-1" class="space-y-6">
+        <!-- LLM Statement Prompt Generator -->
+        <div class="apple-card p-6 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                    <h3 class="text-sm font-bold text-white flex items-center gap-2"><i class="fa-solid fa-wand-magic-sparkles text-indigo-400"></i><span>Step 1A: Copy LLM Bank Statement Prompt</span></h3>
+                    <p class="text-xs text-slate-400 mt-0.5">Paste your bank PDF/email/CSV statement with this prompt into ChatGPT / Claude / Gemini to get a ready-to-import CSV.</p>
+                </div>
+                <div class="flex flex-wrap gap-1.5 text-[11px]">
+                    <button type="button" onclick="applyPromptPreset('thisMonth')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold">This Month</button>
+                    <button type="button" onclick="applyPromptPreset('lastMonth')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold">Last Month</button>
+                    <button type="button" onclick="applyPromptPreset('last3m')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold">Last 3 Months</button>
+                    <button type="button" onclick="applyPromptPreset('curFy')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold">Current FY</button>
+                </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end text-xs">
+                <div>
+                    <label class="block text-slate-400 font-semibold mb-1">From Date</label>
+                    <input type="date" id="prompt_from" value="{{ default_from }}" onchange="refreshLlmPrompt()" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white">
+                </div>
+                <div>
+                    <label class="block text-slate-400 font-semibold mb-1">To Date</label>
+                    <input type="date" id="prompt_to" value="{{ default_to }}" onchange="refreshLlmPrompt()" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white">
+                </div>
+                <div class="flex gap-2">
+                    <button type="button" onclick="copyLlmPrompt()" class="flex-1 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold transition"><i class="fa-solid fa-copy mr-1"></i>Copy Prompt</button>
+                    <button type="button" onclick="document.getElementById('llm_prompt_box').classList.toggle('hidden')" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-semibold">Preview</button>
+                </div>
+            </div>
+            <p id="prompt_copied_msg" class="hidden text-xs font-bold text-emerald-400">Prompt copied to clipboard!</p>
+            <textarea id="llm_prompt_box" rows="10" readonly class="hidden w-full px-3 py-2.5 rounded-2xl bg-slate-950 border border-slate-800 text-[11px] font-mono text-slate-300">{{ initial_prompt }}</textarea>
+        </div>
+
+        <!-- Upload CSV / Excel -->
+        <div class="apple-card p-6 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                    <h3 class="text-sm font-bold text-white flex items-center gap-2"><i class="fa-solid fa-file-csv text-emerald-400"></i><span>Step 1B: Upload Excel (.xlsx / .xls) or CSV / TXT Statement</span></h3>
+                    <p class="text-xs text-slate-400 mt-0.5">Supports multi-sheet Excel workbooks and raw bank exports.</p>
+                </div>
+                <a href="{{ url_for('banking.import_sample_csv', acc_id=account.id) }}" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-sky-300 text-xs font-semibold"><i class="fa-solid fa-download mr-1"></i>Sample CSV</a>
+            </div>
+            <div class="flex flex-wrap items-center gap-3">
+                <input type="file" id="stmt_file_input" accept=".csv,.txt,.xlsx,.xls" onchange="uploadStatementFile()" class="text-xs text-slate-300 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-indigo-600 file:text-white hover:file:bg-indigo-500">
+                <div id="sheet_wrap" class="hidden flex items-center gap-2 text-xs">
+                    <label class="text-slate-400 font-semibold">Worksheet:</label>
+                    <select id="sheet_select" onchange="uploadStatementFile(this.value)" class="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-white"></select>
+                </div>
+                <div id="offset_wrap" class="hidden flex items-center gap-2 text-xs">
+                    <label class="text-slate-400 font-semibold">Header Row (0-idx):</label>
+                    <input type="number" id="header_offset_input" min="0" value="0" onchange="recomputeParsedRows()" class="w-20 px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-white font-mono">
+                </div>
+            </div>
+            <p id="parse_err_msg" class="hidden text-xs font-bold text-rose-400"></p>
+            <div id="raw_preview_wrap" class="hidden space-y-2">
+                <div class="flex items-center justify-between">
+                    <span id="raw_preview_label" class="text-xs font-semibold text-slate-400"></span>
+                    <button type="button" onclick="setStep(2)" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold">Next: Columns &amp; Types &rarr;</button>
+                </div>
+                <div class="overflow-x-auto max-h-64 border border-slate-800 rounded-2xl">
+                    <table id="raw_preview_table" class="w-full text-left text-[11px] font-mono"></table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- STEP 2: COLUMN MAPPING & TYPE OVERRIDES -->
+    <div id="step-2" class="hidden space-y-6">
+        <div class="apple-card p-6 space-y-4">
+            <h3 class="text-sm font-bold text-white">Column Mapping</h3>
+            <div id="col_mapping_list" class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs"></div>
+        </div>
+
+        <div class="apple-card p-6 space-y-4">
+            <h3 class="text-sm font-bold text-white">Transaction Type Mapping</h3>
+            <p class="text-xs text-slate-400">Review raw type strings found in your file and override if needed.</p>
+            <div id="type_override_list" class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs"></div>
+        </div>
+
+        <div class="flex justify-between">
+            <button type="button" onclick="setStep(1)" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-200 text-xs font-semibold">&larr; Back</button>
+            <button type="button" onclick="recomputeParsedRows().then(() => setStep(3))" class="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold">Next: Deduplicate &amp; Review &rarr;</button>
+        </div>
+    </div>
+
+    <!-- STEP 3: DEDUPLICATE & IMPORT -->
+    <div id="step-3" class="hidden space-y-6">
+        <div class="apple-card p-5 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <div class="flex flex-wrap gap-2 text-xs font-bold">
+                    <span id="badge_new_count" class="px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-400">0 New</span>
+                    <span id="badge_dup_count" class="px-3 py-1 rounded-full bg-amber-500/15 text-amber-400">0 Duplicates</span>
+                    <span id="badge_inv_count" class="px-3 py-1 rounded-full bg-rose-500/15 text-rose-400">0 Invalid</span>
+                </div>
+                <div class="flex flex-wrap gap-2 text-xs">
+                    <button type="button" onclick="selectAllNewRows()" class="px-3 py-1.5 rounded-xl bg-emerald-600/20 text-emerald-300 font-semibold">Select All New</button>
+                    <button type="button" onclick="deselectDuplicates()" class="px-3 py-1.5 rounded-xl bg-amber-600/20 text-amber-300 font-semibold">Deselect Duplicates</button>
+                    <button type="button" onclick="deselectAllRows()" class="px-3 py-1.5 rounded-xl bg-slate-800 text-slate-300 font-semibold">Deselect All</button>
+                </div>
+            </div>
+
+            <div class="overflow-x-auto max-h-[460px] border border-slate-800 rounded-2xl">
+                <table class="w-full text-left text-xs border-collapse">
+                    <thead class="sticky top-0 bg-slate-950 text-[10px] uppercase text-slate-400 border-b border-slate-800">
+                        <tr>
+                            <th class="p-2.5">Pick</th>
+                            <th class="p-2.5">Row</th>
+                            <th class="p-2.5">Date</th>
+                            <th class="p-2.5">Type &amp; Direction</th>
+                            <th class="p-2.5 text-right">Amount</th>
+                            <th class="p-2.5">Description &amp; Ref</th>
+                            <th class="p-2.5">Status</th>
+                            <th class="p-2.5 text-right">Edit</th>
+                        </tr>
+                    </thead>
+                    <tbody id="review_tbody" class="divide-y divide-slate-800/70"></tbody>
+                </table>
+            </div>
+
+            <div class="flex justify-between pt-2">
+                <button type="button" onclick="setStep(2)" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-200 text-xs font-semibold">&larr; Back</button>
+                <button type="button" onclick="openImportConfirmModal()" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-lg shadow-emerald-600/25">Review &amp; Import Selected</button>
+            </div>
+        </div>
+
+        <!-- Post-Import Report & Undo Banner -->
+        <div id="import_result_card" class="hidden apple-card p-6 border border-emerald-500/40 bg-emerald-950/20 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                    <h4 class="font-bold text-base text-emerald-300"><i class="fa-solid fa-circle-check mr-2"></i>Import Complete</h4>
+                    <p id="import_result_summary" class="text-xs text-slate-300 mt-1"></p>
+                </div>
+                <div class="flex gap-2">
+                    <button type="button" onclick="undoLastImport()" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold"><i class="fa-solid fa-rotate-left mr-1"></i>Undo Import</button>
+                    <a href="{{ url_for('banking.account_detail', acc_id=account.id) }}" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold">View Ledger &rarr;</a>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Edit Parsed Row Modal -->
+<div id="editParsedRowModal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 p-4">
+    <div class="apple-card w-full max-w-md p-6 space-y-3 border border-slate-700 text-xs">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+            <h3 class="font-bold text-base text-white">Edit Import Row</h3>
+            <button type="button" onclick="document.getElementById('editParsedRowModal').classList.add('hidden')" class="text-slate-400 hover:text-white">&times;</button>
+        </div>
+        <input type="hidden" id="epr_idx">
+        <div class="grid grid-cols-2 gap-3">
+            <div><label class="block text-slate-400 mb-1">Date</label><input type="date" id="epr_date" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white"></div>
+            <div><label class="block text-slate-400 mb-1">Direction</label><select id="epr_side" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white"><option value="Credit">Credit</option><option value="Debit">Debit</option></select></div>
+        </div>
+        <div><label class="block text-slate-400 mb-1">Type</label><select id="epr_type" onchange="onEditParsedRowTypeChange()" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white">{% for tt in all_tx_types %}<option value="{{ tt }}">{{ tt }}</option>{% endfor %}</select></div>
+        <div class="grid grid-cols-2 gap-3">
+            <div><label class="block text-slate-400 mb-1">Amount (₹)</label><input type="number" step="0.01" id="epr_amt" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white font-mono"></div>
+            <div><label class="block text-slate-400 mb-1">TDS (₹)</label><input type="number" step="0.01" id="epr_tds" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white font-mono"></div>
+        </div>
+        <div><label class="block text-slate-400 mb-1">Description</label><input type="text" id="epr_desc" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white"></div>
+        <div><label class="block text-slate-400 mb-1">Reference / UTR</label><input type="text" id="epr_ref" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white"></div>
+        <div><label class="block text-slate-400 mb-1">Notes</label><input type="text" id="epr_notes" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white"></div>
+        <div class="flex justify-end gap-2 pt-2">
+            <button type="button" onclick="document.getElementById('editParsedRowModal').classList.add('hidden')" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 font-semibold">Cancel</button>
+            <button type="button" onclick="applyEditParsedRow()" class="px-4 py-2 rounded-xl bg-indigo-600 text-white font-bold">Apply &amp; Re-Check</button>
+        </div>
+    </div>
+</div>
+
+<!-- Confirm Import Modal -->
+<div id="confirmImportModal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 p-4">
+    <div class="apple-card w-full max-w-md p-6 space-y-4 border border-slate-700 text-xs">
+        <h3 class="font-bold text-base text-white">Confirm Statement Import</h3>
+        <div id="confirm_import_summary" class="space-y-1.5 text-slate-300"></div>
+        <p id="confirm_dup_warning" class="hidden text-amber-300 font-bold bg-amber-500/10 border border-amber-500/30 rounded-xl p-2.5"></p>
+        <div class="flex justify-end gap-2 pt-2">
+            <button type="button" onclick="document.getElementById('confirmImportModal').classList.add('hidden')" class="px-4 py-2 rounded-xl bg-slate-800 text-slate-300 font-semibold">Cancel</button>
+            <button type="button" onclick="executeFinalImport()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold">Confirm Import</button>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const IMPORT_FIELDS = {{ import_fields | tojson }};
+const ALL_TX_TYPES = {{ all_tx_types | tojson }};
+const IMP_DEFAULT_DEBITS = new Set({{ default_debit_types | tojson }});
+const ACC_ID = {{ account.id }};
+
+let _grid = [];
+let _colMap = {};
+let _typeOverrides = {};
+let _parsedRows = [];
+let _uniqueRawTypes = [];
+let _lastInsertedIds = [];
+
+function setStep(s) {
+    [1, 2, 3].forEach(i => {
+        document.getElementById('step-' + i).classList.toggle('hidden', i !== s);
+        const p = document.getElementById('step-pill-' + i);
+        p.className = i === s
+            ? 'flex-1 py-2 rounded-xl bg-indigo-600 text-white transition'
+            : 'flex-1 py-2 rounded-xl bg-slate-900 text-slate-400 transition';
+    });
+}
+
+function isoDateLocal(d) {
+    const off = d.getTimezoneOffset();
+    return new Date(d.getTime() - off * 60000).toISOString().slice(0, 10);
+}
+
+function applyPromptPreset(key) {
+    const now = new Date();
+    let f = new Date(now), t = new Date(now);
+    if (key === 'thisMonth') { f = new Date(now.getFullYear(), now.getMonth(), 1); }
+    else if (key === 'lastMonth') { f = new Date(now.getFullYear(), now.getMonth() - 1, 1); t = new Date(now.getFullYear(), now.getMonth(), 0); }
+    else if (key === 'last3m') { f = new Date(now.getFullYear(), now.getMonth() - 3, now.getDate()); }
+    else if (key === 'curFy') { const fyYr = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1; f = new Date(fyYr, 3, 1); }
+    document.getElementById('prompt_from').value = isoDateLocal(f);
+    document.getElementById('prompt_to').value = isoDateLocal(t);
+    refreshLlmPrompt();
+}
+
+async function refreshLlmPrompt() {
+    const res = await fetch(`/banking/accounts/${ACC_ID}/import/prompt`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+            from_date: document.getElementById('prompt_from').value,
+            to_date: document.getElementById('prompt_to').value
+        })
+    });
+    const d = await res.json();
+    if (d.success) document.getElementById('llm_prompt_box').value = d.prompt;
+}
+
+function copyLlmPrompt() {
+    navigator.clipboard.writeText(document.getElementById('llm_prompt_box').value);
+    const m = document.getElementById('prompt_copied_msg');
+    m.classList.remove('hidden');
+    setTimeout(() => m.classList.add('hidden'), 1800);
+}
+
+async function uploadStatementFile(chosenSheet = null) {
+    const fileInput = document.getElementById('stmt_file_input');
+    const errEl = document.getElementById('parse_err_msg');
+    errEl.classList.add('hidden');
+    if (!fileInput.files || !fileInput.files.length) return;
+    const fd = new FormData();
+    fd.append('file', fileInput.files[0]);
+    if (chosenSheet) fd.append('sheet_name', chosenSheet);
+
+    const res = await fetch(`/banking/accounts/${ACC_ID}/import/parse`, { method: 'POST', body: fd });
+    const d = await res.json();
+    if (!d.success) {
+        errEl.textContent = d.error || 'Failed to parse file.';
+        errEl.classList.remove('hidden');
+        return;
+    }
+    _grid = d.grid || [];
+    _colMap = d.col_map || {};
+    _parsedRows = d.rows || [];
+    _uniqueRawTypes = d.unique_raw_types || [];
+    _typeOverrides = {};
+
+    const sheetWrap = document.getElementById('sheet_wrap');
+    const sheetSel = document.getElementById('sheet_select');
+    if (d.sheet_names && d.sheet_names.length > 0) {
+        sheetSel.innerHTML = d.sheet_names.map(s => `<option value="${s}" ${s === d.selected_sheet ? 'selected' : ''}>${s}</option>`).join('');
+        sheetWrap.classList.remove('hidden');
+    } else {
+        sheetWrap.classList.add('hidden');
+    }
+    document.getElementById('offset_wrap').classList.remove('hidden');
+    document.getElementById('header_offset_input').value = d.header_offset || 0;
+    renderRawGridPreview();
+    renderMappingControls(d.headers || []);
+    renderReviewTable();
+}
+
+async function recomputeParsedRows() {
+    if (!_grid.length) return;
+    const offset = parseInt(document.getElementById('header_offset_input').value || '0');
+    const res = await fetch(`/banking/accounts/${ACC_ID}/import/parse`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ grid: _grid, header_offset: offset, col_map: _colMap, type_overrides: _typeOverrides })
+    });
+    const d = await res.json();
+    if (d.success) {
+        _parsedRows = d.rows || [];
+        _uniqueRawTypes = d.unique_raw_types || [];
+        renderRawGridPreview();
+        renderMappingControls(d.headers || []);
+        renderReviewTable();
+    }
+}
+
+function renderRawGridPreview() {
+    const wrap = document.getElementById('raw_preview_wrap');
+    const tbl = document.getElementById('raw_preview_table');
+    const offset = parseInt(document.getElementById('header_offset_input').value || '0');
+    document.getElementById('raw_preview_label').textContent = `Loaded ${_grid.length} rows (showing first 50)`;
+    tbl.innerHTML = _grid.slice(0, 50).map((row, idx) => {
+        const cls = idx === offset ? 'bg-indigo-600/20 text-indigo-200 font-bold' : 'text-slate-300';
+        return `<tr class="border-b border-slate-800/60 ${cls}"><td class="p-1.5 text-slate-500">${idx}</td>` +
+            row.map(c => `<td class="p-1.5 truncate max-w-[160px]">${c}</td>`).join('') + `</tr>`;
+    }).join('');
+    wrap.classList.remove('hidden');
+}
+
+function renderMappingControls(headers) {
+    const colBox = document.getElementById('col_mapping_list');
+    colBox.innerHTML = headers.map((h, i) => `
+        <div class="p-3 rounded-2xl bg-slate-900/70 border border-slate-800 flex items-center justify-between gap-2">
+            <span class="font-semibold text-white truncate">${h || 'Column ' + (i+1)}</span>
+            <select onchange="_colMap['${i}']=this.value" class="px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-white">
+                ${IMPORT_FIELDS.map(([k, lbl]) => `<option value="${k}" ${(_colMap[String(i)]||'ignore')===k?'selected':''}>${lbl}</option>`).join('')}
+            </select>
+        </div>
+    `).join('');
+
+    const typeBox = document.getElementById('type_override_list');
+    typeBox.innerHTML = _uniqueRawTypes.length ? _uniqueRawTypes.map(rt => `
+        <div class="p-3 rounded-2xl bg-slate-900/70 border border-slate-800 flex items-center justify-between gap-2">
+            <span class="font-mono text-indigo-300 truncate">${rt}</span>
+            <select onchange="_typeOverrides[${JSON.stringify(rt).replace(/"/g, '&quot;')}]=this.value" class="px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-700 text-white">
+                <option value="">Auto Infer</option>
+                ${ALL_TX_TYPES.map(t => `<option value="${t}" ${_typeOverrides[rt]===t?'selected':''}>${t}</option>`).join('')}
+            </select>
+        </div>
+    `).join('') : '<p class="text-slate-500">No raw Type column mapped; types inferred from description &amp; direction.</p>';
+}
+
+function renderReviewTable() {
+    let newC = 0, dupC = 0, invC = 0;
+    const tbody = document.getElementById('review_tbody');
+    tbody.innerHTML = _parsedRows.map((r, i) => {
+        if (!r.is_valid) invC++;
+        else if (r.duplicate_status !== 'none') dupC++;
+        else newC++;
+
+        let statusBadge = `<span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-bold text-[10px]">NEW</span>`;
+        if (!r.is_valid) statusBadge = `<span class="px-2 py-0.5 rounded bg-rose-500/15 text-rose-400 font-bold text-[10px]">${r.error_message}</span>`;
+        else if (r.duplicate_status !== 'none') statusBadge = `<span class="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 font-bold text-[10px]">${r.duplicate_label}</span>`;
+
+        return `<tr class="${r.is_selected ? '' : 'opacity-55'} hover:bg-slate-900/60">
+            <td class="p-2.5"><input type="checkbox" ${r.is_selected ? 'checked' : ''} ${!r.is_valid ? 'disabled' : ''} onchange="_parsedRows[${i}].is_selected=this.checked;renderReviewTable()"></td>
+            <td class="p-2.5 font-mono text-slate-500">${r.row_index}</td>
+            <td class="p-2.5 font-mono text-slate-200 whitespace-nowrap">${r.date_display}</td>
+            <td class="p-2.5"><span class="font-semibold text-white">${r.transaction_type}</span> <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${r.entry_side==='Credit'?'bg-emerald-500/15 text-emerald-400':'bg-rose-500/15 text-rose-400'}">${r.entry_side}</span></td>
+            <td class="p-2.5 text-right font-mono font-bold text-white">₹${Number(r.amount||0).toLocaleString('en-IN',{minimumFractionDigits:2})}</td>
+            <td class="p-2.5"><p class="text-white">${r.description}</p>${r.reference_number ? `<p class="text-[10px] text-slate-400 font-mono">Ref: ${r.reference_number}</p>` : ''}</td>
+            <td class="p-2.5">${statusBadge}</td>
+            <td class="p-2.5 text-right"><button type="button" onclick="openEditParsedRow(${i})" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold">Edit</button></td>
+        </tr>`;
+    }).join('');
+    document.getElementById('badge_new_count').textContent = `${newC} New`;
+    document.getElementById('badge_dup_count').textContent = `${dupC} Duplicates`;
+    document.getElementById('badge_inv_count').textContent = `${invC} Invalid`;
+}
+
+function selectAllNewRows() { _parsedRows.forEach(r => { if (r.is_valid && r.duplicate_status === 'none') r.is_selected = true; }); renderReviewTable(); }
+function deselectDuplicates() { _parsedRows.forEach(r => { if (r.duplicate_status !== 'none') r.is_selected = false; }); renderReviewTable(); }
+function deselectAllRows() { _parsedRows.forEach(r => { r.is_selected = false; }); renderReviewTable(); }
+
+function openEditParsedRow(i) {
+    const r = _parsedRows[i];
+    document.getElementById('epr_idx').value = i;
+    document.getElementById('epr_date').value = r.date_iso || '';
+    document.getElementById('epr_type').value = r.transaction_type;
+    document.getElementById('epr_side').value = r.entry_side;
+    document.getElementById('epr_amt').value = r.amount;
+    document.getElementById('epr_tds').value = r.tds_amount || 0;
+    document.getElementById('epr_desc').value = r.description;
+    document.getElementById('epr_ref').value = r.reference_number;
+    document.getElementById('epr_notes').value = r.notes;
+    document.getElementById('editParsedRowModal').classList.remove('hidden');
+}
+
+function onEditParsedRowTypeChange() {
+    const t = document.getElementById('epr_type').value;
+    if (t !== 'Adjustment') document.getElementById('epr_side').value = IMP_DEFAULT_DEBITS.has(t) ? 'Debit' : 'Credit';
+}
+
+async function applyEditParsedRow() {
+    const i = parseInt(document.getElementById('epr_idx').value);
+    const r = _parsedRows[i];
+    r.date_iso = document.getElementById('epr_date').value;
+    if (r.date_iso) { const [y,m,d] = r.date_iso.split('-'); r.date_display = `${d}-${m}-${y}`; }
+    r.transaction_type = document.getElementById('epr_type').value;
+    r.entry_side = document.getElementById('epr_side').value;
+    r.amount = parseFloat(document.getElementById('epr_amt').value || '0');
+    r.tds_amount = parseFloat(document.getElementById('epr_tds').value || '0');
+    r.description = document.getElementById('epr_desc').value.trim() || r.transaction_type;
+    r.reference_number = document.getElementById('epr_ref').value.trim();
+    r.notes = document.getElementById('epr_notes').value.trim();
+    r.is_valid = Boolean(r.date_iso && r.amount > 0);
+    r.is_selected = r.is_valid;
+    document.getElementById('editParsedRowModal').classList.add('hidden');
+
+    const res = await fetch(`/banking/accounts/${ACC_ID}/import/parse`, {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ rows_to_recheck: _parsedRows })
+    });
+    const d = await res.json();
+    if (d.success) _parsedRows = d.rows;
+    renderReviewTable();
+}
+
+function openImportConfirmModal() {
+    const sel = _parsedRows.filter(r => r.is_valid && r.is_selected);
+    const dupSel = sel.filter(r => r.duplicate_status !== 'none').length;
+    const dupSkip = _parsedRows.filter(r => r.is_valid && r.duplicate_status !== 'none' && !r.is_selected).length;
+    const cr = sel.filter(r => r.entry_side === 'Credit');
+    const dr = sel.filter(r => r.entry_side === 'Debit');
+    const crSum = cr.reduce((a, b) => a + b.amount, 0);
+    const drSum = dr.reduce((a, b) => a + b.amount, 0);
+    document.getElementById('confirm_import_summary').innerHTML = `
+        <p><strong>Account:</strong> {{ account.display_title }}</p>
+        <p><strong>Selected Entries:</strong> ${sel.length} (${cr.length} Credits: ₹${crSum.toLocaleString('en-IN',{minimumFractionDigits:2})} · ${dr.length} Debits: ₹${drSum.toLocaleString('en-IN',{minimumFractionDigits:2})})</p>
+        <p><strong>Skipped Duplicates:</strong> ${dupSkip}</p>
+    `;
+    const w = document.getElementById('confirm_dup_warning');
+    if (dupSel > 0) { w.textContent = `Warning: ${dupSel} flagged duplicate row(s) are still checked!`; w.classList.remove('hidden'); }
+    else w.classList.add('hidden');
+    document.getElementById('confirmImportModal').classList.remove('hidden');
+}
+
+async function executeFinalImport() {
+    document.getElementById('confirmImportModal').classList.add('hidden');
+    const sel = _parsedRows.filter(r => r.is_valid && r.is_selected);
+    const res = await fetch(`/banking/accounts/${ACC_ID}/import/execute`, {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ rows: sel })
+    });
+    const d = await res.json();
+    if (!d.success) { alert(d.error || 'Import failed'); return; }
+    const rep = d.report;
+    _lastInsertedIds = rep.inserted_ids || [];
+    document.getElementById('import_result_summary').textContent =
+        `Imported ${rep.imported_count} entries (${rep.credit_count} Credits: ₹${Number(rep.imported_credits).toLocaleString('en-IN',{minimumFractionDigits:2})}, ${rep.debit_count} Debits: ₹${Number(rep.imported_debits).toLocaleString('en-IN',{minimumFractionDigits:2})}).`;
+    document.getElementById('import_result_card').classList.remove('hidden');
+}
+
+async function undoLastImport() {
+    if (!_lastInsertedIds.length) return;
+    const res = await fetch(`/banking/accounts/${ACC_ID}/import/undo`, {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ inserted_ids: _lastInsertedIds })
+    });
+    const d = await res.json();
+    if (d.success) {
+        _lastInsertedIds = [];
+        document.getElementById('import_result_card').classList.add('hidden');
+        const reRes = await fetch(`/banking/accounts/${ACC_ID}/import/parse`, {
+            method: 'POST', headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ rows_to_recheck: _parsedRows })
+        });
+        const reD = await reRes.json();
+        if (reD.success) { _parsedRows = reD.rows; renderReviewTable(); }
+        alert(`Undo complete: deleted ${d.deleted_count} imported transactions.`);
+    }
+}
+</script>
+{% endblock %}

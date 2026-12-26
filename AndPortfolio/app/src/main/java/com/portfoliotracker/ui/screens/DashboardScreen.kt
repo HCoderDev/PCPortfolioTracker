@@ -278,7 +278,7 @@ fun DashboardScreen(
                 val ccTotal = BankingPortfolioIntegration.totalCreditCardOutstanding(state)
                 val combined = bankTotal.add(fdTotal).subtract(ccTotal)
                 val currentFY = BankingCalculator.indianFinancialYear(System.currentTimeMillis())
-                val fyInterest = BankingPortfolioIntegration.totalInterestEarned(state.passiveIncomeEntries, currentFY)
+                val fyInterest = BankingPortfolioIntegration.totalInterestEarned(state.passiveIncomeEntries, currentFY, state = state)
                 val cal = Calendar.getInstance()
                 val monthlySpend = BankingPortfolioIntegration.totalExpenseAmount(
                     BankingPortfolioIntegration.monthlyExpenses(state.expenseEntries, cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1)

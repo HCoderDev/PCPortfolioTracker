@@ -35,7 +35,135 @@ MONTHS_PER_PERIOD = {
     'At Maturity': 0,
 }
 
-EXPENSE_LINKABLE_BANK_TYPES = {'Withdrawal', 'Cash Spend', 'Bank Charges'}
+BANK_MANUAL_CREDIT_CASH = [
+    'Deposit',
+    'Salary / Income Credit',
+    'Refund / Cashback',
+    'Reimbursement',
+    'Rental / Side Income',
+    'Loan / Borrowed Credit',
+]
+
+BANK_MANUAL_CREDIT_NON_CASH = [
+    'Deposit',
+    'Salary / Income Credit',
+    'Interest Credit',
+    'Dividend / Payout Credit',
+    'Refund / Cashback',
+    'Reimbursement',
+    'Rental / Side Income',
+    'Loan / Borrowed Credit',
+    'Investment Redemption',
+]
+
+BANK_MANUAL_DEBIT_CASH = [
+    'Cash Spend',
+    'Withdrawal',
+    'UPI / Online Transfer Out',
+    'Bill / Utility Payment',
+    'EMI / Loan Repayment',
+    'Subscription / Auto-Debit',
+    'Bank Charges',
+]
+
+BANK_MANUAL_DEBIT_NON_CASH = [
+    'Withdrawal',
+    'UPI / Online Transfer Out',
+    'Bill / Utility Payment',
+    'ATM / Branch Cash Withdrawal',
+    'Cash Spend',
+    'EMI / Loan Repayment',
+    'Subscription / Auto-Debit',
+    'Insurance Premium',
+    'Tax / Advance Tax',
+    'TDS Deduction',
+    'Bank Charges',
+    'Investment Outflow',
+]
+
+BANK_DEFAULT_DEBIT_TYPES = {
+    'Withdrawal',
+    'UPI / Online Transfer Out',
+    'Bill / Utility Payment',
+    'ATM / Branch Cash Withdrawal',
+    'Cash Spend',
+    'EMI / Loan Repayment',
+    'Subscription / Auto-Debit',
+    'Insurance Premium',
+    'Tax / Advance Tax',
+    'Bank Transfer Out',
+    'FD Creation',
+    'TDS Deduction',
+    'Bank Charges',
+    'Investment Outflow',
+    'Credit Card Bill Payment',
+}
+
+BANK_ALL_CREDIT_TYPES = [
+    'Opening Balance',
+    'Deposit',
+    'Salary / Income Credit',
+    'Dividend / Payout Credit',
+    'Refund / Cashback',
+    'Reimbursement',
+    'Rental / Side Income',
+    'Loan / Borrowed Credit',
+    'Interest Credit',
+    'Bank Transfer In',
+    'FD Closure',
+    'FD Interest Payout',
+    'Investment Redemption',
+]
+
+BANK_ALL_DEBIT_TYPES = [
+    'Withdrawal',
+    'UPI / Online Transfer Out',
+    'Bill / Utility Payment',
+    'ATM / Branch Cash Withdrawal',
+    'Cash Spend',
+    'EMI / Loan Repayment',
+    'Subscription / Auto-Debit',
+    'Insurance Premium',
+    'Tax / Advance Tax',
+    'Bank Transfer Out',
+    'FD Creation',
+    'TDS Deduction',
+    'Bank Charges',
+    'Investment Outflow',
+    'Credit Card Bill Payment',
+]
+
+EXPENSE_LINKABLE_BANK_TYPES = {
+    'Withdrawal',
+    'UPI / Online Transfer Out',
+    'Bill / Utility Payment',
+    'Cash Spend',
+    'EMI / Loan Repayment',
+    'Subscription / Auto-Debit',
+    'Insurance Premium',
+    'Tax / Advance Tax',
+    'Bank Charges',
+    'Adjustment',
+}
+
+VALID_PASSIVE_BANK_TX_TYPES = {
+    'Interest Credit',
+    'FD Interest Payout',
+    'FD Closure',
+    'FD Renewal',
+}
+
+
+def bank_tx_default_side(tx_type: str) -> str:
+    return 'Debit' if tx_type in BANK_DEFAULT_DEBIT_TYPES else 'Credit'
+
+
+def manual_bank_credit_types(is_cash_account: bool) -> list:
+    return list(BANK_MANUAL_CREDIT_CASH if is_cash_account else BANK_MANUAL_CREDIT_NON_CASH)
+
+
+def manual_bank_debit_types(is_cash_account: bool) -> list:
+    return list(BANK_MANUAL_DEBIT_CASH if is_cash_account else BANK_MANUAL_DEBIT_NON_CASH)
 
 
 class BankingValidationError(Exception):
@@ -581,14 +709,10 @@ class BankingService:
         if not acc:
             raise BankingValidationError("Bank account not found.")
 
-        default_debits = {
-            'Withdrawal', 'Cash Spend', 'Bank Transfer Out', 'FD Creation',
-            'TDS Deduction', 'Bank Charges', 'Investment Outflow', 'Credit Card Bill Payment',
-        }
-        side = entry_side or ('Debit' if tx_type in default_debits else 'Credit')
+        side = entry_side or bank_tx_default_side(tx_type)
 
         can_expense = (
-            tx_type in EXPENSE_LINKABLE_BANK_TYPES or (tx_type == 'Adjustment' and side == 'Debit')
+            tx_type in EXPENSE_LINKABLE_BANK_TYPES and not (tx_type == 'Adjustment' and side != 'Debit')
         )
         if link_as_expense and not can_expense:
             raise BankingValidationError(f"Transaction type '{tx_type}' cannot be linked as an expense.")
@@ -632,6 +756,8 @@ class BankingService:
         acc = BankAccountRepository.get_by_id(account_id)
         if not acc:
             raise BankingValidationError("Account not found.")
+        if acc.get('is_cash_in_hand') or acc.get('account_type') == 'Cash in Hand':
+            raise BankingValidationError("Cash in Hand wallets cannot record bank passive interest.")
         safe_tds = round(max(0.0, min(float(tds_amount or 0.0), gross)), 2)
         net_credit = round(gross - safe_tds, 2)
         fy = BankingCalculator.indian_financial_year(credit_date)
@@ -670,6 +796,7 @@ class BankingService:
         description: str,
         notes: str = '',
         reference_number: str = '',
+        transaction_type: str = None,
         entry_side: str = None,
         tds_amount: float = None,
         link_as_expense: bool = False,
@@ -680,32 +807,81 @@ class BankingService:
         if not tx:
             raise BankingValidationError("Transaction not found.")
 
+        old_type = tx['transaction_type']
+        effective_type = transaction_type or old_type
         amt = round(float(amount or 0.0), 2)
-        if amt <= 0:
+        if effective_type == 'FD Renewal':
+            if amt < 0:
+                raise BankingValidationError("Amount cannot be negative.")
+        elif amt <= 0:
             raise BankingValidationError("Amount must be positive.")
 
-        new_side = entry_side or tx['entry_side']
+        if transaction_type and transaction_type != old_type:
+            if entry_side is None and transaction_type != 'Adjustment':
+                new_side = bank_tx_default_side(transaction_type)
+            else:
+                new_side = entry_side or tx['entry_side']
+        else:
+            new_side = entry_side or tx['entry_side']
+
+        clean_desc = (description or '').strip()
+        if not clean_desc or (transaction_type and transaction_type != old_type and clean_desc == old_type):
+            clean_desc = effective_type
+
         fy = BankingCalculator.indian_financial_year(tx_date)
 
-        # Sync interest & TDS if Interest Credit or FD Interest Payout
+        # Sync interest & TDS if Interest Credit or FD Interest Payout (or handle type toggle)
         pi = PassiveIncomeEntryRepository.find_by_bank_tx(tx['uuid'])
-        if pi:
+        fd_linked = bool(pi and pi.get('linked_fd_interest_uuid'))
+        tx_ledger_amt = amt
+
+        if fd_linked and pi:
             new_tds = round(float(tds_amount), 2) if tds_amount is not None else float(pi['tds_amount'] or 0.0)
-            new_gross = round(amt + new_tds, 2)
-            PassiveIncomeEntryRepository.update_amounts(pi['id'], new_gross, new_tds, amt, credit_date=tx_date, fy=fy)
-            if pi.get('linked_fd_interest_uuid'):
-                fd_int = FDInterestRepository.get_by_uuid(pi['linked_fd_interest_uuid'])
-                if fd_int:
-                    old_tds = float(fd_int['tds_amount'] or 0.0)
-                    FDInterestRepository.update_amounts(fd_int['id'], new_gross, new_tds, amt, credit_date=tx_date, fy=fy)
-                    fd = FixedDepositRepository.get_by_id(fd_int['fd_id'])
-                    if fd:
-                        new_total_tds = max(0.0, float(fd['tds_deducted_total'] or 0.0) - old_tds + new_tds)
-                        FixedDepositRepository.update_fields(fd['id'], {'ZTDSDEDUCTEDTOTAL': round(new_total_tds, 2)})
+            new_gross = round(amt, 2)
+            new_tds = round(max(0.0, min(new_tds, new_gross)), 2)
+            tx_ledger_amt = round(max(0.0, new_gross - new_tds), 2)
+            PassiveIncomeEntryRepository.update_amounts(pi['id'], new_gross, new_tds, tx_ledger_amt, credit_date=tx_date, fy=fy)
+            fd_int = FDInterestRepository.get_by_uuid(pi['linked_fd_interest_uuid'])
+            if fd_int:
+                old_tds = float(fd_int['tds_amount'] or 0.0)
+                FDInterestRepository.update_amounts(fd_int['id'], new_gross, new_tds, tx_ledger_amt, credit_date=tx_date, fy=fy)
+                fd = FixedDepositRepository.get_by_id(fd_int['fd_id'])
+                if fd:
+                    new_total_tds = max(0.0, float(fd['tds_deducted_total'] or 0.0) - old_tds + new_tds)
+                    FixedDepositRepository.update_fields(fd['id'], {'ZTDSDEDUCTEDTOTAL': round(new_total_tds, 2)})
+        else:
+            acc_for_pi = BankAccountRepository.get_by_id(tx['account_id'])
+            is_cash_acc = bool(acc_for_pi and (acc_for_pi.get('is_cash_in_hand') or acc_for_pi.get('account_type') == 'Cash in Hand'))
+            if effective_type == 'Interest Credit' and not is_cash_acc:
+                if pi is not None:
+                    new_tds = round(float(tds_amount), 2) if tds_amount is not None else float(pi['tds_amount'] or 0.0)
+                    new_gross = round(amt, 2)
+                    safe_tds = round(max(0.0, min(new_tds, new_gross)), 2)
+                    tx_ledger_amt = round(max(0.0, new_gross - safe_tds), 2)
+                    PassiveIncomeEntryRepository.update_amounts(pi['id'], new_gross, safe_tds, tx_ledger_amt, credit_date=tx_date, fy=fy)
+                elif acc_for_pi is not None:
+                    safe_tds = round(max(0.0, min(float(tds_amount or 0.0), amt)), 2)
+                    tx_ledger_amt = round(max(0.0, amt - safe_tds), 2)
+                    PassiveIncomeEntryRepository.create({
+                        'bank_account_id': tx['account_id'],
+                        'income_source': 'Bank Interest Income',
+                        'income_type': 'Savings Interest',
+                        'bank_name': acc_for_pi['bank_name'],
+                        'linked_bank_tx_uuid': tx['uuid'],
+                        'gross_amount': amt,
+                        'tds_amount': safe_tds,
+                        'net_amount': tx_ledger_amt,
+                        'credit_date': tx_date,
+                        'financial_year': fy,
+                        'idempotency_key': f"bank-int-{tx['uuid']}",
+                        'notes': notes,
+                    })
+            elif effective_type != 'Interest Credit' and pi is not None:
+                PassiveIncomeEntryRepository.delete(pi['id'])
 
         # Sync Opening Balance
-        if tx['transaction_type'] == 'Opening Balance':
-            BankAccountRepository.set_opening_balance(tx['account_id'], amt)
+        if effective_type == 'Opening Balance':
+            BankAccountRepository.set_opening_balance(tx['account_id'], tx_ledger_amt)
 
         # Sync transfer peer
         if tx.get('transfer_group_uuid'):
@@ -713,8 +889,9 @@ class BankingService:
             for p in peers:
                 if p['id'] != tx_id:
                     BankTransactionRepository.update(p['id'], {
-                        'amount': amt,
+                        'amount': tx_ledger_amt,
                         'transaction_date': tx_date,
+                        'transaction_type': p['transaction_type'],
                         'entry_side': p['entry_side'],
                         'description': p['description'],
                         'notes': notes,
@@ -728,7 +905,7 @@ class BankingService:
             cc_tx = CreditCardTransactionRepository.get_by_uuid(tx['linked_credit_card_tx_uuid'])
             if cc_tx:
                 CreditCardTransactionRepository.update(cc_tx['id'], {
-                    'amount': amt,
+                    'amount': tx_ledger_amt,
                     'transaction_date': tx_date,
                     'description': cc_tx['description'],
                     'merchant': cc_tx['merchant'],
@@ -738,16 +915,16 @@ class BankingService:
 
         # Sync Expense linking
         exp_uuid = tx.get('linked_expense_uuid')
-        can_expense = tx['transaction_type'] in EXPENSE_LINKABLE_BANK_TYPES or (tx['transaction_type'] == 'Adjustment' and new_side == 'Debit')
+        can_expense = effective_type in EXPENSE_LINKABLE_BANK_TYPES and new_side == 'Debit'
         if link_as_expense and can_expense:
             if exp_uuid:
                 exp = ExpenseEntryRepository.get_by_uuid(exp_uuid)
                 if exp:
                     ExpenseEntryRepository.update(exp['id'], {
                         'expense_category_id': expense_category_id,
-                        'amount': amt,
+                        'amount': tx_ledger_amt,
                         'expense_date': tx_date,
-                        'title': description or tx['transaction_type'],
+                        'title': clean_desc,
                         'merchant': merchant,
                         'notes': notes,
                     })
@@ -755,8 +932,8 @@ class BankingService:
                 acc = BankAccountRepository.get_by_id(tx['account_id'])
                 _, exp_uuid = ExpenseEntryRepository.create({
                     'expense_category_id': expense_category_id,
-                    'title': description or tx['transaction_type'],
-                    'amount': amt,
+                    'title': clean_desc,
+                    'amount': tx_ledger_amt,
                     'expense_date': tx_date,
                     'payment_source': 'Cash in Hand' if (acc and acc['is_cash_in_hand']) else 'Bank Account',
                     'source_label': acc['display_title'] if acc else '',
@@ -765,7 +942,7 @@ class BankingService:
                     'merchant': merchant,
                     'notes': notes,
                 })
-        elif not link_as_expense and exp_uuid:
+        elif exp_uuid:
             exp = ExpenseEntryRepository.get_by_uuid(exp_uuid)
             if exp:
                 ExpenseEntryRepository.delete(exp['id'])
@@ -773,14 +950,16 @@ class BankingService:
 
         stamp = datetime.now(timezone.utc).strftime('%d-%m-%Y %H:%M UTC')
         old_log = (tx.get('audit_log') or '').strip()
-        audit_entry = f"[{stamp}] Edited: amt {tx['amount']:.2f} -> {amt:.2f}"
+        type_note = f", {old_type} -> {effective_type}" if old_type != effective_type else ""
+        audit_entry = f"[{stamp}] Edited: amt {tx['amount']:.2f} -> {tx_ledger_amt:.2f}{type_note}"
         new_log = f"{old_log}\n{audit_entry}".strip() if old_log else audit_entry
 
         BankTransactionRepository.update(tx_id, {
-            'amount': amt,
+            'amount': tx_ledger_amt,
             'transaction_date': tx_date,
+            'transaction_type': effective_type,
             'entry_side': new_side,
-            'description': description,
+            'description': clean_desc,
             'notes': notes,
             'reference_number': reference_number,
             'audit_log': new_log,
@@ -1605,6 +1784,33 @@ class BankingPortfolioIntegration:
     EXPENSE_START_MONTH = 12
 
     @staticmethod
+    def build_passive_income_context():
+        accounts = BankAccountRepository.get_all(include_archived=True)
+        account_map = {a['id']: a for a in accounts}
+        all_txs = BankTransactionRepository.get_all()
+        tx_by_uuid = {t['uuid']: t for t in all_txs if t.get('uuid')}
+        return account_map, tx_by_uuid
+
+    @staticmethod
+    def is_valid_bank_passive_income(entry: dict, account_map: dict = None, tx_by_uuid: dict = None) -> bool:
+        acc_id = entry.get('bank_account_id')
+        acc = account_map.get(acc_id) if (account_map is not None and acc_id) else (BankAccountRepository.get_by_id(acc_id) if acc_id else None)
+        if acc:
+            if acc.get('is_cash_in_hand') or acc.get('account_type') == 'Cash in Hand':
+                return False
+            linked_tx_uuid = entry.get('linked_bank_tx_uuid')
+            if linked_tx_uuid:
+                linked_tx = tx_by_uuid.get(linked_tx_uuid) if tx_by_uuid is not None else BankTransactionRepository.get_by_uuid(linked_tx_uuid)
+                if linked_tx and linked_tx.get('transaction_type') not in VALID_PASSIVE_BANK_TX_TYPES:
+                    return False
+        return True
+
+    @staticmethod
+    def filter_valid_passive_income(entries: list) -> list:
+        account_map, tx_by_uuid = BankingPortfolioIntegration.build_passive_income_context()
+        return [e for e in entries if BankingPortfolioIntegration.is_valid_bank_passive_income(e, account_map, tx_by_uuid)]
+
+    @staticmethod
     def total_banking_assets_inr(as_of: datetime = None) -> dict:
         accounts = BankAccountRepository.get_all(include_archived=False)
         all_fds = FixedDepositRepository.get_all()
@@ -1641,7 +1847,7 @@ class BankingPortfolioIntegration:
         accounts = BankAccountRepository.get_all()
         all_fds = FixedDepositRepository.get_all()
         all_cards = CreditCardRepository.get_all()
-        all_pi = PassiveIncomeEntryRepository.get_all()
+        all_pi = BankingPortfolioIntegration.filter_valid_passive_income(PassiveIncomeEntryRepository.get_all())
 
         result = {}
         for acc in accounts:

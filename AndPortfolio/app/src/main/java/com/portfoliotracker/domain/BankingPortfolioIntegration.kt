@@ -109,14 +109,52 @@ object BankingPortfolioIntegration {
         return bank.add(fds).subtract(ccDues).toDouble()
     }
 
-    fun totalInterestEarned(entries: List<PassiveIncomeEntryEntity>, financialYear: String? = null, useNetAfterTDS: Boolean = false): BigDecimal {
-        return entries.filter { financialYear == null || it.financialYear == financialYear }
+    fun isValidBankPassiveIncome(entry: PassiveIncomeEntryEntity, state: PortfolioState): Boolean {
+        val acc = entry.bankAccountPk?.let { state.bankAccountsByPk[it] }
+        if (acc != null) {
+            if (acc.isCashInHand || acc.accountType == BankAccountType.CASH) return false
+            val linkedTxId = entry.linkedBankTransactionId
+            if (linkedTxId != null) {
+                val tx = state.transactionsForBankAccount(acc.pk).firstOrNull { it.id == linkedTxId }
+                if (tx != null) {
+                    val t = tx.transactionType
+                    if (!(t.isInterestIncome || t == BankTransactionType.FD_CLOSURE || t == BankTransactionType.FD_RENEWAL)) {
+                        return false
+                    }
+                }
+            }
+        }
+        return true
+    }
+
+    fun validPassiveIncomeEntries(state: PortfolioState): List<PassiveIncomeEntryEntity> =
+        state.passiveIncomeEntries.filter { isValidBankPassiveIncome(it, state) }
+
+    fun totalInterestEarned(
+        entries: List<PassiveIncomeEntryEntity>,
+        financialYear: String? = null,
+        useNetAfterTDS: Boolean = false,
+        state: PortfolioState? = null
+    ): BigDecimal {
+        return entries.filter { e ->
+            (state == null || isValidBankPassiveIncome(e, state)) &&
+                (financialYear == null || e.financialYear == financialYear)
+        }
             .fold(BigDecimal.ZERO) { acc, e -> acc.add(if (useNetAfterTDS) e.netAmount else e.grossAmount) }
             .rounded(2)
     }
 
-    fun interestEarnedForAccount(account: BankAccountEntity, entries: List<PassiveIncomeEntryEntity>, financialYear: String? = null): BigDecimal {
-        return entries.filter { it.bankAccountPk == account.pk && (financialYear == null || it.financialYear == financialYear) }
+    fun interestEarnedForAccount(
+        account: BankAccountEntity,
+        entries: List<PassiveIncomeEntryEntity>,
+        financialYear: String? = null,
+        state: PortfolioState? = null
+    ): BigDecimal {
+        return entries.filter { e ->
+            (state == null || isValidBankPassiveIncome(e, state)) &&
+                e.bankAccountPk == account.pk &&
+                (financialYear == null || e.financialYear == financialYear)
+        }
             .fold(BigDecimal.ZERO) { acc, it -> acc.add(it.grossAmount) }
             .rounded(2)
     }
@@ -249,6 +287,7 @@ object BankingPortfolioIntegration {
         val categoryActiveTypesCache = HashMap<Long, Set<String>>()
 
         for (entry in state.passiveIncomeEntries) {
+            if (!isValidBankPassiveIncome(entry, state)) continue
             if (!isBankIncomeEntryAllowed(entry, prefs)) continue
             val cat = if (entry.incomeType.categoryBucket == "FD Interest")
                 ConsolidatedPassiveIncomeCategory.FD_INTEREST else ConsolidatedPassiveIncomeCategory.BANK_SAVINGS_INTEREST
@@ -279,6 +318,7 @@ object BankingPortfolioIntegration {
             val asset = tx.assetPk?.let { state.assetsByPk[it] }
             val category = asset?.let { state.categoryFor(it) }
             val hType = asset?.holdingType(category)
+            if (hType == HoldingType.BANK_BALANCE && !raw.contains("INTEREST")) continue
             if (hType?.isNonUnitized == true && tx.config(hType).closesAsset) continue
 
             val isPassive = if (category != null) {
