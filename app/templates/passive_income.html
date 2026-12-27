@@ -60,30 +60,49 @@
                     <button type="submit" class="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold">Apply</button>
                 </form>
                 {% elif period_type != 'lifetime' %}
-                <!-- Year Select -->
-                <div class="flex items-center space-x-1.5">
-                    <label class="text-slate-400 font-medium">Year:</label>
-                    <select onchange="location = this.value;" class="bg-slate-950 border border-slate-800 text-white rounded-xl px-3 py-1.5 font-bold focus:outline-none focus:border-indigo-500">
-                        {% for y in available_years %}
-                        <option value="{{ url_for('passive_income.index', period=period_type, year=y, month=selected_month, filter=income_filter) }}" {% if y == selected_year %}selected{% endif %}>
-                            {{ y }}
-                        </option>
-                        {% endfor %}
-                    </select>
-                </div>
-
                 {% if period_type == 'monthly' %}
-                <!-- Month Select -->
+                <!-- Quick Left / Right Month Stepper + Month/Year Select -->
                 <div class="flex items-center space-x-1.5">
-                    <label class="text-slate-400 font-medium">Month:</label>
+                    <a href="{{ url_for('passive_income.index', period='monthly', year=prev_month_year, month=prev_month, filter=income_filter, view=view_mode, q=search_query) }}"
+                       class="w-7 h-7 rounded-full bg-indigo-500/15 hover:bg-indigo-500/30 text-indigo-300 flex items-center justify-center transition" title="Previous Month">
+                        <i class="fa-solid fa-chevron-left text-[10px]"></i>
+                    </a>
                     <select onchange="location = this.value;" class="bg-slate-950 border border-slate-800 text-white rounded-xl px-3 py-1.5 font-bold focus:outline-none focus:border-indigo-500">
                         {% set months_list = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'] %}
                         {% for m_idx in range(1, 13) %}
-                        <option value="{{ url_for('passive_income.index', period=period_type, year=selected_year, month=m_idx, filter=income_filter) }}" {% if m_idx == selected_month %}selected{% endif %}>
-                            {{ months_list[m_idx - 1] }}
+                        <option value="{{ url_for('passive_income.index', period='monthly', year=selected_year, month=m_idx, filter=income_filter, view=view_mode, q=search_query) }}" {% if m_idx == selected_month %}selected{% endif %}>
+                            {{ months_list[m_idx - 1][:3] }} {{ selected_year }}
                         </option>
                         {% endfor %}
                     </select>
+                    <select onchange="location = this.value;" class="bg-slate-950 border border-slate-800 text-white rounded-xl px-2.5 py-1.5 font-bold focus:outline-none focus:border-indigo-500">
+                        {% for y in available_years %}
+                        <option value="{{ url_for('passive_income.index', period='monthly', year=y, month=selected_month, filter=income_filter, view=view_mode, q=search_query) }}" {% if y == selected_year %}selected{% endif %}>{{ y }}</option>
+                        {% endfor %}
+                    </select>
+                    <a href="{{ url_for('passive_income.index', period='monthly', year=next_month_year, month=next_month, filter=income_filter, view=view_mode, q=search_query) }}"
+                       class="w-7 h-7 rounded-full bg-indigo-500/15 hover:bg-indigo-500/30 text-indigo-300 flex items-center justify-center transition" title="Next Month">
+                        <i class="fa-solid fa-chevron-right text-[10px]"></i>
+                    </a>
+                </div>
+                {% else %}
+                <!-- Quick Left / Right Year Stepper + Year Select -->
+                <div class="flex items-center space-x-1.5">
+                    <a href="{{ url_for('passive_income.index', period='yearly', year=selected_year - 1, month=selected_month, filter=income_filter, q=search_query) }}"
+                       class="w-7 h-7 rounded-full bg-indigo-500/15 hover:bg-indigo-500/30 text-indigo-300 flex items-center justify-center transition" title="Previous Year">
+                        <i class="fa-solid fa-chevron-left text-[10px]"></i>
+                    </a>
+                    <select onchange="location = this.value;" class="bg-slate-950 border border-slate-800 text-white rounded-xl px-3 py-1.5 font-bold focus:outline-none focus:border-indigo-500">
+                        {% for y in available_years %}
+                        <option value="{{ url_for('passive_income.index', period=period_type, year=y, month=selected_month, filter=income_filter, q=search_query) }}" {% if y == selected_year %}selected{% endif %}>
+                            Year: {{ y }}
+                        </option>
+                        {% endfor %}
+                    </select>
+                    <a href="{{ url_for('passive_income.index', period='yearly', year=selected_year + 1, month=selected_month, filter=income_filter, q=search_query) }}"
+                       class="w-7 h-7 rounded-full bg-indigo-500/15 hover:bg-indigo-500/30 text-indigo-300 flex items-center justify-center transition" title="Next Year">
+                        <i class="fa-solid fa-chevron-right text-[10px]"></i>
+                    </a>
                 </div>
                 {% endif %}
                 {% endif %}
@@ -188,8 +207,8 @@
         </div>
     </div>
 
-    {% if consolidated_income and consolidated_income.lifetime > 0 %}
-    <!-- CONSOLIDATED PASSIVE INCOME SECTION (BANKING + INVESTMENTS) -->
+    {% if period_type == 'lifetime' and consolidated_income and consolidated_income.lifetime > 0 %}
+    <!-- CONSOLIDATED PASSIVE INCOME SECTION (LIFETIME ONLY) -->
     <div class="apple-card rounded-3xl p-6 space-y-5 border border-emerald-500/20">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
@@ -242,10 +261,81 @@
     </div>
     {% endif %}
 
+    {% if period_type in ('yearly', 'lifetime') %}
+    <!-- INTERACTIVE TREND BAR CHART (YEARLY & LIFETIME) -->
+    <div class="apple-card rounded-3xl p-6 space-y-4">
+        <div class="flex items-start justify-between gap-2">
+            <div>
+                <h3 class="font-bold text-base text-white">
+                    {{ 'Monthly Passive Income Trend (' ~ selected_year ~ ')' if period_type == 'yearly' else 'Lifetime Income Growth Trend' }}
+                </h3>
+                <p id="pi-trend-subtitle" class="text-xs text-slate-400">Click any {{ 'month' if period_type == 'yearly' else 'year' }} bar to inspect payout breakdown</p>
+            </div>
+            <button type="button" id="pi-trend-clear-btn" onclick="clearPiTrendSelection()" class="hidden text-xs font-bold text-indigo-400 hover:text-indigo-300">Clear</button>
+        </div>
+        <div id="pi-trend-selected-banner" class="hidden flex items-center justify-between gap-3 p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-xs"></div>
+        <div class="h-56"><canvas id="piTrendBarChart"></canvas></div>
+    </div>
+    {% endif %}
+
     <!-- BREAKDOWN VIEWS SECTION -->
     {% if period_type in ('monthly', 'custom') %}
+    {% if period_type == 'monthly' %}
+    <!-- MONTHLY VIEW MODE TOGGLE (BREAKDOWN vs CALENDAR) -->
+    <div class="bg-slate-950 p-1 rounded-2xl border border-slate-800 flex gap-1 max-w-xs">
+        <button type="button" onclick="setMonthlyPiView('breakdown')" id="btn-pi-view-breakdown"
+            class="flex-1 py-2 rounded-xl text-xs font-bold transition {{ 'bg-indigo-600 text-white' if view_mode != 'calendar' else 'text-slate-400 hover:text-white' }}">
+            <i class="fa-solid fa-list-ul mr-1.5"></i>Breakdown
+        </button>
+        <button type="button" onclick="setMonthlyPiView('calendar')" id="btn-pi-view-calendar"
+            class="flex-1 py-2 rounded-xl text-xs font-bold transition {{ 'bg-indigo-600 text-white' if view_mode == 'calendar' else 'text-slate-400 hover:text-white' }}">
+            <i class="fa-regular fa-calendar mr-1.5"></i>Calendar
+        </button>
+    </div>
+
+    <!-- MONTHLY CALENDAR PANEL -->
+    <div id="pi-monthly-calendar-wrap" class="{{ '' if view_mode == 'calendar' else 'hidden' }} space-y-4">
+        <div class="apple-card rounded-3xl p-6 space-y-4">
+            <div class="flex items-center justify-between">
+                <a href="{{ url_for('passive_income.index', period='monthly', year=prev_month_year, month=prev_month, filter=income_filter, view='calendar', q=search_query) }}"
+                   class="w-8 h-8 rounded-full bg-indigo-500/15 hover:bg-indigo-500/30 text-indigo-300 flex items-center justify-center transition">
+                    <i class="fa-solid fa-chevron-left text-xs"></i>
+                </a>
+                <div class="text-center">
+                    <h3 class="font-bold text-base text-white">{{ calendar_meta.month_name }} {{ selected_year }}</h3>
+                    {% set active_day_count = calendar_meta.items_by_day | length %}
+                    <p class="text-[11px] text-slate-400">
+                        {% if active_day_count == 0 %}No passive income dates{% else %}{{ active_day_count }} payout day{{ 's' if active_day_count != 1 else '' }} · {{ total_count }} entries{% endif %}
+                    </p>
+                </div>
+                <a href="{{ url_for('passive_income.index', period='monthly', year=next_month_year, month=next_month, filter=income_filter, view='calendar', q=search_query) }}"
+                   class="w-8 h-8 rounded-full bg-indigo-500/15 hover:bg-indigo-500/30 text-indigo-300 flex items-center justify-center transition">
+                    <i class="fa-solid fa-chevron-right text-xs"></i>
+                </a>
+            </div>
+
+            <div class="grid grid-cols-7 gap-1.5 text-center text-[10px] font-bold uppercase text-slate-400">
+                <div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div>
+            </div>
+            <div id="pi-calendar-grid" class="grid grid-cols-7 gap-1.5"></div>
+
+            <div class="border-t border-slate-800 pt-3 flex items-center justify-between text-xs">
+                <div>
+                    <p class="text-[10px] font-bold uppercase text-slate-400">TOTAL FOR {{ calendar_meta.month_name | upper }} {{ selected_year }}</p>
+                    <p class="text-[11px] text-slate-400">{{ total_count }} receipt{{ 's' if total_count != 1 else '' }} across {{ active_day_count }} active day{{ 's' if active_day_count != 1 else '' }}</p>
+                </div>
+                <span class="text-lg font-extrabold font-mono {{ 'text-emerald-400' if total_income > 0 else 'text-slate-400' }}">{{ total_income | currency('INR') }}</span>
+            </div>
+        </div>
+
+        <div id="pi-calendar-day-details" class="apple-card rounded-3xl p-5 text-xs text-slate-400">
+            <i class="fa-regular fa-hand-pointer text-indigo-400 mr-1.5"></i>Tap any date in the calendar to view what passive income arrived on that day.
+        </div>
+    </div>
+    {% endif %}
+
     <!-- MONTHLY CATEGORY BREAKDOWN -->
-    <div class="apple-card rounded-3xl p-6 space-y-4">
+    <div id="pi-monthly-breakdown-wrap" class="apple-card rounded-3xl p-6 space-y-4 {{ 'hidden' if (period_type == 'monthly' and view_mode == 'calendar') else '' }}">
         <h3 class="font-bold text-base text-white">Income Breakdown by Category &amp; Asset</h3>
         {% if category_flows %}
         <div class="space-y-3">
@@ -754,5 +844,181 @@
             }
         });
     })();
+
+    const PI_TREND_POINTS = {{ trend_chart_points | tojson | safe }};
+    let _piSelectedTrendIdx = null;
+    let _piTrendChart = null;
+
+    function fmtInrCompact(val) {
+        if (!val || val <= 0) return '₹0';
+        if (val >= 10000000) return '₹' + (val / 10000000).toFixed(2) + ' Cr';
+        if (val >= 100000) return '₹' + (val / 100000).toFixed(2) + ' L';
+        if (val >= 1000) return '₹' + (val / 1000).toFixed(1) + ' K';
+        return '₹' + val.toFixed(0);
+    }
+
+    function clearPiTrendSelection() {
+        _piSelectedTrendIdx = null;
+        renderPiTrendBar();
+    }
+
+    function renderPiTrendBar() {
+        const el = document.getElementById('piTrendBarChart');
+        if (!el || typeof Chart === 'undefined' || !PI_TREND_POINTS.length) return;
+        const banner = document.getElementById('pi-trend-selected-banner');
+        const sub = document.getElementById('pi-trend-subtitle');
+        const clearBtn = document.getElementById('pi-trend-clear-btn');
+        const tot = PI_TREND_POINTS.reduce((a, p) => a + (p.amount || 0), 0);
+
+        if (_piSelectedTrendIdx !== null && PI_TREND_POINTS[_piSelectedTrendIdx]) {
+            const pt = PI_TREND_POINTS[_piSelectedTrendIdx];
+            const pct = tot > 0 ? ((pt.amount / tot) * 100).toFixed(2) : '0.00';
+            sub.textContent = `Showing ${pt.full_label}`;
+            clearBtn.classList.remove('hidden');
+            banner.classList.remove('hidden');
+            const pills = [];
+            if (pt.dividend_amount > 0) pills.push(`<span class="text-emerald-400">Div: ${fmtInrCompact(pt.dividend_amount)}</span>`);
+            if (pt.interest_amount > 0) pills.push(`<span class="text-indigo-400">Int: ${fmtInrCompact(pt.interest_amount)}</span>`);
+            if (pt.other_amount > 0) pills.push(`<span class="text-amber-400">Other: ${fmtInrCompact(pt.other_amount)}</span>`);
+            banner.innerHTML = `
+                <div>
+                    <p class="font-bold text-white">${pt.full_label}</p>
+                    <p class="text-[11px] text-slate-400">${pt.count} payout${pt.count===1?'':'s'} · ${pct}% of period</p>
+                </div>
+                <div class="text-right">
+                    <p class="font-bold font-mono text-emerald-400 text-sm">₹${pt.amount.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</p>
+                    <div class="flex gap-2 justify-end text-[10px] font-semibold">${pills.join('')}</div>
+                </div>`;
+        } else {
+            sub.textContent = 'Click any bar to inspect payout breakdown';
+            clearBtn.classList.add('hidden');
+            banner.classList.add('hidden');
+        }
+
+        if (_piTrendChart) { _piTrendChart.destroy(); }
+        _piTrendChart = new Chart(el.getContext('2d'), {
+            type: 'bar',
+            data: {
+                labels: PI_TREND_POINTS.map(p => p.label),
+                datasets: [{
+                    label: 'Passive Income (₹)',
+                    data: PI_TREND_POINTS.map(p => p.amount),
+                    backgroundColor: PI_TREND_POINTS.map((_, idx) => {
+                        if (_piSelectedTrendIdx === null) return '#10b981';
+                        return idx === _piSelectedTrendIdx ? '#6366f1' : 'rgba(16,185,129,0.3)';
+                    }),
+                    borderRadius: 6
+                }]
+            },
+            options: {
+                responsive: true, maintainAspectRatio: false,
+                onClick: (_, els) => {
+                    if (els && els[0]) {
+                        const idx = els[0].index;
+                        _piSelectedTrendIdx = (_piSelectedTrendIdx === idx) ? null : idx;
+                        renderPiTrendBar();
+                    }
+                },
+                plugins: { legend: { display: false } },
+                scales: {
+                    x: { ticks: { color: '#94a3b8', font: { size: 11 } }, grid: { display: false } },
+                    y: { ticks: { color: '#94a3b8', font: { size: 11 }, callback: v => fmtInrCompact(v) }, grid: { color: 'rgba(148,163,184,0.1)' } }
+                }
+            }
+        });
+    }
+
+    const PI_CALENDAR = {{ calendar_meta | tojson | safe }};
+    let _piSelectedDay = null;
+
+    function setMonthlyPiView(mode) {
+        const calWrap = document.getElementById('pi-monthly-calendar-wrap');
+        const brkWrap = document.getElementById('pi-monthly-breakdown-wrap');
+        const bBtn = document.getElementById('btn-pi-view-breakdown');
+        const cBtn = document.getElementById('btn-pi-view-calendar');
+        if (!calWrap || !brkWrap) return;
+        const isCal = mode === 'calendar';
+        calWrap.classList.toggle('hidden', !isCal);
+        brkWrap.classList.toggle('hidden', isCal);
+        bBtn.className = `flex-1 py-2 rounded-xl text-xs font-bold transition ${!isCal ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'}`;
+        cBtn.className = `flex-1 py-2 rounded-xl text-xs font-bold transition ${isCal ? 'bg-indigo-600 text-white' : 'text-slate-400 hover:text-white'}`;
+        if (isCal) renderPiCalendarGrid();
+    }
+
+    function renderPiCalendarGrid() {
+        const grid = document.getElementById('pi-calendar-grid');
+        if (!grid || !PI_CALENDAR) return;
+        let html = '';
+        for (let slot = 0; slot < PI_CALENDAR.total_slots; slot++) {
+            const d = slot - PI_CALENDAR.leading_empty + 1;
+            if (d < 1 || d > PI_CALENDAR.days_in_month) {
+                html += `<div class="h-14"></div>`;
+                continue;
+            }
+            const items = (PI_CALENDAR.items_by_day && PI_CALENDAR.items_by_day[String(d)]) || [];
+            const daySum = items.reduce((a, x) => a + (x.amount || 0), 0);
+            const isSel = _piSelectedDay === d;
+            const isToday = PI_CALENDAR.today_day === d;
+            const bgCls = isSel ? 'bg-indigo-600 border-indigo-400 text-white' : (daySum > 0 ? 'bg-emerald-500/15 border-emerald-500/40 hover:bg-emerald-500/25' : (isToday ? 'bg-slate-900 border-indigo-500/60' : 'bg-slate-950/60 border-slate-800/80 hover:border-slate-700'));
+            html += `
+                <button type="button" onclick="selectPiCalendarDay(${d})" class="h-14 rounded-xl border px-1 flex flex-col items-center justify-center gap-0.5 transition ${bgCls}">
+                    <span class="text-xs font-bold ${isSel ? 'text-white' : (isToday ? 'text-indigo-400' : 'text-slate-200')}">${d}</span>
+                    <span class="text-[9px] font-mono font-bold truncate max-w-full ${isSel ? 'text-white' : (daySum > 0 ? 'text-emerald-400' : 'text-slate-600')}">${daySum > 0 ? fmtInrCompact(daySum) : '—'}</span>
+                </button>`;
+        }
+        grid.innerHTML = html;
+        renderPiCalendarDayDetails();
+    }
+
+    function selectPiCalendarDay(day) {
+        _piSelectedDay = (_piSelectedDay === day) ? null : day;
+        renderPiCalendarGrid();
+    }
+
+    function renderPiCalendarDayDetails() {
+        const panel = document.getElementById('pi-calendar-day-details');
+        if (!panel) return;
+        if (_piSelectedDay === null) {
+            panel.innerHTML = `<i class="fa-regular fa-hand-pointer text-indigo-400 mr-1.5"></i>Tap any date in the calendar to view what passive income arrived on that day.`;
+            return;
+        }
+        const items = (PI_CALENDAR.items_by_day && PI_CALENDAR.items_by_day[String(_piSelectedDay)]) || [];
+        const dayTotal = items.reduce((a, x) => a + (x.amount || 0), 0);
+        const hdrDate = items[0]?.date_label || `${_piSelectedDay} ${PI_CALENDAR.month_name} ${PI_CALENDAR.year}`;
+        let body = '';
+        if (items.length === 0) {
+            body = `<p class="text-xs text-slate-400 py-2">No passive income payouts recorded on this date.</p>`;
+        } else {
+            body = `<div class="divide-y divide-slate-800/70">${items.map(it => `
+                <div class="py-2.5 flex items-start justify-between gap-3">
+                    <div class="min-w-0">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                            <span class="font-bold text-white text-xs">${it.title}</span>
+                            <span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold ${it.is_bank ? 'bg-indigo-500/15 text-indigo-300' : 'bg-emerald-500/15 text-emerald-300'}">${it.type_badge}</span>
+                        </div>
+                        <p class="text-[11px] text-slate-400 mt-0.5">${it.subtitle}</p>
+                    </div>
+                    <div class="text-right shrink-0">
+                        <p class="font-bold font-mono text-emerald-400 text-xs">₹${it.amount.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</p>
+                        ${it.tds_amount > 0 ? `<p class="text-[10px] text-amber-400">TDS: ₹${it.tds_amount.toLocaleString('en-IN', {minimumFractionDigits:2})}</p>` : ''}
+                    </div>
+                </div>`).join('')}</div>`;
+        }
+        panel.innerHTML = `
+            <div class="flex items-center justify-between border-b border-slate-800 pb-2.5 mb-2">
+                <div>
+                    <h4 class="font-bold text-sm text-white">${hdrDate}</h4>
+                    <p class="text-[11px] text-slate-400">${items.length} payout${items.length===1?'':'s'} on this date</p>
+                </div>
+                <div class="flex items-center gap-3">
+                    <span class="font-bold font-mono text-sm ${dayTotal>0?'text-emerald-400':'text-slate-400'}">₹${dayTotal.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</span>
+                    <button type="button" onclick="selectPiCalendarDay(${_piSelectedDay})" class="text-slate-400 hover:text-white">&times;</button>
+                </div>
+            </div>
+            ${body}`;
+    }
+
+    renderPiTrendBar();
+    renderPiCalendarGrid();
 </script>
 {% endblock %}

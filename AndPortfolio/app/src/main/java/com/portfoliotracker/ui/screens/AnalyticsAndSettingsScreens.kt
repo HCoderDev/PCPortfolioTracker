@@ -1,5 +1,6 @@
 package com.portfoliotracker.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -1047,6 +1048,9 @@ fun PassiveIncomeScreen(
     portfolioService: PortfolioService
 ) {
     var periodType by remember { mutableStateOf(FlowPeriodType.MONTHLY) }
+    var showCalendarView by remember { mutableStateOf(false) }
+    var selectedCalendarDay by remember { mutableStateOf<Int?>(null) }
+    var selectedTrendLabel by remember { mutableStateOf<String?>(null) }
     val calNow = Calendar.getInstance()
     var selectedYear by remember { mutableStateOf(calNow.get(Calendar.YEAR)) }
     var selectedMonth by remember { mutableStateOf(calNow.get(Calendar.MONTH) + 1) }
@@ -1056,6 +1060,16 @@ fun PassiveIncomeScreen(
     var searchText by remember { mutableStateOf("") }
     var showLogIncome by remember { mutableStateOf(false) }
     var showIncomeRules by remember { mutableStateOf(false) }
+
+    fun shiftMonth(delta: Int) {
+        val next = Calendar.getInstance().apply {
+            set(selectedYear, (selectedMonth - 1).coerceIn(0, 11), 1)
+            add(Calendar.MONTH, delta)
+        }
+        selectedYear = next.get(Calendar.YEAR)
+        selectedMonth = next.get(Calendar.MONTH) + 1
+        selectedCalendarDay = null
+    }
 
     val ignoredRuleLabels = remember(state.categories, state.assets, prefs) {
         buildList {
@@ -1204,14 +1218,32 @@ fun PassiveIncomeScreen(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                SegmentedControl(FlowPeriodType.values().map { it.label }, periodType.ordinal) { periodType = FlowPeriodType.values()[it] }
+                SegmentedControl(FlowPeriodType.values().map { it.label }, periodType.ordinal) {
+                    periodType = FlowPeriodType.values()[it]
+                    selectedTrendLabel = null
+                    selectedCalendarDay = null
+                }
                 Spacer(Modifier.height(8.dp))
                 when (periodType) {
-                    FlowPeriodType.MONTHLY -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        DropdownSelector("Month", monthNames[selectedMonth - 1], (1..12).map { monthNames[it - 1] to it }, { selectedMonth = it }, Modifier.weight(1f))
-                        DropdownSelector("Year", selectedYear.toString(), availableYears.map { it.toString() to it }, { selectedYear = it }, Modifier.weight(1f))
+                    FlowPeriodType.MONTHLY -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        IconButton(onClick = { shiftMonth(-1) }, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Default.ChevronLeft, contentDescription = "Previous Month", tint = AppTheme.Accent)
+                        }
+                        DropdownSelector("Month", monthNames[selectedMonth - 1], (1..12).map { monthNames[it - 1] to it }, { selectedMonth = it; selectedCalendarDay = null }, Modifier.weight(1f))
+                        DropdownSelector("Year", selectedYear.toString(), availableYears.map { it.toString() to it }, { selectedYear = it; selectedCalendarDay = null }, Modifier.weight(0.85f))
+                        IconButton(onClick = { shiftMonth(1) }, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Default.ChevronRight, contentDescription = "Next Month", tint = AppTheme.Accent)
+                        }
                     }
-                    FlowPeriodType.YEARLY -> DropdownSelector("Year", selectedYear.toString(), availableYears.map { it.toString() to it }, { selectedYear = it })
+                    FlowPeriodType.YEARLY -> Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        IconButton(onClick = { selectedYear--; selectedTrendLabel = null }, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Default.ChevronLeft, contentDescription = "Previous Year", tint = AppTheme.Accent)
+                        }
+                        DropdownSelector("Year", selectedYear.toString(), availableYears.map { it.toString() to it }, { selectedYear = it; selectedTrendLabel = null }, Modifier.weight(1f))
+                        IconButton(onClick = { selectedYear++; selectedTrendLabel = null }, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Default.ChevronRight, contentDescription = "Next Year", tint = AppTheme.Accent)
+                        }
+                    }
                     FlowPeriodType.CUSTOM -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         DatePickerRow("From", customStartMillis, { customStartMillis = it })
                         DatePickerRow("To", customEndMillis, { customEndMillis = it })
@@ -1280,24 +1312,33 @@ fun PassiveIncomeScreen(
             }
         }
 
-        // Consolidated Passive Income Section (All Sources)
-        if (allRecords.isNotEmpty()) {
+        // Consolidated Passive Income Section (Lifetime Only)
+        if (periodType == FlowPeriodType.LIFETIME && allRecords.isNotEmpty()) {
             item { ConsolidatedPassiveIncomeSection(allRecords) }
         }
 
-        // Period Matrix / Bank Summary / Trend Chart
+        // Period Matrix / Bank Summary / Interactive Trend Chart / Calendar
         if (periodType == FlowPeriodType.YEARLY) {
             item {
                 val c = Calendar.getInstance()
-                val bars = (1..12).map { m ->
-                    val sum = filtered.filter { c.timeInMillis = it.dateMillis; (c.get(Calendar.MONTH) + 1) == m }.sumOf { it.grossAmountINR }
-                    shortMonths[m - 1] to sum
+                val pts = (1..12).map { m ->
+                    val mRecs = filtered.filter { c.timeInMillis = it.dateMillis; (c.get(Calendar.MONTH) + 1) == m }
+                    val tot = mRecs.sumOf { it.grossAmountINR }
+                    val divA = mRecs.filter { it.category == ConsolidatedPassiveIncomeCategory.DIVIDEND_INCOME }.sumOf { it.grossAmountINR }
+                    val intA = mRecs.filter {
+                        it.category == ConsolidatedPassiveIncomeCategory.BANK_SAVINGS_INTEREST ||
+                            it.category == ConsolidatedPassiveIncomeCategory.FD_INTEREST ||
+                            it.category == ConsolidatedPassiveIncomeCategory.BOND_INTEREST
+                    }.sumOf { it.grossAmountINR }
+                    val othA = (tot - divA - intA).coerceAtLeast(0.0)
+                    InteractiveTrendBarPoint(shortMonths[m - 1], "${monthNames[m - 1]} $selectedYear", tot, mRecs.size, divA, intA, othA)
                 }
-                AppCard {
-                    Text("Monthly Passive Income Trend ($selectedYear)", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(10.dp))
-                    SimpleBarChartView(bars, barColor = AppTheme.Profit)
-                }
+                InteractivePassiveTrendChartCard(
+                    title = "Monthly Passive Income Trend ($selectedYear)",
+                    points = pts,
+                    selectedLabel = selectedTrendLabel,
+                    onSelectLabel = { lbl -> selectedTrendLabel = if (selectedTrendLabel == lbl) null else lbl }
+                )
             }
             val yearlyBySource = filtered.groupBy { it.sourceName }.entries.sortedByDescending { e -> e.value.sumOf { it.grossAmountINR } }
             if (yearlyBySource.isNotEmpty()) {
@@ -1333,15 +1374,24 @@ fun PassiveIncomeScreen(
         } else if (periodType == FlowPeriodType.LIFETIME) {
             item {
                 val c = Calendar.getInstance()
-                val bars = availableYears.reversed().map { yr ->
-                    val sum = filtered.filter { c.timeInMillis = it.dateMillis; c.get(Calendar.YEAR) == yr }.sumOf { it.grossAmountINR }
-                    yr.toString() to sum
+                val pts = availableYears.reversed().map { yr ->
+                    val yRecs = filtered.filter { c.timeInMillis = it.dateMillis; c.get(Calendar.YEAR) == yr }
+                    val tot = yRecs.sumOf { it.grossAmountINR }
+                    val divA = yRecs.filter { it.category == ConsolidatedPassiveIncomeCategory.DIVIDEND_INCOME }.sumOf { it.grossAmountINR }
+                    val intA = yRecs.filter {
+                        it.category == ConsolidatedPassiveIncomeCategory.BANK_SAVINGS_INTEREST ||
+                            it.category == ConsolidatedPassiveIncomeCategory.FD_INTEREST ||
+                            it.category == ConsolidatedPassiveIncomeCategory.BOND_INTEREST
+                    }.sumOf { it.grossAmountINR }
+                    val othA = (tot - divA - intA).coerceAtLeast(0.0)
+                    InteractiveTrendBarPoint(yr.toString(), "Year $yr", tot, yRecs.size, divA, intA, othA)
                 }
-                AppCard {
-                    Text("Lifetime Income Growth Trend", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(10.dp))
-                    SimpleBarChartView(bars, barColor = AppTheme.Profit)
-                }
+                InteractivePassiveTrendChartCard(
+                    title = "Lifetime Income Growth Trend",
+                    points = pts,
+                    selectedLabel = selectedTrendLabel,
+                    onSelectLabel = { lbl -> selectedTrendLabel = if (selectedTrendLabel == lbl) null else lbl }
+                )
             }
             val lifeBySource = filtered.groupBy { it.sourceName }.entries.sortedByDescending { e -> e.value.sumOf { it.grossAmountINR } }
             if (lifeBySource.isNotEmpty()) {
@@ -1376,38 +1426,61 @@ fun PassiveIncomeScreen(
                 }
             }
         } else {
-            val bankRecs = filtered.filter { it.isBankingModuleEntry }
-            if (bankRecs.isNotEmpty()) {
+            if (periodType == FlowPeriodType.MONTHLY) {
                 item {
-                    val bankGross = bankRecs.sumOf { it.grossAmountINR }
-                    val bankTds = bankRecs.sumOf { it.tdsAmountINR }
-                    AppCard {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text("Bank Interest Summary", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                            PillBadge("₹${bankGross.formattedComma()}", AppTheme.Profit)
-                        }
-                        if (bankTds > 0) Text("Total TDS Deducted: ₹${bankTds.formattedComma()}", fontSize = 11.sp, color = AppTheme.Warning)
-                        Spacer(Modifier.height(6.dp))
-                        bankRecs.take(10).forEach { bRec ->
-                            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(bRec.sourceName, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                Text("₹${bRec.grossAmountINR.formattedComma()}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = AppTheme.Profit)
+                    SegmentedControl(
+                        options = listOf("Breakdown", "Calendar"),
+                        selectedIndex = if (showCalendarView) 1 else 0,
+                        onSelect = { showCalendarView = (it == 1) }
+                    )
+                }
+            }
+            if (periodType == FlowPeriodType.MONTHLY && showCalendarView) {
+                item {
+                    PassiveIncomeCalendarSection(
+                        year = selectedYear,
+                        month = selectedMonth,
+                        monthNames = monthNames,
+                        records = filtered,
+                        selectedDay = selectedCalendarDay,
+                        onSelectDay = { day -> selectedCalendarDay = if (selectedCalendarDay == day) null else day },
+                        onShiftMonth = { shiftMonth(it) }
+                    )
+                }
+            } else {
+                val bankRecs = filtered.filter { it.isBankingModuleEntry }
+                if (bankRecs.isNotEmpty()) {
+                    item {
+                        val bankGross = bankRecs.sumOf { it.grossAmountINR }
+                        val bankTds = bankRecs.sumOf { it.tdsAmountINR }
+                        AppCard {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("Bank Interest Summary", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                PillBadge("₹${bankGross.formattedComma()}", AppTheme.Profit)
+                            }
+                            if (bankTds > 0) Text("Total TDS Deducted: ₹${bankTds.formattedComma()}", fontSize = 11.sp, color = AppTheme.Warning)
+                            Spacer(Modifier.height(6.dp))
+                            bankRecs.take(10).forEach { bRec ->
+                                Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(bRec.sourceName, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                    Text("₹${bRec.grossAmountINR.formattedComma()}", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = AppTheme.Profit)
+                                }
                             }
                         }
                     }
                 }
-            }
-            val catBreak = filtered.groupBy { it.category }.entries.sortedByDescending { e -> e.value.sumOf { it.grossAmountINR } }
-            if (catBreak.isNotEmpty()) {
-                item {
-                    AppCard {
-                        Text("Period Category & Source Breakdown", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(6.dp))
-                        catBreak.forEach { (catEnum, recs) ->
-                            val sum = recs.sumOf { it.grossAmountINR }
-                            Row(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("${catEnum.rawValue} (${recs.size})", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                Text("₹${sum.formattedComma()}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AppTheme.Profit)
+                val catBreak = filtered.groupBy { it.category }.entries.sortedByDescending { e -> e.value.sumOf { it.grossAmountINR } }
+                if (catBreak.isNotEmpty()) {
+                    item {
+                        AppCard {
+                            Text("Period Category & Source Breakdown", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(6.dp))
+                            catBreak.forEach { (catEnum, recs) ->
+                                val sum = recs.sumOf { it.grossAmountINR }
+                                Row(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("${catEnum.rawValue} (${recs.size})", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("₹${sum.formattedComma()}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AppTheme.Profit)
+                                }
                             }
                         }
                     }
@@ -1445,6 +1518,288 @@ fun PassiveIncomeScreen(
     }
     if (showIncomeRules) {
         CategoryPassiveIncomeRulesDialog(state, prefs, prefsStore, portfolioService) { showIncomeRules = false }
+    }
+}
+
+private data class InteractiveTrendBarPoint(
+    val label: String,
+    val fullLabel: String,
+    val amount: Double,
+    val count: Int,
+    val dividendAmount: Double,
+    val interestAmount: Double,
+    val otherAmount: Double
+)
+
+@Composable
+private fun InteractivePassiveTrendChartCard(
+    title: String,
+    points: List<InteractiveTrendBarPoint>,
+    selectedLabel: String?,
+    onSelectLabel: (String) -> Unit
+) {
+    val selectedPt = points.firstOrNull { it.label == selectedLabel }
+    val chartTotal = points.sumOf { it.amount }
+    val maxAmt = max(1.0, points.maxOfOrNull { it.amount } ?: 1.0)
+    AppCard {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.Top) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    selectedPt?.let { "Showing ${it.fullLabel}" } ?: "Tap any bar to inspect payout breakdown",
+                    fontSize = 10.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (selectedPt != null) {
+                TextButton(onClick = { onSelectLabel(selectedPt.label) }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp), modifier = Modifier.height(26.dp)) {
+                    Text("Clear", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+        if (selectedPt != null) {
+            Spacer(Modifier.height(8.dp))
+            val sharePct = if (chartTotal > 0) (selectedPt.amount / chartTotal) * 100.0 else 0.0
+            Row(
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(AppTheme.Profit.copy(alpha = 0.12f)).padding(10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(selectedPt.fullLabel, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text("${selectedPt.count} payout${if (selectedPt.count == 1) "" else "s"} · ${sharePct.formatted2()}% share", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text("₹${selectedPt.amount.formattedComma()}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AppTheme.Profit, fontFamily = FontFamily.Monospace)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (selectedPt.dividendAmount > 0) Text("Div: ₹${selectedPt.dividendAmount.formattedCompact("INR")}", fontSize = 9.sp, color = AppTheme.Profit)
+                        if (selectedPt.interestAmount > 0) Text("Int: ₹${selectedPt.interestAmount.formattedCompact("INR")}", fontSize = 9.sp, color = AppTheme.Accent)
+                        if (selectedPt.otherAmount > 0) Text("Oth: ₹${selectedPt.otherAmount.formattedCompact("INR")}", fontSize = 9.sp, color = AppTheme.Warning)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth().height(135.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.Bottom
+        ) {
+            points.forEach { pt ->
+                val isSel = pt.label == selectedLabel
+                val ratio = if (pt.amount > 0) max(0.06f, (pt.amount / maxAmt).toFloat()) else 0.03f
+                val barColor = when {
+                    isSel -> AppTheme.Accent
+                    selectedLabel != null -> AppTheme.Profit.copy(alpha = 0.35f)
+                    pt.amount > 0 -> AppTheme.Profit
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.2f)
+                }
+                Column(
+                    modifier = Modifier.weight(1f).fillMaxHeight().clickable { onSelectLabel(pt.label) },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Bottom
+                ) {
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.75f)
+                                .fillMaxHeight(ratio)
+                                .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
+                                .background(barColor)
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        pt.label,
+                        fontSize = 9.sp,
+                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isSel) AppTheme.Accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PassiveIncomeCalendarSection(
+    year: Int,
+    month: Int,
+    monthNames: Array<String>,
+    records: List<ConsolidatedIncomeRecord>,
+    selectedDay: Int?,
+    onSelectDay: (Int) -> Unit,
+    onShiftMonth: (Int) -> Unit
+) {
+    val cal = Calendar.getInstance()
+    val firstOfMonth = remember(year, month) {
+        Calendar.getInstance().apply { set(year, (month - 1).coerceIn(0, 11), 1, 0, 0, 0) }
+    }
+    val daysInMonth = firstOfMonth.getActualMaximum(Calendar.DAY_OF_MONTH)
+    val leadingEmpty = (firstOfMonth.get(Calendar.DAY_OF_WEEK) - Calendar.SUNDAY).coerceIn(0, 6)
+    val totalSlots = ((leadingEmpty + daysInMonth + 6) / 7) * 7
+    val todayCal = Calendar.getInstance()
+    val isCurrentMonth = todayCal.get(Calendar.YEAR) == year && (todayCal.get(Calendar.MONTH) + 1) == month
+    val todayDay = todayCal.get(Calendar.DAY_OF_MONTH)
+
+    val itemsByDay = remember(records, year, month) {
+        val map = HashMap<Int, MutableList<ConsolidatedIncomeRecord>>()
+        val c = Calendar.getInstance()
+        for (r in records) {
+            c.timeInMillis = r.dateMillis
+            if (c.get(Calendar.YEAR) == year && (c.get(Calendar.MONTH) + 1) == month) {
+                map.getOrPut(c.get(Calendar.DAY_OF_MONTH)) { mutableListOf() }.add(r)
+            }
+        }
+        map.values.forEach { list -> list.sortByDescending { it.grossAmountINR } }
+        map
+    }
+    val activeDaysCount = itemsByDay.count { it.value.isNotEmpty() }
+    val monthTotal = records.sumOf { it.grossAmountINR }
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        AppCard {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { onShiftMonth(-1) }, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Default.ChevronLeft, contentDescription = "Previous", tint = AppTheme.Accent)
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("${monthNames[month - 1]} $year", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (activeDaysCount == 0) "No passive income dates" else "$activeDaysCount payout day${if (activeDaysCount == 1) "" else "s"} · ${records.size} entries",
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = { onShiftMonth(1) }, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Default.ChevronRight, contentDescription = "Next", tint = AppTheme.Accent)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf("SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT").forEach { d ->
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        Text(d, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                for (rowStart in 0 until totalSlots step 7) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        for (offset in 0 until 7) {
+                            val dayNum = (rowStart + offset) - leadingEmpty + 1
+                            if (dayNum < 1 || dayNum > daysInMonth) {
+                                Spacer(modifier = Modifier.weight(1f).height(46.dp))
+                            } else {
+                                val dayItems = itemsByDay[dayNum].orEmpty()
+                                val daySum = dayItems.sumOf { it.grossAmountINR }
+                                val isSel = selectedDay == dayNum
+                                val isToday = isCurrentMonth && todayDay == dayNum
+                                val bg = when {
+                                    isSel -> AppTheme.Accent
+                                    daySum > 0 -> AppTheme.Profit.copy(alpha = 0.14f)
+                                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                                }
+                                val borderColor = when {
+                                    isSel -> AppTheme.Accent
+                                    isToday -> AppTheme.Accent.copy(alpha = 0.7f)
+                                    daySum > 0 -> AppTheme.Profit.copy(alpha = 0.35f)
+                                    else -> Color.Transparent
+                                }
+                                Surface(
+                                    modifier = Modifier.weight(1f).height(46.dp).clickable { onSelectDay(dayNum) },
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = bg,
+                                    border = if (borderColor != Color.Transparent) BorderStroke(1.dp, borderColor) else null
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxSize().padding(2.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Text(
+                                            dayNum.toString(),
+                                            fontSize = 11.sp,
+                                            fontWeight = if (isSel || daySum > 0) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isSel) Color.White else if (isToday) AppTheme.Accent else MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            if (daySum > 0) "₹${daySum.formattedCompact("INR")}" else "—",
+                                            fontSize = 8.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isSel) Color.White else if (daySum > 0) AppTheme.Profit else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Clip
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            HorizontalDivider()
+            Spacer(Modifier.height(8.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column {
+                    Text("TOTAL FOR ${monthNames[month - 1].uppercase()} $year", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("${records.size} receipts across $activeDaysCount active day${if (activeDaysCount == 1) "" else "s"}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text("₹${monthTotal.formattedComma()}", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = if (monthTotal > 0) AppTheme.Profit else MaterialTheme.colorScheme.onSurfaceVariant, fontFamily = FontFamily.Monospace)
+            }
+        }
+
+        if (selectedDay != null) {
+            val dayItems = itemsByDay[selectedDay].orEmpty()
+            val dayTotal = dayItems.sumOf { it.grossAmountINR }
+            val dateMillis = Calendar.getInstance().apply { set(year, (month - 1).coerceIn(0, 11), selectedDay) }.timeInMillis
+            AppCard {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Column {
+                        Text(Formatters.formatDateAbbreviated(dateMillis), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text("${dayItems.size} payout${if (dayItems.size == 1) "" else "s"} on this date", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("₹${dayTotal.formattedComma()}", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = if (dayTotal > 0) AppTheme.Profit else MaterialTheme.colorScheme.onSurfaceVariant, fontFamily = FontFamily.Monospace)
+                        IconButton(onClick = { onSelectDay(selectedDay) }, modifier = Modifier.size(24.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "Close", modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                HorizontalDivider()
+                if (dayItems.isEmpty()) {
+                    Text("No passive income payouts recorded on ${Formatters.formatDateAbbreviated(dateMillis)}.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+                } else {
+                    dayItems.forEach { itRec ->
+                        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(itRec.sourceName, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                    PillBadge(itRec.category.rawValue, if (itRec.isBankingModuleEntry) AppTheme.Accent else AppTheme.Profit)
+                                }
+                                Text(itRec.subtitle, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text("₹${itRec.grossAmountINR.formattedComma()}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = AppTheme.Profit, fontFamily = FontFamily.Monospace)
+                                if (itRec.tdsAmountINR > 0) Text("TDS: ₹${itRec.tdsAmountINR.formatted2()}", fontSize = 9.sp, color = AppTheme.Warning)
+                            }
+                        }
+                        HorizontalDivider()
+                    }
+                }
+            }
+        } else {
+            AppCard {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.TouchApp, contentDescription = null, tint = AppTheme.Accent, modifier = Modifier.size(18.dp))
+                    Text("Tap any date in the calendar to view what passive income arrived on that day.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
     }
 }
 

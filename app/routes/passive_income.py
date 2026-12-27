@@ -421,6 +421,113 @@ def index():
         })
     category_flows.sort(key=lambda x: x['total_income'], reverse=True)
 
+    # Interactive Trend Chart Data (Yearly & Lifetime)
+    import calendar as _cal
+    short_months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+    full_months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
+    trend_chart_points = []
+    if period_type == 'yearly':
+        buckets_m = {m: {'total': 0.0, 'count': 0, 'div': 0.0, 'int': 0.0, 'oth': 0.0} for m in range(1, 13)}
+        for item in passive_tx_list:
+            if item['year'] == selected_year:
+                b = buckets_m[item['month']]
+                b['total'] += item['amount_inr']
+                b['count'] += 1
+                grp = item['group']
+                if grp == 'dividends':
+                    b['div'] += item['amount_inr']
+                elif grp == 'interest':
+                    b['int'] += item['amount_inr']
+                else:
+                    b['oth'] += item['amount_inr']
+        for m in range(1, 13):
+            b = buckets_m[m]
+            trend_chart_points.append({
+                'label': short_months[m - 1],
+                'full_label': f"{full_months[m - 1]} {selected_year}",
+                'amount': round(b['total'], 2),
+                'count': b['count'],
+                'dividend_amount': round(b['div'], 2),
+                'interest_amount': round(b['int'], 2),
+                'other_amount': round(b['oth'], 2),
+            })
+    elif period_type == 'lifetime':
+        buckets_y = {}
+        for item in passive_tx_list:
+            yr = item['year']
+            if yr not in buckets_y:
+                buckets_y[yr] = {'total': 0.0, 'count': 0, 'div': 0.0, 'int': 0.0, 'oth': 0.0}
+            b = buckets_y[yr]
+            b['total'] += item['amount_inr']
+            b['count'] += 1
+            grp = item['group']
+            if grp == 'dividends':
+                b['div'] += item['amount_inr']
+            elif grp == 'interest':
+                b['int'] += item['amount_inr']
+            else:
+                b['oth'] += item['amount_inr']
+        for yr in range(starting_year, current_year + 1):
+            b = buckets_y.get(yr, {'total': 0.0, 'count': 0, 'div': 0.0, 'int': 0.0, 'oth': 0.0})
+            trend_chart_points.append({
+                'label': str(yr),
+                'full_label': f"Year {yr}",
+                'amount': round(b['total'], 2),
+                'count': b['count'],
+                'dividend_amount': round(b['div'], 2),
+                'interest_amount': round(b['int'], 2),
+                'other_amount': round(b['oth'], 2),
+            })
+
+    # Monthly Calendar Data
+    first_wd_mon0, days_in_month = _cal.monthrange(selected_year, selected_month)
+    leading_empty_days = (first_wd_mon0 + 1) % 7  # Convert Mon=0..Sun=6 to Sun=0..Sat=6
+    total_cal_slots = ((leading_empty_days + days_in_month + 6) // 7) * 7
+    calendar_items_by_day = {}
+    if period_type == 'monthly':
+        for item in period_txs:
+            tx = item['tx']
+            dt = tx['date']
+            day = dt.day
+            is_bank = bool(item.get('is_banking'))
+            sub_parts = []
+            if is_bank:
+                sub_parts.append(item.get('bank_bucket') or 'Bank Interest')
+            else:
+                if tx.get('category_name'):
+                    sub_parts.append(tx['category_name'])
+                if tx.get('broker_name'):
+                    sub_parts.append(tx['broker_name'])
+            if tx.get('notes'):
+                sub_parts.append(tx['notes'])
+            calendar_items_by_day.setdefault(str(day), []).append({
+                'title': tx.get('asset_name') or 'Unknown Source',
+                'subtitle': ' · '.join(sub_parts) or 'Passive Income',
+                'type_badge': tx.get('raw_type') or tx.get('type') or 'INCOME',
+                'amount': round(float(item['amount_inr']), 2),
+                'tds_amount': round(float(tx.get('tds_amount') or 0.0), 2),
+                'is_bank': is_bank,
+                'date_label': dt.strftime('%a, %d %b %Y'),
+            })
+        for dk in calendar_items_by_day:
+            calendar_items_by_day[dk].sort(key=lambda x: x['amount'], reverse=True)
+
+    # Prev/Next month coordinates for instant steppers
+    prev_m = 12 if selected_month == 1 else selected_month - 1
+    prev_m_y = selected_year - 1 if selected_month == 1 else selected_year
+    next_m = 1 if selected_month == 12 else selected_month + 1
+    next_m_y = selected_year + 1 if selected_month == 12 else selected_year
+    calendar_meta = {
+        'year': selected_year,
+        'month': selected_month,
+        'month_name': full_months[selected_month - 1],
+        'days_in_month': days_in_month,
+        'leading_empty': leading_empty_days,
+        'total_slots': total_cal_slots,
+        'today_day': now_dt.day if (now_dt.year == selected_year and now_dt.month == selected_month) else None,
+        'items_by_day': calendar_items_by_day,
+    }
+
     # Yearly Matrix Grid Data (Selected Year)
     yearly_matrix = []
     year_tx_all = [item for item in passive_tx_list if item['year'] == selected_year]
@@ -582,4 +689,11 @@ def index():
         configurable_categories=configurable_categories,
         ignored_rule_labels=ignored_rule_labels,
         search_query=search_query,
+        trend_chart_points=trend_chart_points,
+        calendar_meta=calendar_meta,
+        prev_month=prev_m,
+        prev_month_year=prev_m_y,
+        next_month=next_m,
+        next_month_year=next_m_y,
+        view_mode=request.args.get('view', 'breakdown'),
     )
