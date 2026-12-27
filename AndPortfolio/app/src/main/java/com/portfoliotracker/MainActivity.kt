@@ -151,6 +151,7 @@ private fun MainPortfolioScaffold(
     var showSubCategoryAllocation by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var pendingRestoreBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var pendingReplaceUri by remember { mutableStateOf<Uri?>(null) }
 
     val exportDbLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri: Uri? ->
         uri ?: return@rememberLauncherForActivityResult
@@ -176,6 +177,10 @@ private fun MainPortfolioScaffold(
         }.onFailure {
             Toast.makeText(context, "Import error: ${it.message}", Toast.LENGTH_LONG).show()
         }
+    }
+
+    val replaceDbLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) pendingReplaceUri = uri
     }
 
     val selectedNavItem = remember(currentRoute) {
@@ -315,6 +320,14 @@ private fun MainPortfolioScaffold(
                                 onClick = {
                                     showOverflowMenu = false
                                     exportDbLauncher.launch("PortfolioTrackerBackup-${com.portfoliotracker.domain.Formatters.formatIsoDate(System.currentTimeMillis())}.sqlite")
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Replace Existing Backup...") },
+                                leadingIcon = { Icon(Icons.Default.Sync, null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    replaceDbLauncher.launch(arrayOf("*/*"))
                                 }
                             )
                             DropdownMenuItem(
@@ -513,7 +526,7 @@ private fun MainPortfolioScaffold(
                             onDeleted = { navController.popBackStack() }
                         )
                     }
-                    composable(Routes.FLOWS) { PortfolioFlowsScreen(state, vm.portfolioService) }
+                    composable(Routes.FLOWS) { PortfolioFlowsScreen(state, vm.portfolioService, vm.bankingService) }
                     composable(Routes.BUY_DECISION_HELPER) { BuyDecisionHelperListScreen(state, vm.portfolioService) }
                     composable(Routes.PASSIVE_INCOME) { PassiveIncomeScreen(state, prefs, vm.prefsStore, vm.portfolioService) }
                     composable(Routes.REMINDERS) { RemindersListScreen(state, vm.portfolioService) }
@@ -645,6 +658,31 @@ private fun MainPortfolioScaffold(
             },
             dismissButton = {
                 TextButton(onClick = { pendingRestoreBytes = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    pendingReplaceUri?.let { targetUri ->
+        AlertDialog(
+            onDismissRequest = { pendingReplaceUri = null },
+            title = { Text("Replace Existing Backup?") },
+            text = { Text("This will overwrite the selected external backup file with a fresh standalone snapshot of your current portfolio database.") },
+            confirmButton = {
+                Button(onClick = {
+                    runCatching {
+                        val bytes = vm.exportDatabaseBytes()
+                        context.contentResolver.openOutputStream(targetUri, "wt")?.use { it.write(bytes) }
+                            ?: context.contentResolver.openOutputStream(targetUri)?.use { it.write(bytes) }
+                            ?: error("Unable to open selected file for writing.")
+                        Toast.makeText(context, "Replaced existing backup successfully.", Toast.LENGTH_LONG).show()
+                    }.onFailure {
+                        Toast.makeText(context, "Replace backup failed: ${it.message}", Toast.LENGTH_LONG).show()
+                    }
+                    pendingReplaceUri = null
+                }) { Text("Replace Backup") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingReplaceUri = null }) { Text("Cancel") }
             }
         )
     }

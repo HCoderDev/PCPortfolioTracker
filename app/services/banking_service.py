@@ -1010,6 +1010,49 @@ class BankingService:
         BankTransactionRepository.delete(tx_id)
 
     @staticmethod
+    def is_salary_credit(tx: dict) -> bool:
+        return bool(tx and tx.get('transaction_type') == 'Salary / Income Credit')
+
+    @staticmethod
+    def can_toggle_salary_status(tx: dict) -> bool:
+        if not tx or tx.get('entry_side') != 'Credit':
+            return False
+        if (
+            tx.get('transfer_group_uuid')
+            or tx.get('linked_fd_uuid')
+            or tx.get('linked_credit_card_tx_uuid')
+        ):
+            return False
+        if tx.get('transaction_type') in ('Opening Balance', 'FD Closure', 'FD Interest Payout', 'FD Renewal', 'Interest Credit'):
+            return False
+        return True
+
+    @staticmethod
+    def toggle_salary_status(tx_id: int, force_salary: bool = None) -> dict:
+        tx = BankTransactionRepository.get_by_id(tx_id)
+        if not tx:
+            raise BankingValidationError("Bank transaction not found.")
+        if not BankingService.can_toggle_salary_status(tx):
+            raise BankingValidationError("This credit entry cannot be marked as Salary.")
+        currently_salary = BankingService.is_salary_credit(tx)
+        next_salary = (not currently_salary) if force_salary is None else bool(force_salary)
+        new_type = 'Salary / Income Credit' if next_salary else 'Deposit'
+        prev_type = tx.get('transaction_type') or 'Deposit'
+        stamp = datetime.now().strftime('%d %b %Y, %I:%M %p')
+        entry_note = f"Marked {new_type} (was {prev_type}) on {stamp}"
+        existing_log = (tx.get('audit_log') or '').strip()
+        new_log = f"{existing_log}\n{entry_note}".strip() if existing_log else entry_note
+        BankTransactionRepository.update(tx_id, {
+            'transaction_type': new_type,
+            'audit_log': new_log,
+        })
+        return {
+            'id': tx_id,
+            'is_salary': next_salary,
+            'transaction_type': new_type,
+        }
+
+    @staticmethod
     def create_fixed_deposit(data: dict) -> int:
         deposit_kind = data.get('deposit_kind') or 'Fixed Deposit (FD)'
         booking_date = data.get('booking_date') or datetime.now(timezone.utc)
@@ -1881,6 +1924,178 @@ class BankingPortfolioIntegration:
                 'total_interest_gross': round(acc_pi, 2),
             }
         return result
+
+    @staticmethod
+    def monthly_savings_metric(year: int, month: int, bank_txs: list, expenses: list) -> dict:
+        sal_sum = 0.0
+        sal_cnt = 0
+        for tx in bank_txs:
+            if not BankingService.is_salary_credit(tx):
+                continue
+            dt = tx.get('transaction_date')
+            if dt and dt.year == year and dt.month == month:
+                sal_sum += float(tx.get('amount') or 0.0)
+                sal_cnt += 1
+
+        exp_sum = 0.0
+        exp_cnt = 0
+        for exp in expenses:
+            dt = exp.get('expense_date')
+            if dt and dt.year == year and dt.month == month:
+                exp_sum += float(exp.get('amount') or 0.0)
+                exp_cnt += 1
+
+        has_valid = sal_sum > 0 and exp_cnt > 0
+        net_savings = (sal_sum - exp_sum) if has_valid else None
+        pct = (((sal_sum - exp_sum) / sal_sum) * 100.0) if (has_valid and sal_sum > 0) else None
+        return {
+            'year': year,
+            'month': month,
+            'salary_income': round(sal_sum, 2),
+            'expenses_total': round(exp_sum, 2),
+            'salary_count': sal_cnt,
+            'expense_count': exp_cnt,
+            'has_valid_comparison': has_valid,
+            'net_savings': round(net_savings, 2) if net_savings is not None else None,
+            'savings_percentage': round(pct, 2) if pct is not None else None,
+        }
+
+    @staticmethod
+    def yearly_savings_metric(year: int, bank_txs: list, expenses: list) -> dict:
+        sal_by_m = {}
+        exp_by_m = {}
+        for tx in bank_txs:
+            if not BankingService.is_salary_credit(tx):
+                continue
+            dt = tx.get('transaction_date')
+            if dt and dt.year == year:
+                s, c = sal_by_m.get(dt.month, (0.0, 0))
+                sal_by_m[dt.month] = (s + float(tx.get('amount') or 0.0), c + 1)
+        for exp in expenses:
+            dt = exp.get('expense_date')
+            if dt and dt.year == year:
+                s, c = exp_by_m.get(dt.month, (0.0, 0))
+                exp_by_m[dt.month] = (s + float(exp.get('amount') or 0.0), c + 1)
+
+        months = []
+        tot_sal = tot_exp = cov_sal = cov_exp = 0.0
+        cov_cnt = 0
+        for m in range(1, 13):
+            s_amt, s_cnt = sal_by_m.get(m, (0.0, 0))
+            e_amt, e_cnt = exp_by_m.get(m, (0.0, 0))
+            has_valid = s_amt > 0 and e_cnt > 0
+            net_s = (s_amt - e_amt) if has_valid else None
+            pct = (((s_amt - e_amt) / s_amt) * 100.0) if (has_valid and s_amt > 0) else None
+            months.append({
+                'year': year, 'month': m,
+                'salary_income': round(s_amt, 2), 'expenses_total': round(e_amt, 2),
+                'salary_count': s_cnt, 'expense_count': e_cnt,
+                'has_valid_comparison': has_valid,
+                'net_savings': round(net_s, 2) if net_s is not None else None,
+                'savings_percentage': round(pct, 2) if pct is not None else None,
+            })
+            tot_sal += s_amt
+            tot_exp += e_amt
+            if has_valid:
+                cov_cnt += 1
+                cov_sal += s_amt
+                cov_exp += e_amt
+
+        has_valid_yr = cov_cnt > 0 and cov_sal > 0
+        return {
+            'year': year,
+            'total_salary_in_year': round(tot_sal, 2),
+            'total_expenses_in_year': round(tot_exp, 2),
+            'covered_month_count': cov_cnt,
+            'covered_salary': round(cov_sal, 2),
+            'covered_expenses': round(cov_exp, 2),
+            'has_valid_comparison': has_valid_yr,
+            'net_savings': round(cov_sal - cov_exp, 2) if has_valid_yr else None,
+            'savings_percentage': round(((cov_sal - cov_exp) / cov_sal) * 100.0, 2) if has_valid_yr else None,
+            'monthly_metrics': months,
+        }
+
+    @staticmethod
+    def lifetime_savings_summary(years_range: list, bank_txs: list, expenses: list) -> dict:
+        all_years = set(years_range)
+        for tx in bank_txs:
+            if BankingService.is_salary_credit(tx) and tx.get('transaction_date'):
+                all_years.add(tx['transaction_date'].year)
+        for exp in expenses:
+            if exp.get('expense_date'):
+                all_years.add(exp['expense_date'].year)
+
+        yearly = []
+        tot_cov_months = 0
+        tot_cov_sal = tot_cov_exp = 0.0
+        for yr in sorted(all_years):
+            ym = BankingPortfolioIntegration.yearly_savings_metric(yr, bank_txs, expenses)
+            yearly.append(ym)
+            tot_cov_months += ym['covered_month_count']
+            tot_cov_sal += ym['covered_salary']
+            tot_cov_exp += ym['covered_expenses']
+
+        pct = (((tot_cov_sal - tot_cov_exp) / tot_cov_sal) * 100.0) if (tot_cov_months > 0 and tot_cov_sal > 0) else None
+        return {
+            'yearly': yearly,
+            'covered_months': tot_cov_months,
+            'covered_salary': round(tot_cov_sal, 2),
+            'covered_expenses': round(tot_cov_exp, 2),
+            'overall_percentage': round(pct, 2) if pct is not None else None,
+        }
+
+    @staticmethod
+    def custom_range_savings_metric(start_str: str, end_str: str, bank_txs: list, expenses: list) -> dict:
+        sal_buckets = {}
+        exp_buckets = {}
+        raw_sal = raw_exp = 0.0
+        exp_cnt = 0
+        for tx in bank_txs:
+            if not BankingService.is_salary_credit(tx) or not tx.get('transaction_date'):
+                continue
+            ds = tx['transaction_date'].strftime('%Y-%m-%d')
+            if start_str and ds < start_str:
+                continue
+            if end_str and ds > end_str:
+                continue
+            amt = float(tx.get('amount') or 0.0)
+            raw_sal += amt
+            k = (tx['transaction_date'].year, tx['transaction_date'].month)
+            sal_buckets[k] = sal_buckets.get(k, 0.0) + amt
+
+        for exp in expenses:
+            dt = exp.get('expense_date')
+            if not dt:
+                continue
+            ds = dt.strftime('%Y-%m-%d')
+            if start_str and ds < start_str:
+                continue
+            if end_str and ds > end_str:
+                continue
+            amt = float(exp.get('amount') or 0.0)
+            raw_exp += amt
+            exp_cnt += 1
+            k = (dt.year, dt.month)
+            s, c = exp_buckets.get(k, (0.0, 0))
+            exp_buckets[k] = (s + amt, c + 1)
+
+        cov_m = 0
+        cov_sal = cov_exp = 0.0
+        for k, sal in sal_buckets.items():
+            if sal > 0 and k in exp_buckets and exp_buckets[k][1] > 0:
+                cov_m += 1
+                cov_sal += sal
+                cov_exp += exp_buckets[k][0]
+        pct = (((cov_sal - cov_exp) / cov_sal) * 100.0) if (cov_m > 0 and cov_sal > 0) else None
+        return {
+            'covered_months': cov_m,
+            'covered_salary': round(cov_sal, 2),
+            'covered_expenses': round(cov_exp, 2),
+            'raw_salary': round(raw_sal, 2),
+            'raw_expenses': round(raw_exp, 2),
+            'expense_count': exp_cnt,
+            'savings_percentage': round(pct, 2) if pct is not None else None,
+        }
 
 
 def run_banking_diagnostics() -> list:

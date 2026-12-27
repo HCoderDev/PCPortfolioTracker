@@ -964,6 +964,17 @@ data class BankTransactionEntity(
     val transactionType: BankTransactionType get() = BankTransactionType.fromRaw(transactionTypeRaw)
     val entrySide: LedgerEntrySide get() = LedgerEntrySide.fromRaw(entrySideRaw)
     val signedAmount: BigDecimal get() = amount.multiply(entrySide.signMultiplier)
+    val isSalaryCredit: Boolean get() = transactionType == BankTransactionType.SALARY_CREDIT
+    val canToggleSalaryStatus: Boolean
+        get() = entrySide == LedgerEntrySide.CREDIT &&
+            transferGroupId == null &&
+            linkedFDId == null &&
+            linkedCreditCardTransactionId == null &&
+            transactionType != BankTransactionType.OPENING_BALANCE &&
+            transactionType != BankTransactionType.FD_CLOSURE &&
+            transactionType != BankTransactionType.FD_INTEREST_PAYOUT &&
+            transactionType != BankTransactionType.FD_RENEWAL &&
+            !transactionType.isInterestIncome
 }
 
 data class FixedDepositEntity(

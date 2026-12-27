@@ -340,6 +340,8 @@ def account_detail(acc_id: int):
             or t.get('transaction_type') in ('Opening Balance', 'FD Renewal')
         )
         t['is_valid_passive_badge'] = bool((not is_cash_acc) and t.get('transaction_type') in ('Interest Credit', 'FD Interest Payout'))
+        t['is_salary_credit'] = BankingService.is_salary_credit(t)
+        t['can_toggle_salary_status'] = BankingService.can_toggle_salary_status(t)
         filtered_txs.append(t)
 
     fds = FixedDepositRepository.get_by_account(acc_id)
@@ -508,6 +510,32 @@ def withdraw_cash():
     return redirect(request.referrer or url_for('banking.accounts_list'))
 
 
+@banking_bp.route('/banking/transactions/<int:tx_id>/toggle-salary', methods=['POST'])
+def toggle_bank_tx_salary(tx_id: int):
+    wants_json = (
+        request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+        or 'application/json' in (request.headers.get('Accept') or '')
+        or request.is_json
+    )
+    force_val = None
+    if request.is_json and isinstance(request.get_json(silent=True), dict):
+        body = request.get_json(silent=True) or {}
+        if 'is_salary' in body:
+            force_val = bool(body.get('is_salary'))
+    elif 'is_salary' in request.form:
+        force_val = request.form.get('is_salary', '').lower() in ('1', 'true', 'yes')
+    try:
+        res = BankingService.toggle_salary_status(tx_id, force_salary=force_val)
+        if wants_json:
+            return jsonify({'ok': True, **res})
+        flash(f"Transaction marked as {res['transaction_type']}.", "success")
+    except Exception as e:
+        if wants_json:
+            return jsonify({'ok': False, 'error': str(e)}), 400
+        flash(f"Could not update Salary status: {e}", "danger")
+    return redirect(request.referrer or url_for('banking.ledger'))
+
+
 # ==================== LEDGER ====================
 
 @banking_bp.route('/banking/transactions')
@@ -556,6 +584,8 @@ def ledger():
             or t.get('linked_credit_card_tx_uuid')
             or t.get('transaction_type') in ('Opening Balance', 'FD Renewal')
         )
+        t['is_salary_credit'] = BankingService.is_salary_credit(t)
+        t['can_toggle_salary_status'] = BankingService.can_toggle_salary_status(t)
         filtered.append(t)
 
     return render_template(

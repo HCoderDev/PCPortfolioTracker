@@ -1,5 +1,6 @@
 package com.portfoliotracker.ui.screens
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -19,6 +20,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -29,6 +32,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.portfoliotracker.data.*
 import com.portfoliotracker.domain.*
 import com.portfoliotracker.domain.Formatters.formatted0
@@ -36,6 +40,7 @@ import com.portfoliotracker.domain.Formatters.formatted1
 import com.portfoliotracker.domain.Formatters.formatted2
 import com.portfoliotracker.domain.Formatters.formattedComma
 import com.portfoliotracker.domain.Formatters.formattedCompact
+import com.portfoliotracker.domain.Formatters.formattedCurrencyCompact
 import com.portfoliotracker.domain.Formatters.formattedINR
 import com.portfoliotracker.domain.Formatters.formattedPlain
 import com.portfoliotracker.ui.components.*
@@ -51,10 +56,18 @@ private enum class FlowPeriodType(val label: String) {
     MONTHLY("Monthly"), YEARLY("Yearly"), LIFETIME("Lifetime"), CUSTOM("Custom")
 }
 
+private enum class LifetimeChartMetric(val label: String) {
+    NEW_INFLOWS("New Inflows"), NET_FLOW("Net Flow")
+}
+
 // MARK: - Portfolio Flows Screen
 
 @Composable
-fun PortfolioFlowsScreen(state: PortfolioState, portfolioService: PortfolioService) {
+fun PortfolioFlowsScreen(
+    state: PortfolioState,
+    portfolioService: PortfolioService,
+    bankingService: BankingService
+) {
     var useInr by remember { mutableStateOf(true) }
     var periodType by remember { mutableStateOf(FlowPeriodType.MONTHLY) }
     val calNow = Calendar.getInstance()
@@ -63,7 +76,11 @@ fun PortfolioFlowsScreen(state: PortfolioState, portfolioService: PortfolioServi
     var customStartMillis by remember { mutableStateOf(Calendar.getInstance().apply { add(Calendar.MONTH, -1) }.timeInMillis) }
     var customEndMillis by remember { mutableStateOf(System.currentTimeMillis()) }
     val expandedCatPks = remember { mutableStateMapOf<Long, Boolean>() }
+    var lifetimeChartMetric by remember { mutableStateOf(LifetimeChartMetric.NEW_INFLOWS) }
+    var showMarkSalaryDialog by remember { mutableStateOf(false) }
+    var showSavingsBreakdownDetails by remember { mutableStateOf(false) }
     var toastMsg by remember { mutableStateOf<String?>(null) }
+    @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
 
     val unitizedTxs = remember(state.transactions, state.assets, state.categories) {
@@ -74,10 +91,14 @@ fun PortfolioFlowsScreen(state: PortfolioState, portfolioService: PortfolioServi
         }
     }
 
-    val availableYears = remember(unitizedTxs) {
+    val availableYears = remember(unitizedTxs, state.bankTransactions, state.expenseEntries) {
         val curYr = Calendar.getInstance().get(Calendar.YEAR)
         val c = Calendar.getInstance()
-        val minYr = unitizedTxs.minOfOrNull { c.apply { timeInMillis = it.dateMillis }.get(Calendar.YEAR) } ?: curYr
+        val yrs = mutableSetOf(curYr)
+        unitizedTxs.forEach { yrs.add(c.apply { timeInMillis = it.dateMillis }.get(Calendar.YEAR)) }
+        state.bankTransactions.filter { it.isSalaryCredit }.forEach { yrs.add(c.apply { timeInMillis = it.transactionDateMillis }.get(Calendar.YEAR)) }
+        state.expenseEntries.forEach { yrs.add(c.apply { timeInMillis = it.expenseDateMillis }.get(Calendar.YEAR)) }
+        val minYr = yrs.minOrNull() ?: curYr
         (min(minYr, curYr)..curYr).reversed().toList()
     }
 
@@ -127,6 +148,33 @@ fun PortfolioFlowsScreen(state: PortfolioState, portfolioService: PortfolioServi
     } else "${flowSummary.buyCount} Buys / ${flowSummary.sellCount} Sells"
 
     fun buildFlowsLlmPrompt(): String = buildString {
+        val yrsAsc = availableYears.sorted()
+        val savingsLine = when (periodType) {
+            FlowPeriodType.MONTHLY -> {
+                val m = BankingPortfolioIntegration.monthlySavingsMetric(selectedYear, selectedMonth, state.bankTransactions, state.expenseEntries)
+                m.savingsPercentage?.let {
+                    "- **Salary / Expenses / Savings %**: ₹${m.salaryIncome.formattedComma()} salary, ₹${m.expensesTotal.formattedComma()} expenses -> **${it.formatted2()}% saved**"
+                } ?: "- **Salary / Expenses / Savings %**: NA (Salary: ₹${m.salaryIncome.formattedComma()}, Expenses logged: ${m.expenseCount})"
+            }
+            FlowPeriodType.YEARLY -> {
+                val y = BankingPortfolioIntegration.yearlySavingsMetric(selectedYear, state.bankTransactions, state.expenseEntries)
+                y.savingsPercentage?.let {
+                    "- **Yearly Savings %** (${y.coveredMonthCount} tracked month(s)): ₹${y.coveredSalary.formattedComma()} salary, ₹${y.coveredExpenses.formattedComma()} expenses -> **${it.formatted2()}% saved**"
+                } ?: "- **Yearly Savings %**: NA (no tracked month with both salary & expenses)"
+            }
+            FlowPeriodType.LIFETIME -> {
+                val l = BankingPortfolioIntegration.lifetimeSavingsSummary(yrsAsc, state.bankTransactions, state.expenseEntries)
+                l.overallPercentage?.let {
+                    "- **Lifetime Savings %** (${l.coveredMonths} tracked month(s)): ₹${l.coveredSalary.formattedComma()} salary, ₹${l.coveredExpenses.formattedComma()} expenses -> **${it.formatted2()}% saved**"
+                } ?: "- **Lifetime Savings %**: NA (no tracked month with both salary & expenses)"
+            }
+            FlowPeriodType.CUSTOM -> {
+                val cr = BankingPortfolioIntegration.customRangeSavingsMetric(customStartMillis, customEndMillis, state.bankTransactions, state.expenseEntries)
+                cr.savingsPercentage?.let {
+                    "- **Period Savings %** (${cr.coveredMonths} tracked month(s)): ₹${cr.coveredSalary.formattedComma()} salary, ₹${cr.coveredExpenses.formattedComma()} expenses -> **${it.formatted2()}% saved**"
+                } ?: "- **Period Savings %**: NA"
+            }
+        }
         appendLine("# Portfolio Cash Flows Analysis (${periodType.label})")
         appendLine("**Display Mode**: ${if (useInr) "INR (₹)" else "Native Currency"}")
         appendLine("- **New Investment Inflows**: $sym${flowSummary.newInvestmentInflow.formattedComma()}")
@@ -134,6 +182,7 @@ fun PortfolioFlowsScreen(state: PortfolioState, portfolioService: PortfolioServi
         appendLine("- **Total Withdrawn (Cashed Out)**: $sym${flowSummary.cashedOutSellVolume.formattedComma()}")
         appendLine("- **Net Cash Inflow**: $sym${flowSummary.netCashFlow.formattedComma()}")
         appendLine("- **Trade Discipline**: $disciplineRatioText (${flowSummary.buyCount} Buys / ${flowSummary.sellCount} Sells / ${flowSummary.dividendCount} Divs)")
+        appendLine(savingsLine)
         appendLine()
         appendLine("## Category Breakdown")
         for (cat in state.categories) {
@@ -243,6 +292,25 @@ fun PortfolioFlowsScreen(state: PortfolioState, portfolioService: PortfolioServi
             }
         }
 
+        // Savings Rate Card (Salary vs Expenses)
+        item {
+            FlowsSavingsRateCard(
+                periodType = periodType,
+                selectedYear = selectedYear,
+                selectedMonth = selectedMonth,
+                customStartMillis = customStartMillis,
+                customEndMillis = customEndMillis,
+                yearsRange = availableYears.sorted(),
+                bankTransactions = state.bankTransactions,
+                expenseEntries = state.expenseEntries,
+                monthNames = monthNames,
+                shortMonths = shortMonths,
+                showDetails = showSavingsBreakdownDetails,
+                onToggleDetails = { showSavingsBreakdownDetails = !showSavingsBreakdownDetails },
+                onOpenMarkSalary = { showMarkSalaryDialog = true }
+            )
+        }
+
         if (periodTxs.isEmpty()) {
             item {
                 AppCard {
@@ -255,61 +323,128 @@ fun PortfolioFlowsScreen(state: PortfolioState, portfolioService: PortfolioServi
             }
         } else when (periodType) {
             FlowPeriodType.YEARLY -> {
+                val activeCatsYr = state.categories.filter { cat ->
+                    periodTxs.any { tx -> tx.assetPk?.let { state.assetsByPk[it]?.categoryPk } == cat.pk }
+                }
+                item {
+                    val c = Calendar.getInstance()
+                    val catSlicesPerMonth = activeCatsYr.mapIndexed { idx, cat ->
+                        val color = AppTheme.ChartColors[idx % AppTheme.ChartColors.size]
+                        val vals = (1..12).map { m ->
+                            val mTxs = periodTxs.filter { tx ->
+                                tx.assetPk?.let { state.assetsByPk[it]?.categoryPk } == cat.pk &&
+                                    c.apply { timeInMillis = tx.dateMillis }.let { it.get(Calendar.MONTH) + 1 == m }
+                            }
+                            PortfolioMetrics.calculateFlowSummary(mTxs, state, ::rateForTx).newInvestmentInflow
+                        }
+                        Triple(cat.name, color, vals)
+                    }
+                    FlowsStackedBarChartCard(
+                        title = "Monthly Investments by Category ($selectedYear)",
+                        subtitle = "New fresh inflows stacked across asset categories",
+                        periodLabels = (1..12).map { shortMonths[it - 1].take(3) },
+                        series = catSlicesPerMonth,
+                        currencyCode = fmtCode
+                    )
+                }
                 item {
                     val hScroll = rememberScrollState()
                     val c = Calendar.getInstance()
+                    val allExpandedYr = activeCatsYr.isNotEmpty() && activeCatsYr.all { expandedCatPks[it.pk] == true }
                     AppCard {
-                        Text("Breakdown by Category ($selectedYear)", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(8.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("Monthly Matrix by Category ($selectedYear)", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            TextButton(onClick = {
+                                activeCatsYr.forEach { expandedCatPks[it.pk] = !allExpandedYr }
+                            }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)) {
+                                Text(if (allExpandedYr) "Collapse All" else "Expand All", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            state.categories.forEach { cat ->
+                            activeCatsYr.forEach { cat ->
                                 val catTxs = periodTxs.filter { tx -> tx.assetPk?.let { state.assetsByPk[it]?.categoryPk } == cat.pk }
-                                if (catTxs.isNotEmpty()) {
-                                    val cCode = if (useInr) "INR" else cat.currencyCode
-                                    val cSym = Formatters.currencySymbol(cCode)
-                                    val isExp = expandedCatPks[cat.pk] == true
-                                    val catTot = PortfolioMetrics.calculateFlowSummary(catTxs, state, ::rateForTx)
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().clickable { expandedCatPks[cat.pk] = !isExp }.padding(vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Row(modifier = Modifier.width(115.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(if (isExp) Icons.Default.ExpandMore else Icons.Default.ChevronRight, null, modifier = Modifier.size(14.dp), tint = AppTheme.Accent)
-                                            Text(cat.name, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                        Row(modifier = Modifier.weight(1f).horizontalScroll(hScroll), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            (1..12).forEach { m ->
-                                                val mTxs = catTxs.filter { tx -> c.timeInMillis = tx.dateMillis; (c.get(Calendar.MONTH) + 1) == m }
-                                                val ms = PortfolioMetrics.calculateFlowSummary(mTxs, state, ::rateForTx)
-                                                Column(modifier = Modifier.width(74.dp)) {
-                                                    Text(shortMonths[m - 1], fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                    if (mTxs.isEmpty()) {
-                                                        Text("—", fontSize = 10.sp)
-                                                    } else {
-                                                        Text("$cSym${ms.netCashFlow.formattedCompact(cCode)}", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (ms.netCashFlow >= 0) AppTheme.Profit else AppTheme.Loss)
-                                                        if (ms.rebalancedVolume > 0) Text("R:${ms.rebalancedVolume.formattedCompact(cCode)}", fontSize = 8.sp, color = AppTheme.AccentSecondary)
-                                                        Text("${ms.buyCount}B/${ms.sellCount}S", fontSize = 8.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                    }
+                                val cCode = if (useInr) "INR" else cat.currencyCode
+                                val cSym = Formatters.currencySymbol(cCode)
+                                val isExp = expandedCatPks[cat.pk] == true
+                                val catTot = PortfolioMetrics.calculateFlowSummary(catTxs, state, ::rateForTx)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable { expandedCatPks[cat.pk] = !isExp }.padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(modifier = Modifier.width(115.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(if (isExp) Icons.Default.ExpandMore else Icons.Default.ChevronRight, null, modifier = Modifier.size(14.dp), tint = AppTheme.Accent)
+                                        Text(cat.name, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Row(modifier = Modifier.weight(1f).horizontalScroll(hScroll), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        (1..12).forEach { m ->
+                                            val mTxs = catTxs.filter { tx -> c.timeInMillis = tx.dateMillis; (c.get(Calendar.MONTH) + 1) == m }
+                                            val ms = PortfolioMetrics.calculateFlowSummary(mTxs, state, ::rateForTx)
+                                            Column(modifier = Modifier.width(74.dp)) {
+                                                Text(shortMonths[m - 1], fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                if (mTxs.isEmpty()) {
+                                                    Text("—", fontSize = 10.sp)
+                                                } else {
+                                                    Text("$cSym${ms.newInvestmentInflow.formattedCompact(cCode)}", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (ms.newInvestmentInflow > 0) AppTheme.Accent else MaterialTheme.colorScheme.onSurface)
+                                                    if (ms.rebalancedVolume > 0) Text("R:${ms.rebalancedVolume.formattedCompact(cCode)}", fontSize = 8.sp, color = AppTheme.AccentSecondary)
+                                                    Text("${ms.buyCount}B/${ms.sellCount}S", fontSize = 8.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                                 }
                                             }
-                                            Column(modifier = Modifier.width(78.dp)) {
-                                                Text("Total", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = AppTheme.Accent)
-                                                Text("$cSym${catTot.netCashFlow.formattedCompact(cCode)}", fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                                Text("${catTot.buyCount}B/${catTot.sellCount}S", fontSize = 8.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            }
+                                        }
+                                        Column(modifier = Modifier.width(78.dp)) {
+                                            Text("Total", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = AppTheme.Accent)
+                                            Text("$cSym${catTot.newInvestmentInflow.formattedCompact(cCode)}", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                            Text("${catTot.buyCount}B/${catTot.sellCount}S", fontSize = 8.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                     }
-                                    if (isExp) {
-                                        catTxs.groupBy { it.assetPk }.forEach { (aPk, aTxs) ->
-                                            val aName = aPk?.let { state.assetsByPk[it]?.name } ?: "Asset"
-                                            val aSum = PortfolioMetrics.calculateFlowSummary(aTxs, state, ::rateForTx)
-                                            Row(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = 2.dp, bottom = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                                                Text(aName, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                                Text("$cSym${aSum.netCashFlow.formattedCompact(cCode)} (${aSum.buyCount}B/${aSum.sellCount}S)", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            }
+                                }
+                                if (isExp) {
+                                    catTxs.groupBy { it.assetPk }.forEach { (aPk, aTxs) ->
+                                        val aName = aPk?.let { state.assetsByPk[it]?.name } ?: "Asset"
+                                        val aSum = PortfolioMetrics.calculateFlowSummary(aTxs, state, ::rateForTx)
+                                        Row(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = 2.dp, bottom = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text(aName, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                            Text("$cSym${aSum.newInvestmentInflow.formattedCompact(cCode)} (${aSum.buyCount}B/${aSum.sellCount}S)", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                     }
-                                    HorizontalDivider()
+                                }
+                                HorizontalDivider()
+                            }
+                        }
+                    }
+                }
+                item { Text("Breakdown by Category & Asset ($selectedYear)", fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+                items(activeCatsYr, key = { "yr-${it.pk}" }) { cat ->
+                    val catTxs = periodTxs.filter { tx -> tx.assetPk?.let { state.assetsByPk[it]?.categoryPk } == cat.pk }
+                    val cCode = if (useInr) "INR" else cat.currencyCode
+                    val cSym = Formatters.currencySymbol(cCode)
+                    val cSum = PortfolioMetrics.calculateFlowSummary(catTxs, state, ::rateForTx)
+                    val expanded = expandedCatPks[cat.pk] == true
+                    AppCard(modifier = Modifier.clickable { expandedCatPks[cat.pk] = !expanded }) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(cat.name, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                PillBadge("${cSum.buyCount}B / ${cSum.sellCount}S", if (cSum.sellCount == 0) AppTheme.Profit else AppTheme.Warning)
+                                if (cSum.rebalancedVolume > 0) PillBadge("Rebal", AppTheme.AccentSecondary)
+                                Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Column { Text("New Inflows", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant); Text("$cSym${cSum.newInvestmentInflow.formattedCompact(cCode)}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AppTheme.Accent) }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) { Text("Rebalanced", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant); Text(if (cSum.rebalancedVolume > 0) "$cSym${cSum.rebalancedVolume.formattedCompact(cCode)}" else "-", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AppTheme.AccentSecondary) }
+                            Column(horizontalAlignment = Alignment.End) { Text("Cash Sells", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant); Text("${cSum.sellCount - cSum.rebalancedSellCount}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (cSum.sellCount > cSum.rebalancedSellCount) AppTheme.Loss else MaterialTheme.colorScheme.onSurfaceVariant) }
+                        }
+                        if (expanded) {
+                            Spacer(Modifier.height(8.dp)); HorizontalDivider(); Spacer(Modifier.height(6.dp))
+                            catTxs.groupBy { it.assetPk }.forEach { (aPk, txs) ->
+                                val aName = aPk?.let { state.assetsByPk[it]?.name } ?: "Asset"
+                                val aSum = PortfolioMetrics.calculateFlowSummary(txs, state, ::rateForTx)
+                                Row(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(aName, fontSize = 11.sp, modifier = Modifier.weight(1.4f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(aSum.newInvestmentInflow.formattedCompact(cCode), fontSize = 10.sp, color = AppTheme.Accent, modifier = Modifier.weight(0.9f))
+                                    Text(if (aSum.rebalancedVolume > 0) aSum.rebalancedVolume.formattedCompact(cCode) else "-", fontSize = 10.sp, color = AppTheme.AccentSecondary, modifier = Modifier.weight(0.8f))
+                                    Text("${aSum.buyCount}B/${aSum.sellCount}S", fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(0.6f))
                                 }
                             }
                         }
@@ -317,62 +452,131 @@ fun PortfolioFlowsScreen(state: PortfolioState, portfolioService: PortfolioServi
                 }
             }
             FlowPeriodType.LIFETIME -> {
+                val activeCatsLife = state.categories.filter { cat ->
+                    periodTxs.any { tx -> tx.assetPk?.let { state.assetsByPk[it]?.categoryPk } == cat.pk }
+                }
+                val yrs = availableYears.sorted()
+                item {
+                    val c = Calendar.getInstance()
+                    val catSeries = activeCatsLife.mapIndexed { idx, cat ->
+                        val color = AppTheme.ChartColors[idx % AppTheme.ChartColors.size]
+                        val vals = yrs.map { yr ->
+                            val yTxs = periodTxs.filter { tx ->
+                                tx.assetPk?.let { state.assetsByPk[it]?.categoryPk } == cat.pk &&
+                                    c.apply { timeInMillis = tx.dateMillis }.get(Calendar.YEAR) == yr
+                            }
+                            val ys = PortfolioMetrics.calculateFlowSummary(yTxs, state, ::rateForTx)
+                            if (lifetimeChartMetric == LifetimeChartMetric.NEW_INFLOWS) ys.newInvestmentInflow else ys.netCashFlow
+                        }
+                        Triple(cat.name, color, vals)
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SegmentedControl(LifetimeChartMetric.values().map { it.label }, lifetimeChartMetric.ordinal) {
+                            lifetimeChartMetric = LifetimeChartMetric.values()[it]
+                        }
+                        FlowsStackedBarChartCard(
+                            title = "Yearly Investments by Category",
+                            subtitle = "${yrs.firstOrNull() ?: selectedYear} – ${yrs.lastOrNull() ?: selectedYear} across categories",
+                            periodLabels = yrs.map { it.toString() },
+                            series = catSeries,
+                            currencyCode = fmtCode
+                        )
+                    }
+                }
                 item {
                     val hScroll = rememberScrollState()
-                    val yrs = availableYears.reversed()
                     val c = Calendar.getInstance()
+                    val allExpandedLife = activeCatsLife.isNotEmpty() && activeCatsLife.all { expandedCatPks[it.pk] == true }
                     AppCard {
-                        Text("Lifetime Net Flows (Decade View)", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(8.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text("Yearly Net Flows Matrix", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            TextButton(onClick = {
+                                activeCatsLife.forEach { expandedCatPks[it.pk] = !allExpandedLife }
+                            }, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)) {
+                                Text(if (allExpandedLife) "Collapse All" else "Expand All", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            state.categories.forEach { cat ->
+                            activeCatsLife.forEach { cat ->
                                 val catTxs = periodTxs.filter { tx -> tx.assetPk?.let { state.assetsByPk[it]?.categoryPk } == cat.pk }
-                                if (catTxs.isNotEmpty()) {
-                                    val cCode = if (useInr) "INR" else cat.currencyCode
-                                    val cSym = Formatters.currencySymbol(cCode)
-                                    val isExp = expandedCatPks[cat.pk] == true
-                                    val catTot = PortfolioMetrics.calculateFlowSummary(catTxs, state, ::rateForTx)
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().clickable { expandedCatPks[cat.pk] = !isExp }.padding(vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Row(modifier = Modifier.width(115.dp), verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(if (isExp) Icons.Default.ExpandMore else Icons.Default.ChevronRight, null, modifier = Modifier.size(14.dp), tint = AppTheme.Accent)
-                                            Text(cat.name, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                        Row(modifier = Modifier.weight(1f).horizontalScroll(hScroll), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            yrs.forEach { yr ->
-                                                val yTxs = catTxs.filter { tx -> c.timeInMillis = tx.dateMillis; c.get(Calendar.YEAR) == yr }
-                                                val ys = PortfolioMetrics.calculateFlowSummary(yTxs, state, ::rateForTx)
-                                                Column(modifier = Modifier.width(74.dp)) {
-                                                    Text(yr.toString(), fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                    if (yTxs.isEmpty()) {
-                                                        Text("—", fontSize = 10.sp)
-                                                    } else {
-                                                        Text("$cSym${ys.netCashFlow.formattedCompact(cCode)}", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (ys.netCashFlow >= 0) AppTheme.Profit else AppTheme.Loss)
-                                                        if (ys.rebalancedVolume > 0) Text("R:${ys.rebalancedVolume.formattedCompact(cCode)}", fontSize = 8.sp, color = AppTheme.AccentSecondary)
-                                                        Text("${ys.buyCount}B/${ys.sellCount}S", fontSize = 8.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                                    }
+                                val cCode = if (useInr) "INR" else cat.currencyCode
+                                val cSym = Formatters.currencySymbol(cCode)
+                                val isExp = expandedCatPks[cat.pk] == true
+                                val catTot = PortfolioMetrics.calculateFlowSummary(catTxs, state, ::rateForTx)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable { expandedCatPks[cat.pk] = !isExp }.padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(modifier = Modifier.width(115.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(if (isExp) Icons.Default.ExpandMore else Icons.Default.ChevronRight, null, modifier = Modifier.size(14.dp), tint = AppTheme.Accent)
+                                        Text(cat.name, fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Row(modifier = Modifier.weight(1f).horizontalScroll(hScroll), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        yrs.forEach { yr ->
+                                            val yTxs = catTxs.filter { tx -> c.timeInMillis = tx.dateMillis; c.get(Calendar.YEAR) == yr }
+                                            val ys = PortfolioMetrics.calculateFlowSummary(yTxs, state, ::rateForTx)
+                                            Column(modifier = Modifier.width(74.dp)) {
+                                                Text(yr.toString(), fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                if (yTxs.isEmpty()) {
+                                                    Text("—", fontSize = 10.sp)
+                                                } else {
+                                                    Text("$cSym${ys.netCashFlow.formattedCompact(cCode)}", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (ys.netCashFlow >= 0) AppTheme.Profit else AppTheme.Loss)
+                                                    if (ys.rebalancedVolume > 0) Text("R:${ys.rebalancedVolume.formattedCompact(cCode)}", fontSize = 8.sp, color = AppTheme.AccentSecondary)
+                                                    Text("${ys.buyCount}B/${ys.sellCount}S", fontSize = 8.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                                 }
                                             }
-                                            Column(modifier = Modifier.width(78.dp)) {
-                                                Text("Total", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = AppTheme.Accent)
-                                                Text("$cSym${catTot.netCashFlow.formattedCompact(cCode)}", fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                                Text("${catTot.buyCount}B/${catTot.sellCount}S", fontSize = 8.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            }
+                                        }
+                                        Column(modifier = Modifier.width(78.dp)) {
+                                            Text("Total", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = AppTheme.Accent)
+                                            Text("$cSym${catTot.netCashFlow.formattedCompact(cCode)}", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                            Text("${catTot.buyCount}B/${catTot.sellCount}S", fontSize = 8.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                     }
-                                    if (isExp) {
-                                        catTxs.groupBy { it.assetPk }.forEach { (aPk, aTxs) ->
-                                            val aName = aPk?.let { state.assetsByPk[it]?.name } ?: "Asset"
-                                            val aSum = PortfolioMetrics.calculateFlowSummary(aTxs, state, ::rateForTx)
-                                            Row(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = 2.dp, bottom = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                                                Text(aName, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                                                Text("$cSym${aSum.netCashFlow.formattedCompact(cCode)} (${aSum.buyCount}B/${aSum.sellCount}S)", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            }
+                                }
+                                if (isExp) {
+                                    catTxs.groupBy { it.assetPk }.forEach { (aPk, aTxs) ->
+                                        val aName = aPk?.let { state.assetsByPk[it]?.name } ?: "Asset"
+                                        val aSum = PortfolioMetrics.calculateFlowSummary(aTxs, state, ::rateForTx)
+                                        Row(modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = 2.dp, bottom = 2.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text(aName, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                            Text("$cSym${aSum.netCashFlow.formattedCompact(cCode)} (${aSum.buyCount}B/${aSum.sellCount}S)", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                     }
-                                    HorizontalDivider()
+                                }
+                                HorizontalDivider()
+                            }
+                        }
+                    }
+                }
+                item { Text("Breakdown by Category & Asset (Lifetime)", fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+                items(activeCatsLife, key = { "life-${it.pk}" }) { cat ->
+                    val catTxs = periodTxs.filter { tx -> tx.assetPk?.let { state.assetsByPk[it]?.categoryPk } == cat.pk }
+                    val cCode = if (useInr) "INR" else cat.currencyCode
+                    val cSym = Formatters.currencySymbol(cCode)
+                    val cSum = PortfolioMetrics.calculateFlowSummary(catTxs, state, ::rateForTx)
+                    val expanded = expandedCatPks[cat.pk] == true
+                    AppCard(modifier = Modifier.clickable { expandedCatPks[cat.pk] = !expanded }) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(cat.name, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            GainLossBadge(cSum.netCashFlow, currencyCode = cCode)
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Column { Text("New Inflows", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant); Text("$cSym${cSum.newInvestmentInflow.formattedCompact(cCode)}", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AppTheme.Accent) }
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) { Text("Withdrawn", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant); Text(if (cSum.cashedOutSellVolume > 0) "$cSym${cSum.cashedOutSellVolume.formattedCompact(cCode)}" else "-", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AppTheme.Loss) }
+                            Column(horizontalAlignment = Alignment.End) { Text("Trades", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant); Text("${cSum.buyCount}B/${cSum.sellCount}S", fontSize = 12.sp, fontWeight = FontWeight.Bold) }
+                        }
+                        if (expanded) {
+                            Spacer(Modifier.height(8.dp)); HorizontalDivider(); Spacer(Modifier.height(6.dp))
+                            catTxs.groupBy { it.assetPk }.forEach { (aPk, txs) ->
+                                val aName = aPk?.let { state.assetsByPk[it]?.name } ?: "Asset"
+                                val aSum = PortfolioMetrics.calculateFlowSummary(txs, state, ::rateForTx)
+                                Row(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(aName, fontSize = 11.sp, modifier = Modifier.weight(1.4f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(aSum.newInvestmentInflow.formattedCompact(cCode), fontSize = 10.sp, color = AppTheme.Accent, modifier = Modifier.weight(0.8f))
+                                    Text(aSum.cashedOutSellVolume.formattedCompact(cCode), fontSize = 10.sp, color = AppTheme.Loss, modifier = Modifier.weight(0.8f))
+                                    Text(aSum.netCashFlow.formattedCompact(cCode), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (aSum.netCashFlow >= 0) AppTheme.Profit else AppTheme.Loss, modifier = Modifier.weight(0.8f))
                                 }
                             }
                         }
@@ -380,6 +584,26 @@ fun PortfolioFlowsScreen(state: PortfolioState, portfolioService: PortfolioServi
                 }
             }
             FlowPeriodType.MONTHLY, FlowPeriodType.CUSTOM -> {
+                val pieSlices = state.categories.mapNotNull { cat ->
+                    val catTxs = periodTxs.filter { tx -> tx.assetPk?.let { state.assetsByPk[it]?.categoryPk } == cat.pk }
+                    val cSum = PortfolioMetrics.calculateFlowSummary(catTxs, state, ::rateForTx)
+                    if (cSum.newInvestmentInflow > 0) PieSlice(cat.name, cSum.newInvestmentInflow) else null
+                }
+                if (pieSlices.isNotEmpty()) {
+                    item {
+                        AllocationChartOrTableCard(
+                            title = "Where Investments Went",
+                            subtitle = if (periodType == FlowPeriodType.MONTHLY) "${monthNames[selectedMonth - 1]} $selectedYear • Tap category to expand" else "Selected Period • Tap category to expand",
+                            slices = pieSlices,
+                            currencyCode = fmtCode,
+                            onSelectSlice = { slice ->
+                                state.categories.firstOrNull { it.name == slice.label }?.let { match ->
+                                    expandedCatPks[match.pk] = true
+                                }
+                            }
+                        )
+                    }
+                }
                 items(state.categories, key = { it.pk }) { cat ->
                     val catTxs = periodTxs.filter { tx ->
                         tx.assetPk?.let { state.assetsByPk[it]?.categoryPk } == cat.pk
@@ -425,6 +649,384 @@ fun PortfolioFlowsScreen(state: PortfolioState, portfolioService: PortfolioServi
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    if (showMarkSalaryDialog) {
+        MarkSalaryTransactionsDialog(
+            state = state,
+            bankingService = bankingService,
+            initialPeriodType = periodType,
+            initialYear = selectedYear,
+            initialMonth = selectedMonth,
+            onDismiss = { showMarkSalaryDialog = false }
+        )
+    }
+}
+
+@Composable
+private fun FlowsSavingsRateCard(
+    periodType: FlowPeriodType,
+    selectedYear: Int,
+    selectedMonth: Int,
+    customStartMillis: Long,
+    customEndMillis: Long,
+    yearsRange: List<Int>,
+    bankTransactions: List<BankTransactionEntity>,
+    expenseEntries: List<ExpenseEntryEntity>,
+    monthNames: Array<String>,
+    shortMonths: Array<String>,
+    showDetails: Boolean,
+    onToggleDetails: () -> Unit,
+    onOpenMarkSalary: () -> Unit
+) {
+    val teal = Color(0xFF00BFA5)
+    AppCard {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Savings Rate (Salary vs Expenses)", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text("Calculated where both Salary credit & Expense tracking exist", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            OutlinedButton(
+                onClick = onOpenMarkSalary,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                modifier = Modifier.height(30.dp)
+            ) {
+                Icon(Icons.Default.Work, null, tint = teal, modifier = Modifier.size(13.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("Mark Salary", fontSize = 11.sp, color = teal, fontWeight = FontWeight.Bold)
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        HorizontalDivider()
+        Spacer(Modifier.height(10.dp))
+
+        when (periodType) {
+            FlowPeriodType.MONTHLY -> {
+                val m = BankingPortfolioIntegration.monthlySavingsMetric(selectedYear, selectedMonth, bankTransactions, expenseEntries)
+                SavingsBoxesRow(
+                    salLabel = "Salary (${shortMonths[selectedMonth - 1]})",
+                    salValue = if (m.salaryIncome > 0) m.salaryIncome.formattedCurrencyCompact("INR") else "NA",
+                    salSub = if (m.salaryCount > 0) "${m.salaryCount} entry" else "Not marked",
+                    salColor = if (m.salaryIncome > 0) teal else MaterialTheme.colorScheme.onSurfaceVariant,
+                    expLabel = "Expenses",
+                    expValue = if (m.expenseCount > 0) m.expensesTotal.formattedCurrencyCompact("INR") else "NA",
+                    expSub = if (m.expenseCount > 0) "${m.expenseCount} entries" else "Not tracked",
+                    expColor = if (m.expenseCount > 0) AppTheme.Warning else MaterialTheme.colorScheme.onSurfaceVariant,
+                    pct = m.savingsPercentage
+                )
+                Spacer(Modifier.height(6.dp))
+                val netSaved = m.netSavings
+                if (!m.hasValidComparisonData || netSaved == null) {
+                    val hint = when {
+                        m.expenseCount == 0 && m.salaryIncome == 0.0 -> "NA — No salary marked and no expenses tracked for ${monthNames[selectedMonth - 1]} $selectedYear."
+                        m.expenseCount == 0 -> "NA — Expense tracking data does not exist for ${monthNames[selectedMonth - 1]} $selectedYear."
+                        else -> "NA — Tap \"Mark Salary\" to tag salary credit(s) for ${monthNames[selectedMonth - 1]} $selectedYear."
+                    }
+                    Text(hint, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    Text(
+                        "Net Saved: ₹${netSaved.formattedComma()} out of ₹${m.salaryIncome.formattedComma()}",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (netSaved >= 0) AppTheme.Profit else AppTheme.Loss
+                    )
+                }
+            }
+            FlowPeriodType.YEARLY -> {
+                val y = BankingPortfolioIntegration.yearlySavingsMetric(selectedYear, bankTransactions, expenseEntries)
+                SavingsBoxesRow(
+                    salLabel = "Tracked Salary",
+                    salValue = when {
+                        y.coveredMonthCount > 0 -> y.coveredSalary.formattedCurrencyCompact("INR")
+                        y.totalSalaryInYear > 0 -> y.totalSalaryInYear.formattedCurrencyCompact("INR")
+                        else -> "NA"
+                    },
+                    salSub = if (y.coveredMonthCount > 0) "${y.coveredMonthCount} comparable mo" else if (y.totalSalaryInYear > 0) "Full yr salary" else "None",
+                    salColor = if (y.totalSalaryInYear > 0) teal else MaterialTheme.colorScheme.onSurfaceVariant,
+                    expLabel = "Tracked Expenses",
+                    expValue = if (y.coveredMonthCount > 0) y.coveredExpenses.formattedCurrencyCompact("INR") else "NA",
+                    expSub = if (y.coveredMonthCount > 0) "${y.coveredMonthCount} comparable mo" else "No tracked months",
+                    expColor = if (y.coveredMonthCount > 0) AppTheme.Warning else MaterialTheme.colorScheme.onSurfaceVariant,
+                    pct = y.savingsPercentage
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(modifier = Modifier.fillMaxWidth().clickable { onToggleDetails() }, verticalAlignment = Alignment.CenterVertically) {
+                    Icon(if (showDetails) Icons.Default.ExpandMore else Icons.Default.ChevronRight, null, modifier = Modifier.size(16.dp))
+                    Text(
+                        if (y.hasValidComparisonData) "Monthly Savings % (${y.coveredMonthCount} of 12 months tracked)" else "Monthly Savings % (NA — No comparable months in $selectedYear)",
+                        fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (showDetails) {
+                    Spacer(Modifier.height(6.dp))
+                    y.monthlyMetrics.forEach { mm ->
+                        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(shortMonths[mm.month - 1], fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(36.dp))
+                            Text(if (mm.salaryIncome > 0) "Sal: ${mm.salaryIncome.formattedCurrencyCompact("INR")}" else "Sal: NA", fontSize = 10.sp, modifier = Modifier.weight(1f))
+                            Text(if (mm.expenseCount > 0) "Exp: ${mm.expensesTotal.formattedCurrencyCompact("INR")}" else "Exp: NA", fontSize = 10.sp, color = if (mm.expenseCount > 0) AppTheme.Warning else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                            PillBadge(mm.savingsPercentage?.let { "${it.formatted2()}%" } ?: "NA", pctColor(mm.savingsPercentage))
+                        }
+                    }
+                }
+            }
+            FlowPeriodType.LIFETIME -> {
+                val l = BankingPortfolioIntegration.lifetimeSavingsSummary(yearsRange, bankTransactions, expenseEntries)
+                SavingsBoxesRow(
+                    salLabel = "Tracked Salary",
+                    salValue = if (l.coveredMonths > 0) l.coveredSalary.formattedCurrencyCompact("INR") else "NA",
+                    salSub = if (l.coveredMonths > 0) "${l.coveredMonths} tracked mo" else "No overlap",
+                    salColor = if (l.coveredMonths > 0) teal else MaterialTheme.colorScheme.onSurfaceVariant,
+                    expLabel = "Tracked Expenses",
+                    expValue = if (l.coveredMonths > 0) l.coveredExpenses.formattedCurrencyCompact("INR") else "NA",
+                    expSub = if (l.coveredMonths > 0) "From tracked mo" else "Not tracked",
+                    expColor = if (l.coveredMonths > 0) AppTheme.Warning else MaterialTheme.colorScheme.onSurfaceVariant,
+                    pct = l.overallPercentage
+                )
+                Spacer(Modifier.height(6.dp))
+                Row(modifier = Modifier.fillMaxWidth().clickable { onToggleDetails() }, verticalAlignment = Alignment.CenterVertically) {
+                    Icon(if (showDetails) Icons.Default.ExpandMore else Icons.Default.ChevronRight, null, modifier = Modifier.size(16.dp))
+                    Text(
+                        if (l.coveredMonths > 0) "Yearly Savings % (${l.coveredMonths} tracked month(s))" else "Yearly Savings % (NA — No tracked months yet)",
+                        fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (showDetails) {
+                    Spacer(Modifier.height(6.dp))
+                    l.yearly.sortedByDescending { it.year }.forEach { ym ->
+                        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(ym.year.toString(), fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.width(44.dp))
+                            Text(
+                                when {
+                                    ym.coveredMonthCount > 0 -> "Sal: ${ym.coveredSalary.formattedCurrencyCompact("INR")}"
+                                    ym.totalSalaryInYear > 0 -> "Sal: ${ym.totalSalaryInYear.formattedCurrencyCompact("INR")}"
+                                    else -> "Sal: NA"
+                                },
+                                fontSize = 10.sp, modifier = Modifier.weight(1f)
+                            )
+                            Text(if (ym.coveredMonthCount > 0) "Exp: ${ym.coveredExpenses.formattedCurrencyCompact("INR")}" else "Exp: NA", fontSize = 10.sp, color = if (ym.coveredMonthCount > 0) AppTheme.Warning else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                            PillBadge(ym.savingsPercentage?.let { "${it.formatted2()}%" } ?: "NA", pctColor(ym.savingsPercentage))
+                        }
+                    }
+                }
+            }
+            FlowPeriodType.CUSTOM -> {
+                val cr = BankingPortfolioIntegration.customRangeSavingsMetric(customStartMillis, customEndMillis, bankTransactions, expenseEntries)
+                SavingsBoxesRow(
+                    salLabel = "Salary",
+                    salValue = when {
+                        cr.coveredMonths > 0 -> cr.coveredSalary.formattedCurrencyCompact("INR")
+                        cr.rawSalary > 0 -> cr.rawSalary.formattedCurrencyCompact("INR")
+                        else -> "NA"
+                    },
+                    salSub = if (cr.coveredMonths > 0) "${cr.coveredMonths} tracked mo" else if (cr.rawSalary > 0) "Period salary" else "Not marked",
+                    salColor = if (cr.rawSalary > 0) teal else MaterialTheme.colorScheme.onSurfaceVariant,
+                    expLabel = "Expenses",
+                    expValue = when {
+                        cr.coveredMonths > 0 -> cr.coveredExpenses.formattedCurrencyCompact("INR")
+                        cr.expenseCount > 0 -> cr.rawExpenses.formattedCurrencyCompact("INR")
+                        else -> "NA"
+                    },
+                    expSub = if (cr.expenseCount > 0) "${cr.expenseCount} entries" else "Not tracked",
+                    expColor = if (cr.expenseCount > 0) AppTheme.Warning else MaterialTheme.colorScheme.onSurfaceVariant,
+                    pct = cr.savingsPercentage
+                )
+            }
+        }
+    }
+}
+
+private fun pctColor(pct: Double?): Color = when {
+    pct == null -> Color.Gray
+    pct >= 30.0 -> AppTheme.Profit
+    pct >= 0.0 -> AppTheme.Warning
+    else -> AppTheme.Loss
+}
+
+@Composable
+private fun SavingsBoxesRow(
+    salLabel: String,
+    salValue: String,
+    salSub: String,
+    salColor: Color,
+    expLabel: String,
+    expValue: String,
+    expSub: String,
+    expColor: Color,
+    pct: Double?
+) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(
+            modifier = Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)).padding(8.dp)
+        ) {
+            Text(salLabel, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            Text(salValue, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = salColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(salSub, fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        }
+        Column(
+            modifier = Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)).padding(8.dp)
+        ) {
+            Text(expLabel, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            Text(expValue, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = expColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(expSub, fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        }
+        Column(
+            horizontalAlignment = Alignment.End,
+            modifier = Modifier.weight(0.9f).clip(RoundedCornerShape(8.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)).padding(8.dp)
+        ) {
+            Text("Saving %", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(pct?.let { "${it.formatted2()}%" } ?: "NA", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = pctColor(pct), maxLines = 1)
+            Text(if (pct == null) "Need both" else if (pct >= 0) "of salary" else "overspent", fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun FlowsStackedBarChartCard(
+    title: String,
+    subtitle: String,
+    periodLabels: List<String>,
+    series: List<Triple<String, Color, List<Double>>>,
+    currencyCode: String
+) {
+    val nonZeroCols = periodLabels.indices.map { i -> series.sumOf { max(0.0, it.third.getOrNull(i) ?: 0.0) } }
+    val maxTotal = max(1.0, nonZeroCols.maxOrNull() ?: 1.0)
+    AppCard {
+        Text(title, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        Text(subtitle, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(10.dp))
+        if ((nonZeroCols.maxOrNull() ?: 0.0) <= 0.0) {
+            Text("No inflows matching the selected metric for this period.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            Canvas(modifier = Modifier.fillMaxWidth().height(150.dp)) {
+                val n = periodLabels.size.coerceAtLeast(1)
+                val slotW = size.width / n
+                val barW = (slotW * 0.56f).coerceAtMost(32.dp.toPx())
+                for (i in 0 until n) {
+                    var yCursor = size.height
+                    series.forEach { (_, color, vals) ->
+                        val v = max(0.0, vals.getOrNull(i) ?: 0.0)
+                        if (v > 0.0) {
+                            val h = ((v / maxTotal) * size.height * 0.92).toFloat()
+                            yCursor -= h
+                            drawRect(
+                                color = color,
+                                topLeft = Offset(i * slotW + (slotW - barW) / 2f, yCursor),
+                                size = Size(barW, h)
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                periodLabels.forEach { lbl ->
+                    Text(lbl, fontSize = 9.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                series.forEach { (name, color, vals) ->
+                    val tot = vals.sum()
+                    if (tot > 0.0) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(color))
+                            Text("$name (${tot.formattedCurrencyCompact(currencyCode)})", fontSize = 10.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MarkSalaryTransactionsDialog(
+    state: PortfolioState,
+    bankingService: BankingService,
+    initialPeriodType: FlowPeriodType,
+    initialYear: Int,
+    initialMonth: Int,
+    onDismiss: () -> Unit
+) {
+    var scopeSelectedOnly by remember {
+        mutableStateOf(initialPeriodType == FlowPeriodType.MONTHLY || initialPeriodType == FlowPeriodType.YEARLY)
+    }
+    var searchText by remember { mutableStateOf("") }
+    val cal = Calendar.getInstance()
+    val eligible = remember(state.bankTransactions, scopeSelectedOnly, searchText, initialPeriodType, initialYear, initialMonth) {
+        val q = searchText.trim().lowercase()
+        state.bankTransactions.filter { tx ->
+            if (!(tx.canToggleSalaryStatus || tx.isSalaryCredit)) return@filter false
+            if (scopeSelectedOnly) {
+                cal.timeInMillis = tx.transactionDateMillis
+                val y = cal.get(Calendar.YEAR)
+                val m = cal.get(Calendar.MONTH) + 1
+                if (initialPeriodType == FlowPeriodType.MONTHLY && (y != initialYear || m != initialMonth)) return@filter false
+                if (initialPeriodType == FlowPeriodType.YEARLY && y != initialYear) return@filter false
+            }
+            if (q.isNotEmpty()) {
+                val accTitle = tx.accountPk?.let { state.bankAccountsByPk[it]?.let { a -> state.displayTitleFor(a) } }.orEmpty()
+                val hay = "${tx.txDescription} $accTitle ${tx.notes.orEmpty()}".lowercase()
+                if (!hay.contains(q)) return@filter false
+            }
+            true
+        }
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surface) {
+            Column(modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Mark Salary Transactions", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                SegmentedControl(
+                    options = listOf("Selected Period", "All Bank Credits"),
+                    selectedIndex = if (scopeSelectedOnly) 0 else 1,
+                    onSelect = { scopeSelectedOnly = (it == 0) }
+                )
+                OutlinedTextField(
+                    value = searchText,
+                    onValueChange = { searchText = it },
+                    placeholder = { Text("Search description, bank account...", fontSize = 12.sp) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    "Toggle Salary on any credited deposit to include it in Monthly & Yearly Savings %.",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (eligible.isEmpty()) {
+                    Text(
+                        "No eligible credit transactions found. Switch to All Bank Credits or record a credit deposit first.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 20.dp)
+                    )
+                } else {
+                    LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(eligible, key = { it.pk }) { tx ->
+                            val accTitle = tx.accountPk?.let { state.bankAccountsByPk[it]?.let { a -> state.displayTitleFor(a) } } ?: "Bank"
+                            Row(
+                                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)).padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(tx.txDescription.ifBlank { tx.transactionType.rawValue }, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${Formatters.formatDateAbbreviated(tx.transactionDateMillis)} • $accTitle • ${tx.amount.formattedINR()}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Switch(
+                                    checked = tx.isSalaryCredit,
+                                    onCheckedChange = { checked -> runCatching { bankingService.toggleSalaryStatus(tx, forceSalary = checked) } }
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    Button(onClick = onDismiss) { Text("Done") }
                 }
             }
         }

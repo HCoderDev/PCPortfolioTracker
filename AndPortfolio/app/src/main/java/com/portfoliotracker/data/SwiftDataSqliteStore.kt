@@ -60,7 +60,22 @@ class SwiftDataSqliteStore(private val context: Context) {
 
     fun exportDatabaseBytes(): ByteArray {
         synchronized(lock) {
-            db.rawQuery("PRAGMA wal_checkpoint(FULL);", null).use { it.moveToFirst() }
+            db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE);", null).use { it.moveToFirst() }
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                val snapFile = File(dbDir, "export_snapshot_tmp.sqlite")
+                if (snapFile.exists()) snapFile.delete()
+                val ok = runCatching {
+                    val escaped = snapFile.absolutePath.replace("'", "''")
+                    db.execSQL("VACUUM INTO '$escaped'")
+                    true
+                }.getOrDefault(false)
+                if (ok && snapFile.exists()) {
+                    val bytes = snapFile.readBytes()
+                    snapFile.delete()
+                    return bytes
+                }
+                if (snapFile.exists()) snapFile.delete()
+            }
             db.close()
             val bytes = storeFile.readBytes()
             db = openOrCreateDatabase()

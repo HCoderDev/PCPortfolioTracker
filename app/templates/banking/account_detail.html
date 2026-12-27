@@ -132,7 +132,9 @@
                                 <span class="px-2 py-0.5 rounded-md font-semibold {% if t.entry_side == 'Credit' %}bg-emerald-500/15 text-emerald-400{% else %}bg-rose-500/15 text-rose-400{% endif %}">
                                     {{ t.transaction_type }}
                                 </span>
-                                {% if t.is_valid_passive_badge %}
+                                {% if t.is_salary_credit %}
+                                <span class="px-1.5 py-0.5 rounded bg-teal-500/15 border border-teal-500/30 text-[9px] font-bold uppercase text-teal-300">Salary</span>
+                                {% elif t.is_valid_passive_badge %}
                                 <span class="px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/30 text-[9px] font-bold uppercase text-emerald-300">Passive Income</span>
                                 {% endif %}
                             </div>
@@ -147,6 +149,13 @@
                         </td>
                         <td class="py-2.5 px-3 text-right whitespace-nowrap">
                             <div class="inline-flex items-center gap-1.5">
+                                {% if t.can_toggle_salary_status %}
+                                <form method="POST" action="{{ url_for('banking.toggle_bank_tx_salary', tx_id=t.id) }}">
+                                    <button type="submit" class="px-2 py-1 rounded-lg text-[11px] font-semibold {% if t.is_salary_credit %}bg-teal-600/25 text-teal-300 border border-teal-500/40 hover:bg-teal-600/40{% else %}bg-slate-800 hover:bg-slate-700 text-slate-300{% endif %}" title="{{ 'Unmark as Salary' if t.is_salary_credit else 'Mark as Salary' }}">
+                                        <i class="fa-solid fa-briefcase mr-1"></i>{{ 'Salary ✓' if t.is_salary_credit else 'Salary' }}
+                                    </button>
+                                </form>
+                                {% endif %}
                                 <button type="button"
                                     data-tx='{{ {
                                         "id": t.id,
@@ -227,6 +236,13 @@
                     <label class="block text-xs font-semibold text-slate-400 mb-1">Date</label>
                     <input type="date" name="transaction_date" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
                 </div>
+            </div>
+            <div id="tx_salary_wrap" class="hidden space-y-1.5 pt-1 bg-teal-950/20 border border-teal-500/25 rounded-xl p-2.5">
+                <label class="flex items-center justify-between gap-2 text-xs text-teal-300 font-semibold cursor-pointer">
+                    <span><i class="fa-solid fa-briefcase mr-1.5"></i>Mark as Salary Income</span>
+                    <input type="checkbox" id="tx_salary_chk" onchange="onTxSalaryToggle(this.checked)" class="rounded accent-teal-500">
+                </label>
+                <p class="text-[11px] text-slate-400">Statement credit only — Salary credits count toward Monthly &amp; Yearly Savings %.</p>
             </div>
             <p id="tx_credit_note" class="hidden text-[11px] text-slate-400 bg-slate-900/80 border border-slate-800 rounded-xl px-3 py-1.5">Statement credit only — not counted as Bank Passive Income (dividends &amp; other passive incomes are tracked separately).</p>
             {% if not account.is_cash_in_hand %}
@@ -446,6 +462,12 @@
                     </optgroup>
                 </select>
                 <p id="etx_credit_note" class="hidden text-[11px] text-slate-400 mt-1.5 bg-slate-900/80 border border-slate-800 rounded-xl px-3 py-1.5">Statement credit only — not counted as Bank Passive Income (dividends &amp; other passive incomes are tracked separately).</p>
+                <div id="etx_salary_wrap" class="hidden mt-1.5 bg-teal-950/20 border border-teal-500/25 rounded-xl px-3 py-2">
+                    <label class="flex items-center justify-between gap-2 text-xs text-teal-300 font-semibold cursor-pointer">
+                        <span><i class="fa-solid fa-briefcase mr-1.5"></i>Mark as Salary Income</span>
+                        <input type="checkbox" id="etx_salary_chk" onchange="onEditTxSalaryToggle(this.checked)" class="rounded accent-teal-500">
+                    </label>
+                </div>
             </div>
             <div class="grid grid-cols-2 gap-3">
                 <div>
@@ -603,8 +625,13 @@ function onTxModalTypeChange() {
     const amtLbl = document.getElementById('tx_amt_label');
     if (amtLbl) amtLbl.textContent = (t === 'Interest Credit' && !IS_CASH_ACCOUNT) ? 'Gross Interest (₹) *' : 'Amount (₹) *';
     const creditNote = document.getElementById('tx_credit_note');
+    const salaryWrap = document.getElementById('tx_salary_wrap');
+    const salaryChk = document.getElementById('tx_salary_chk');
+    const showSalaryToggle = effSide === 'Credit' && t !== 'Interest Credit' && t !== 'FD Interest Payout' && t !== 'Investment Redemption' && t !== 'Opening Balance';
+    if (salaryWrap) salaryWrap.classList.toggle('hidden', !showSalaryToggle);
+    if (salaryChk) salaryChk.checked = (t === 'Salary / Income Credit');
     if (creditNote) {
-        const showCreditNote = effSide === 'Credit' && t !== 'Interest Credit' && t !== 'Investment Redemption' && t !== 'Opening Balance';
+        const showCreditNote = showSalaryToggle && t !== 'Salary / Income Credit';
         creditNote.classList.toggle('hidden', !showCreditNote);
     }
 
@@ -643,10 +670,29 @@ function onEditTxTypeChange() {
     if (!canExp) document.getElementById('etx_is_exp').checked = false;
 
     const creditNote = document.getElementById('etx_credit_note');
+    const etxSalaryWrap = document.getElementById('etx_salary_wrap');
+    const etxSalaryChk = document.getElementById('etx_salary_chk');
+    const showSalaryToggle = !_etxLocked && effSide === 'Credit' && !isInt && t !== 'Investment Redemption' && t !== 'Opening Balance';
+    if (etxSalaryWrap) etxSalaryWrap.classList.toggle('hidden', !showSalaryToggle);
+    if (etxSalaryChk) etxSalaryChk.checked = (t === 'Salary / Income Credit');
     if (creditNote) {
-        const showNote = !_etxLocked && effSide === 'Credit' && t !== 'Interest Credit' && t !== 'FD Interest Payout' && t !== 'Investment Redemption' && t !== 'Opening Balance';
+        const showNote = showSalaryToggle && t !== 'Salary / Income Credit';
         creditNote.classList.toggle('hidden', !showNote);
     }
+}
+
+function onTxSalaryToggle(checked) {
+    const sel = document.getElementById('tx_type_sel');
+    if (!sel) return;
+    sel.value = checked ? 'Salary / Income Credit' : 'Deposit';
+    onTxModalTypeChange();
+}
+
+function onEditTxSalaryToggle(checked) {
+    const sel = document.getElementById('etx_type');
+    if (!sel || _etxLocked) return;
+    sel.value = checked ? 'Salary / Income Credit' : 'Deposit';
+    onEditTxTypeChange();
 }
 
 function openEditTxFromBtn(btn) {

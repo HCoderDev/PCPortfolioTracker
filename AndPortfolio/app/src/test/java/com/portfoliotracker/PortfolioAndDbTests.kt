@@ -361,4 +361,77 @@ class PortfolioAndDbTests {
         assertFalse(BankingPortfolioIntegration.isValidBankPassiveIncome(cashEntry, state))
         assertTrue(BankingPortfolioIntegration.isValidBankPassiveIncome(fdEntry, state))
     }
+
+    @Test
+    fun salaryTaggingAndSavingsRateAnalyticsWorkAcrossPeriods() {
+        fun dateAt(y: Int, m: Int, d: Int): Long =
+            Calendar.getInstance().apply { set(y, m - 1, d, 0, 0, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
+
+        val salaryTx = BankTransactionEntity(
+            pk = 1L,
+            transactionDateMillis = dateAt(2026, 12, 1),
+            transactionTypeRaw = BankTransactionType.SALARY_CREDIT.rawValue,
+            entrySideRaw = LedgerEntrySide.CREDIT.rawValue,
+            amount = BigDecimal("100000.00")
+        )
+        val depositTx = BankTransactionEntity(
+            pk = 2L,
+            transactionDateMillis = dateAt(2026, 12, 5),
+            transactionTypeRaw = BankTransactionType.DEPOSIT.rawValue,
+            entrySideRaw = LedgerEntrySide.CREDIT.rawValue,
+            amount = BigDecimal("5000.00")
+        )
+        val interestTx = BankTransactionEntity(
+            pk = 3L,
+            transactionDateMillis = dateAt(2026, 12, 10),
+            transactionTypeRaw = BankTransactionType.INTEREST_CREDIT.rawValue,
+            entrySideRaw = LedgerEntrySide.CREDIT.rawValue,
+            amount = BigDecimal("500.00")
+        )
+        val transferTx = BankTransactionEntity(
+            pk = 4L,
+            transactionDateMillis = dateAt(2026, 12, 12),
+            transactionTypeRaw = BankTransactionType.BANK_TRANSFER_IN.rawValue,
+            entrySideRaw = LedgerEntrySide.CREDIT.rawValue,
+            amount = BigDecimal("10000.00"),
+            transferGroupId = UUID.randomUUID()
+        )
+        assertTrue(salaryTx.isSalaryCredit)
+        assertTrue(salaryTx.canToggleSalaryStatus)
+        assertFalse(depositTx.isSalaryCredit)
+        assertTrue(depositTx.canToggleSalaryStatus)
+        assertFalse(interestTx.canToggleSalaryStatus)
+        assertFalse(transferTx.canToggleSalaryStatus)
+
+        val expenses = listOf(
+            ExpenseEntryEntity(pk = 10L, title = "Rent", amount = BigDecimal("35000.00"), expenseDateMillis = dateAt(2026, 12, 2)),
+            ExpenseEntryEntity(pk = 11L, title = "Food", amount = BigDecimal("5000.00"), expenseDateMillis = dateAt(2026, 12, 14)),
+            ExpenseEntryEntity(pk = 12L, title = "Prior", amount = BigDecimal("2000.00"), expenseDateMillis = dateAt(2026, 11, 20))
+        )
+        val btxs = listOf(salaryTx, depositTx, interestTx, transferTx)
+
+        val mDec = BankingPortfolioIntegration.monthlySavingsMetric(2026, 12, btxs, expenses)
+        assertTrue(mDec.hasValidComparisonData)
+        assertEquals(100000.0, mDec.salaryIncome, 0.01)
+        assertEquals(40000.0, mDec.expensesTotal, 0.01)
+        assertEquals(60000.0, mDec.netSavings!!, 0.01)
+        assertEquals(60.0, mDec.savingsPercentage!!, 0.01)
+
+        // November has expenses but no salary -> not comparable
+        val mNov = BankingPortfolioIntegration.monthlySavingsMetric(2026, 11, btxs, expenses)
+        assertFalse(mNov.hasValidComparisonData)
+        assertNull(mNov.savingsPercentage)
+
+        val yr2026 = BankingPortfolioIntegration.yearlySavingsMetric(2026, btxs, expenses)
+        assertEquals(1, yr2026.coveredMonthCount)
+        assertEquals(60.0, yr2026.savingsPercentage!!, 0.01)
+
+        val life = BankingPortfolioIntegration.lifetimeSavingsSummary(listOf(2026), btxs, expenses)
+        assertEquals(1, life.coveredMonths)
+        assertEquals(60.0, life.overallPercentage!!, 0.01)
+
+        val custom = BankingPortfolioIntegration.customRangeSavingsMetric(dateAt(2026, 11, 1), dateAt(2026, 12, 31), btxs, expenses)
+        assertEquals(1, custom.coveredMonths)
+        assertEquals(60.0, custom.savingsPercentage!!, 0.01)
+    }
 }

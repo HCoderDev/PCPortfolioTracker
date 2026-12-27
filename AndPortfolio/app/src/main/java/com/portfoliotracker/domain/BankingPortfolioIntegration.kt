@@ -37,6 +37,53 @@ data class ExpenseCategoryBreakdown(
     val count: Int
 )
 
+data class MonthlySavingsMetric(
+    val year: Int,
+    val month: Int,
+    val salaryIncome: Double,
+    val expensesTotal: Double,
+    val salaryCount: Int,
+    val expenseCount: Int
+) {
+    val hasValidComparisonData: Boolean get() = salaryIncome > 0.0 && expenseCount > 0
+    val netSavings: Double? get() = if (hasValidComparisonData) salaryIncome - expensesTotal else null
+    val savingsPercentage: Double?
+        get() = if (hasValidComparisonData && salaryIncome > 0.0) ((salaryIncome - expensesTotal) / salaryIncome) * 100.0 else null
+}
+
+data class YearlySavingsMetric(
+    val year: Int,
+    val totalSalaryInYear: Double,
+    val totalExpensesInYear: Double,
+    val coveredMonthCount: Int,
+    val coveredSalary: Double,
+    val coveredExpenses: Double,
+    val monthlyMetrics: List<MonthlySavingsMetric>
+) {
+    val hasValidComparisonData: Boolean get() = coveredMonthCount > 0 && coveredSalary > 0.0
+    val netSavings: Double? get() = if (hasValidComparisonData) coveredSalary - coveredExpenses else null
+    val savingsPercentage: Double?
+        get() = if (hasValidComparisonData) ((coveredSalary - coveredExpenses) / coveredSalary) * 100.0 else null
+}
+
+data class LifetimeSavingsSummary(
+    val yearly: List<YearlySavingsMetric>,
+    val coveredMonths: Int,
+    val coveredSalary: Double,
+    val coveredExpenses: Double,
+    val overallPercentage: Double?
+)
+
+data class CustomRangeSavingsMetric(
+    val coveredMonths: Int,
+    val coveredSalary: Double,
+    val coveredExpenses: Double,
+    val rawSalary: Double,
+    val rawExpenses: Double,
+    val expenseCount: Int,
+    val savingsPercentage: Double?
+)
+
 object BankingPortfolioIntegration {
 
     const val EXPENSE_TRACKING_START_YEAR = 2026
@@ -445,5 +492,160 @@ object BankingPortfolioIntegration {
             }.fold(BigDecimal.ZERO) { a, b -> a.add(b.amount) }
             Triple(yr, yr.toString(), sum.toDouble())
         }
+    }
+
+    fun monthlySavingsMetric(
+        year: Int,
+        month: Int,
+        bankTransactions: List<BankTransactionEntity>,
+        expenseEntries: List<ExpenseEntryEntity>
+    ): MonthlySavingsMetric {
+        val cal = Calendar.getInstance()
+        var salSum = 0.0
+        var salCnt = 0
+        for (tx in bankTransactions) {
+            if (!tx.isSalaryCredit) continue
+            cal.timeInMillis = tx.transactionDateMillis
+            if (cal.get(Calendar.YEAR) == year && (cal.get(Calendar.MONTH) + 1) == month) {
+                salSum += tx.amount.toDouble()
+                salCnt++
+            }
+        }
+        var expSum = 0.0
+        var expCnt = 0
+        for (exp in expenseEntries) {
+            cal.timeInMillis = exp.expenseDateMillis
+            if (cal.get(Calendar.YEAR) == year && (cal.get(Calendar.MONTH) + 1) == month) {
+                expSum += exp.amount.toDouble()
+                expCnt++
+            }
+        }
+        return MonthlySavingsMetric(year, month, salSum, expSum, salCnt, expCnt)
+    }
+
+    fun yearlySavingsMetric(
+        year: Int,
+        bankTransactions: List<BankTransactionEntity>,
+        expenseEntries: List<ExpenseEntryEntity>
+    ): YearlySavingsMetric {
+        val cal = Calendar.getInstance()
+        val salByM = HashMap<Int, Pair<Double, Int>>()
+        val expByM = HashMap<Int, Pair<Double, Int>>()
+        for (tx in bankTransactions) {
+            if (!tx.isSalaryCredit) continue
+            cal.timeInMillis = tx.transactionDateMillis
+            if (cal.get(Calendar.YEAR) == year) {
+                val m = cal.get(Calendar.MONTH) + 1
+                val cur = salByM[m] ?: (0.0 to 0)
+                salByM[m] = (cur.first + tx.amount.toDouble()) to (cur.second + 1)
+            }
+        }
+        for (exp in expenseEntries) {
+            cal.timeInMillis = exp.expenseDateMillis
+            if (cal.get(Calendar.YEAR) == year) {
+                val m = cal.get(Calendar.MONTH) + 1
+                val cur = expByM[m] ?: (0.0 to 0)
+                expByM[m] = (cur.first + exp.amount.toDouble()) to (cur.second + 1)
+            }
+        }
+        val months = ArrayList<MonthlySavingsMetric>(12)
+        var totalSal = 0.0; var totalExp = 0.0
+        var covCount = 0; var covSal = 0.0; var covExp = 0.0
+        for (m in 1..12) {
+            val s = salByM[m] ?: (0.0 to 0)
+            val e = expByM[m] ?: (0.0 to 0)
+            val metric = MonthlySavingsMetric(year, m, s.first, e.first, s.second, e.second)
+            months.add(metric)
+            totalSal += s.first
+            totalExp += e.first
+            if (metric.hasValidComparisonData) {
+                covCount++
+                covSal += s.first
+                covExp += e.first
+            }
+        }
+        return YearlySavingsMetric(year, totalSal, totalExp, covCount, covSal, covExp, months)
+    }
+
+    fun lifetimeSavingsSummary(
+        yearsRange: List<Int>,
+        bankTransactions: List<BankTransactionEntity>,
+        expenseEntries: List<ExpenseEntryEntity>
+    ): LifetimeSavingsSummary {
+        val cal = Calendar.getInstance()
+        val allYears = yearsRange.toMutableSet()
+        for (tx in bankTransactions) {
+            if (!tx.isSalaryCredit) continue
+            cal.timeInMillis = tx.transactionDateMillis
+            allYears.add(cal.get(Calendar.YEAR))
+        }
+        for (exp in expenseEntries) {
+            cal.timeInMillis = exp.expenseDateMillis
+            allYears.add(cal.get(Calendar.YEAR))
+        }
+        val yearly = ArrayList<YearlySavingsMetric>(allYears.size)
+        var totalCovMonths = 0
+        var totalCovSalary = 0.0
+        var totalCovExpenses = 0.0
+        for (yr in allYears.sorted()) {
+            val ym = yearlySavingsMetric(yr, bankTransactions, expenseEntries)
+            yearly.add(ym)
+            totalCovMonths += ym.coveredMonthCount
+            totalCovSalary += ym.coveredSalary
+            totalCovExpenses += ym.coveredExpenses
+        }
+        val overallPct = if (totalCovMonths > 0 && totalCovSalary > 0.0) {
+            ((totalCovSalary - totalCovExpenses) / totalCovSalary) * 100.0
+        } else null
+        return LifetimeSavingsSummary(yearly, totalCovMonths, totalCovSalary, totalCovExpenses, overallPct)
+    }
+
+    fun customRangeSavingsMetric(
+        startMillis: Long,
+        endMillis: Long,
+        bankTransactions: List<BankTransactionEntity>,
+        expenseEntries: List<ExpenseEntryEntity>
+    ): CustomRangeSavingsMetric {
+        val start = Formatters.startOfDayMillis(minOf(startMillis, endMillis))
+        val end = Formatters.endOfDayMillis(maxOf(startMillis, endMillis))
+        val cal = Calendar.getInstance()
+        val salBuckets = HashMap<Long, Double>()
+        val expBuckets = HashMap<Long, Pair<Double, Int>>()
+        var rawSal = 0.0
+        var rawExp = 0.0
+        var expCount = 0
+
+        for (tx in bankTransactions) {
+            if (!tx.isSalaryCredit || tx.transactionDateMillis !in start..end) continue
+            cal.timeInMillis = tx.transactionDateMillis
+            val key = cal.get(Calendar.YEAR) * 100L + (cal.get(Calendar.MONTH) + 1)
+            val amt = tx.amount.toDouble()
+            rawSal += amt
+            salBuckets[key] = (salBuckets[key] ?: 0.0) + amt
+        }
+        for (exp in expenseEntries) {
+            if (exp.expenseDateMillis !in start..end) continue
+            cal.timeInMillis = exp.expenseDateMillis
+            val key = cal.get(Calendar.YEAR) * 100L + (cal.get(Calendar.MONTH) + 1)
+            val amt = exp.amount.toDouble()
+            rawExp += amt
+            expCount++
+            val cur = expBuckets[key] ?: (0.0 to 0)
+            expBuckets[key] = (cur.first + amt) to (cur.second + 1)
+        }
+        var covMonths = 0
+        var covSal = 0.0
+        var covExp = 0.0
+        for ((k, sal) in salBuckets) {
+            if (sal <= 0.0) continue
+            val exp = expBuckets[k]
+            if (exp != null && exp.second > 0) {
+                covMonths++
+                covSal += sal
+                covExp += exp.first
+            }
+        }
+        val pct = if (covMonths > 0 && covSal > 0.0) ((covSal - covExp) / covSal) * 100.0 else null
+        return CustomRangeSavingsMetric(covMonths, covSal, covExp, rawSal, rawExp, expCount, pct)
     }
 }

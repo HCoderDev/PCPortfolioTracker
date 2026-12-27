@@ -522,6 +522,28 @@ class BankingService(private val store: SwiftDataSqliteStore) {
         deleteBankTransaction(tx)
     }
 
+    fun toggleSalaryStatus(tx: BankTransactionEntity, forceSalary: Boolean? = null) {
+        if (!tx.canToggleSalaryStatus) {
+            throw BankingException("This credit entry cannot be marked as Salary.")
+        }
+        val nextSalary = forceSalary ?: !tx.isSalaryCredit
+        val newType = if (nextSalary) BankTransactionType.SALARY_CREDIT else BankTransactionType.DEPOSIT
+        val prev = tx.transactionType.rawValue
+        val now = System.currentTimeMillis()
+        val stamp = Formatters.formatDateTimeAbbreviated(now)
+        val entryNote = "Marked ${newType.rawValue} (was $prev) on $stamp"
+        val newLog = listOfNotNull(tx.auditLog?.trim()?.takeIf { it.isNotEmpty() }, entryNote).joinToString("\n")
+        store.inTransaction { db ->
+            store.updateRow(db, "ZBANKTRANSACTION", tx.pk, ContentValues().apply {
+                put("ZTRANSACTIONTYPERAW", newType.rawValue)
+                put("ZAUDITLOG", newLog)
+            })
+            tx.accountPk?.let { accPk ->
+                store.updateRow(db, "ZBANKACCOUNT", accPk, ContentValues().apply { putTimestamp("ZUPDATEDAT", now) })
+            }
+        }
+    }
+
     fun deleteBankTransaction(tx: BankTransactionEntity) {
         val state = store.state.value
         store.inTransaction { db ->

@@ -166,6 +166,26 @@
         </div>
     </div>
 
+    <!-- SAVINGS RATE CARD (SALARY VS EXPENSES) -->
+    <div id="savings-rate-card" class="apple-card rounded-3xl p-6 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center space-x-3">
+                <div class="w-9 h-9 rounded-xl bg-teal-500/10 border border-teal-500/20 flex items-center justify-center text-teal-400">
+                    <i class="fa-solid fa-money-bill-wave text-sm"></i>
+                </div>
+                <div>
+                    <h3 class="font-bold text-sm text-white">Savings Rate (Salary vs Expenses)</h3>
+                    <p class="text-[11px] text-slate-400">Calculated where both Salary credit &amp; Expense tracking exist</p>
+                </div>
+            </div>
+            <button type="button" onclick="openMarkSalaryModal()" class="px-3 py-1.5 rounded-xl bg-teal-500/15 hover:bg-teal-500/25 border border-teal-500/30 text-teal-300 text-xs font-bold transition flex items-center gap-1.5">
+                <i class="fa-solid fa-briefcase text-[11px]"></i>
+                <span>Mark Salary</span>
+            </button>
+        </div>
+        <div id="savings-rate-body" class="space-y-3"></div>
+    </div>
+
     <!-- DYNAMIC FLOW BREAKDOWN VIEW CONTAINER -->
     <div id="flow-breakdown-container">
         <!-- Rendered dynamically by JS -->
@@ -367,9 +387,19 @@
         {% endfor %}
     ];
 
+    const bankCreditTxs = {{ bank_credit_txs | tojson | safe }};
+    const expenseEntries = {{ expense_entries | tojson | safe }};
+    const AVAILABLE_YEARS_ASC = {{ available_years | reverse | list | tojson | safe }};
+
     let currentPeriod = 'monthly';
     let displayInINR = true;
     let expandedCategories = new Set();
+    let lifetimeChartMetric = 'newInflows';
+    let monthlyPieDisplayMode = 'chart';
+    let showSavingsBreakdownDetails = false;
+    let salaryModalScope = 'current';
+    const FLOW_PALETTE = ['#6366f1', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#3b82f6', '#14b8a6', '#f97316'];
+    let _flowActiveChart = null;
 
     function setCurrencyDisplay(inr) {
         displayInINR = inr;
@@ -587,7 +617,9 @@
             holdEl.className = "text-sm font-bold font-mono mt-0.5 " + (parseFloat(buyPct) >= 70 ? "text-emerald-400" : "text-amber-400");
         }
 
-        // Render Breakdown View
+        // Render Savings Rate & Breakdown View
+        renderSavingsRateCard(selectedYear, selectedMonth, cStart, cEnd);
+
         const container = document.getElementById('flow-breakdown-container');
         if (!container) return;
 
@@ -598,6 +630,236 @@
         } else {
             renderLifetimeMatrix(container);
         }
+    }
+
+    function computeMonthlySavings(y, m) {
+        let salSum = 0, salCnt = 0, expSum = 0, expCnt = 0;
+        bankCreditTxs.forEach(t => {
+            if (t.is_salary_credit && t.year === y && t.month === m) {
+                salSum += t.amount;
+                salCnt++;
+            }
+        });
+        expenseEntries.forEach(e => {
+            if (e.year === y && e.month === m) {
+                expSum += e.amount;
+                expCnt++;
+            }
+        });
+        const valid = salSum > 0 && expCnt > 0;
+        return {
+            year: y, month: m, salaryIncome: salSum, expensesTotal: expSum,
+            salaryCount: salCnt, expenseCount: expCnt, hasValidComparisonData: valid,
+            netSavings: valid ? (salSum - expSum) : null,
+            savingsPercentage: valid ? (((salSum - expSum) / salSum) * 100.0) : null
+        };
+    }
+
+    function computeYearlySavings(y) {
+        const monthly = [];
+        let totSal = 0, totExp = 0, covCnt = 0, covSal = 0, covExp = 0;
+        for (let m = 1; m <= 12; m++) {
+            const mm = computeMonthlySavings(y, m);
+            monthly.push(mm);
+            totSal += mm.salaryIncome;
+            totExp += mm.expensesTotal;
+            if (mm.hasValidComparisonData) {
+                covCnt++;
+                covSal += mm.salaryIncome;
+                covExp += mm.expensesTotal;
+            }
+        }
+        const valid = covCnt > 0 && covSal > 0;
+        return {
+            year: y, totalSalaryInYear: totSal, totalExpensesInYear: totExp,
+            coveredMonthCount: covCnt, coveredSalary: covSal, coveredExpenses: covExp,
+            hasValidComparisonData: valid,
+            savingsPercentage: valid ? (((covSal - covExp) / covSal) * 100.0) : null,
+            monthlyMetrics: monthly
+        };
+    }
+
+    function computeLifetimeSavings() {
+        const yrs = new Set(AVAILABLE_YEARS_ASC);
+        bankCreditTxs.forEach(t => { if (t.is_salary_credit) yrs.add(t.year); });
+        expenseEntries.forEach(e => yrs.add(e.year));
+        const yearly = Array.from(yrs).sort((a, b) => b - a).map(y => computeYearlySavings(y));
+        let covM = 0, covSal = 0, covExp = 0;
+        yearly.forEach(y => {
+            covM += y.coveredMonthCount;
+            covSal += y.coveredSalary;
+            covExp += y.coveredExpenses;
+        });
+        return {
+            yearly,
+            coveredMonths: covM,
+            coveredSalary: covSal,
+            coveredExpenses: covExp,
+            overallPercentage: (covM > 0 && covSal > 0) ? (((covSal - covExp) / covSal) * 100.0) : null
+        };
+    }
+
+    function computeCustomSavings(startStr, endStr) {
+        const salB = {}, expB = {};
+        let rawSal = 0, rawExp = 0, expCnt = 0;
+        bankCreditTxs.forEach(t => {
+            if (!t.is_salary_credit) return;
+            if (startStr && t.dateStr < startStr) return;
+            if (endStr && t.dateStr > endStr) return;
+            rawSal += t.amount;
+            const k = `${t.year}-${t.month}`;
+            salB[k] = (salB[k] || 0) + t.amount;
+        });
+        expenseEntries.forEach(e => {
+            if (startStr && e.dateStr < startStr) return;
+            if (endStr && e.dateStr > endStr) return;
+            rawExp += e.amount;
+            expCnt++;
+            const k = `${e.year}-${e.month}`;
+            if (!expB[k]) expB[k] = { sum: 0, cnt: 0 };
+            expB[k].sum += e.amount;
+            expB[k].cnt++;
+        });
+        let covM = 0, covSal = 0, covExp = 0;
+        Object.keys(salB).forEach(k => {
+            if (salB[k] > 0 && expB[k] && expB[k].cnt > 0) {
+                covM++;
+                covSal += salB[k];
+                covExp += expB[k].sum;
+            }
+        });
+        return {
+            coveredMonths: covM, coveredSalary: covSal, coveredExpenses: covExp,
+            rawSalary: rawSal, rawExpenses: rawExp, expenseCount: expCnt,
+            savingsPercentage: (covM > 0 && covSal > 0) ? (((covSal - covExp) / covSal) * 100.0) : null
+        };
+    }
+
+    function savingsPillHtml(pct) {
+        if (pct == null) return `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-800 text-slate-400">NA</span>`;
+        const cls = pct >= 30 ? 'bg-emerald-500/15 text-emerald-400' : (pct >= 0 ? 'bg-amber-500/15 text-amber-400' : 'bg-rose-500/15 text-rose-400');
+        return `<span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold font-mono ${cls}">${pct.toFixed(2)}%</span>`;
+    }
+
+    function renderSavingsRateCard(selectedYear, selectedMonth, cStart, cEnd) {
+        const body = document.getElementById('savings-rate-body');
+        if (!body) return;
+        let box1Title = 'Salary', box1Val = 'NA', box1Sub = 'Not marked', box1Cls = 'text-slate-400';
+        let box2Title = 'Expenses', box2Val = 'NA', box2Sub = 'Not tracked', box2Cls = 'text-slate-400';
+        let pct = null, footerHtml = '', detailsHtml = '';
+
+        if (currentPeriod === 'monthly') {
+            const m = computeMonthlySavings(selectedYear, selectedMonth);
+            box1Title = `Salary (${monthShorts[selectedMonth - 1]})`;
+            if (m.salaryIncome > 0) { box1Val = '₹' + formatValCompact(m.salaryIncome); box1Sub = `${m.salaryCount} entry`; box1Cls = 'text-teal-400'; }
+            if (m.expenseCount > 0) { box2Val = '₹' + formatValCompact(m.expensesTotal); box2Sub = `${m.expenseCount} entries`; box2Cls = 'text-amber-400'; }
+            pct = m.savingsPercentage;
+            if (!m.hasValidComparisonData) {
+                const msg = (m.expenseCount === 0 && m.salaryIncome === 0)
+                    ? `NA — No salary marked and no expenses tracked for ${monthNames[selectedMonth - 1]} ${selectedYear}.`
+                    : (m.expenseCount === 0
+                        ? `NA — Expense tracking data does not exist for ${monthNames[selectedMonth - 1]} ${selectedYear}.`
+                        : `NA — Click "Mark Salary" to tag salary credit(s) for ${monthNames[selectedMonth - 1]} ${selectedYear}.`);
+                footerHtml = `<p class="text-[11px] text-slate-400">${msg}</p>`;
+            } else {
+                const netCls = m.netSavings >= 0 ? 'text-emerald-400' : 'text-rose-400';
+                footerHtml = `<p class="text-xs font-semibold ${netCls}">Net Saved: ₹${m.netSavings.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2})} out of ₹${m.salaryIncome.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2})}</p>`;
+            }
+            window._lastSavingsLlmLine = pct != null
+                ? `- **Salary / Expenses / Savings %**: ₹${m.salaryIncome.toLocaleString('en-IN', {minimumFractionDigits:2})} salary, ₹${m.expensesTotal.toLocaleString('en-IN', {minimumFractionDigits:2})} expenses -> **${pct.toFixed(2)}% saved**`
+                : `- **Salary / Expenses / Savings %**: NA (Salary: ₹${m.salaryIncome.toLocaleString('en-IN', {minimumFractionDigits:2})}, Expenses logged: ${m.expenseCount})`;
+        } else if (currentPeriod === 'yearly') {
+            const y = computeYearlySavings(selectedYear);
+            box1Title = 'Tracked Salary';
+            box1Val = y.coveredMonthCount > 0 ? ('₹' + formatValCompact(y.coveredSalary)) : (y.totalSalaryInYear > 0 ? ('₹' + formatValCompact(y.totalSalaryInYear)) : 'NA');
+            box1Sub = y.coveredMonthCount > 0 ? `${y.coveredMonthCount} comparable mo` : (y.totalSalaryInYear > 0 ? 'Full yr salary' : 'None');
+            box1Cls = y.totalSalaryInYear > 0 ? 'text-teal-400' : 'text-slate-400';
+            box2Title = 'Tracked Expenses';
+            if (y.coveredMonthCount > 0) { box2Val = '₹' + formatValCompact(y.coveredExpenses); box2Sub = `${y.coveredMonthCount} comparable mo`; box2Cls = 'text-amber-400'; }
+            else box2Sub = 'No tracked months';
+            pct = y.savingsPercentage;
+            window._lastSavingsLlmLine = pct != null
+                ? `- **Yearly Savings %** (${y.coveredMonthCount} tracked month(s)): ₹${y.coveredSalary.toLocaleString('en-IN', {minimumFractionDigits:2})} salary, ₹${y.coveredExpenses.toLocaleString('en-IN', {minimumFractionDigits:2})} expenses -> **${pct.toFixed(2)}% saved**`
+                : `- **Yearly Savings %**: NA (no tracked month with both salary & expenses)`;
+            detailsHtml = `
+                <div class="pt-1">
+                    <button type="button" onclick="showSavingsBreakdownDetails = !showSavingsBreakdownDetails; renderFlowsView();" class="text-xs font-semibold text-slate-300 hover:text-white flex items-center gap-1.5">
+                        <i class="fa-solid ${showSavingsBreakdownDetails ? 'fa-chevron-down' : 'fa-chevron-right'} text-[10px]"></i>
+                        <span>${y.hasValidComparisonData ? `Monthly Savings % (${y.coveredMonthCount} of 12 months tracked)` : `Monthly Savings % (NA — No months with both salary & expenses in ${selectedYear})`}</span>
+                    </button>
+                    ${showSavingsBreakdownDetails ? `<div class="mt-2 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">${y.monthlyMetrics.map(mm => `
+                        <div class="flex items-center justify-between bg-slate-950/60 border border-slate-800/70 rounded-xl px-3 py-1.5 text-xs">
+                            <span class="font-bold text-slate-300 w-9">${monthShorts[mm.month - 1]}</span>
+                            <span class="text-[11px] font-mono ${mm.salaryIncome > 0 ? 'text-slate-200' : 'text-slate-500'}">Sal: ${mm.salaryIncome > 0 ? '₹'+formatValCompact(mm.salaryIncome) : 'NA'}</span>
+                            <span class="text-[11px] font-mono ${mm.expenseCount > 0 ? 'text-amber-300' : 'text-slate-500'}">Exp: ${mm.expenseCount > 0 ? '₹'+formatValCompact(mm.expensesTotal) : 'NA'}</span>
+                            ${savingsPillHtml(mm.savingsPercentage)}
+                        </div>
+                    `).join('')}</div>` : ''}
+                </div>`;
+        } else if (currentPeriod === 'lifetime') {
+            const l = computeLifetimeSavings();
+            box1Title = 'Tracked Salary';
+            if (l.coveredMonths > 0) {
+                box1Val = '₹' + formatValCompact(l.coveredSalary); box1Sub = `${l.coveredMonths} tracked mo`; box1Cls = 'text-teal-400';
+                box2Val = '₹' + formatValCompact(l.coveredExpenses); box2Sub = 'From tracked mo'; box2Cls = 'text-amber-400';
+            }
+            box2Title = 'Tracked Expenses';
+            pct = l.overallPercentage;
+            window._lastSavingsLlmLine = pct != null
+                ? `- **Lifetime Savings %** (${l.coveredMonths} tracked month(s)): ₹${l.coveredSalary.toLocaleString('en-IN', {minimumFractionDigits:2})} salary, ₹${l.coveredExpenses.toLocaleString('en-IN', {minimumFractionDigits:2})} expenses -> **${pct.toFixed(2)}% saved**`
+                : `- **Lifetime Savings %**: NA (no tracked month with both salary & expenses)`;
+            detailsHtml = `
+                <div class="pt-1">
+                    <button type="button" onclick="showSavingsBreakdownDetails = !showSavingsBreakdownDetails; renderFlowsView();" class="text-xs font-semibold text-slate-300 hover:text-white flex items-center gap-1.5">
+                        <i class="fa-solid ${showSavingsBreakdownDetails ? 'fa-chevron-down' : 'fa-chevron-right'} text-[10px]"></i>
+                        <span>${l.coveredMonths > 0 ? `Yearly Savings % (${l.coveredMonths} tracked month(s))` : `Yearly Savings % (NA — No tracked months yet)`}</span>
+                    </button>
+                    ${showSavingsBreakdownDetails ? `<div class="mt-2 space-y-1.5">${l.yearly.map(ym => `
+                        <div class="flex items-center justify-between bg-slate-950/60 border border-slate-800/70 rounded-xl px-3 py-1.5 text-xs">
+                            <span class="font-bold text-slate-200 w-12">${ym.year}</span>
+                            <span class="text-[11px] font-mono text-slate-300">Sal: ${ym.coveredMonthCount > 0 ? '₹'+formatValCompact(ym.coveredSalary) : (ym.totalSalaryInYear > 0 ? '₹'+formatValCompact(ym.totalSalaryInYear) : 'NA')}</span>
+                            <span class="text-[11px] font-mono ${ym.coveredMonthCount > 0 ? 'text-amber-300' : 'text-slate-500'}">Exp: ${ym.coveredMonthCount > 0 ? '₹'+formatValCompact(ym.coveredExpenses) : 'NA'}</span>
+                            ${savingsPillHtml(ym.savingsPercentage)}
+                        </div>
+                    `).join('')}</div>` : ''}
+                </div>`;
+        } else {
+            const c = computeCustomSavings(cStart, cEnd);
+            box1Val = c.coveredMonths > 0 ? ('₹' + formatValCompact(c.coveredSalary)) : (c.rawSalary > 0 ? ('₹' + formatValCompact(c.rawSalary)) : 'NA');
+            box1Sub = c.coveredMonths > 0 ? `${c.coveredMonths} tracked mo` : (c.rawSalary > 0 ? 'Period salary' : 'Not marked');
+            box1Cls = c.rawSalary > 0 ? 'text-teal-400' : 'text-slate-400';
+            box2Val = c.coveredMonths > 0 ? ('₹' + formatValCompact(c.coveredExpenses)) : (c.expenseCount > 0 ? ('₹' + formatValCompact(c.rawExpenses)) : 'NA');
+            box2Sub = c.expenseCount > 0 ? `${c.expenseCount} entries` : 'Not tracked';
+            box2Cls = c.expenseCount > 0 ? 'text-amber-400' : 'text-slate-400';
+            pct = c.savingsPercentage;
+            window._lastSavingsLlmLine = pct != null
+                ? `- **Period Savings %** (${c.coveredMonths} tracked month(s)): ₹${c.coveredSalary.toLocaleString('en-IN', {minimumFractionDigits:2})} salary, ₹${c.coveredExpenses.toLocaleString('en-IN', {minimumFractionDigits:2})} expenses -> **${pct.toFixed(2)}% saved**`
+                : `- **Period Savings %**: NA`;
+        }
+
+        const pctCls = pct == null ? 'text-slate-400' : (pct >= 30 ? 'text-emerald-400' : (pct >= 0 ? 'text-amber-400' : 'text-rose-400'));
+        const pctSub = pct == null ? 'Need both' : (pct >= 0 ? 'of salary' : 'overspent');
+        body.innerHTML = `
+            <div class="grid grid-cols-3 gap-3">
+                <div class="bg-slate-900/60 p-3.5 rounded-2xl border border-slate-800/60">
+                    <p class="text-[11px] text-slate-400">${box1Title}</p>
+                    <p class="text-lg font-extrabold font-mono ${box1Cls} mt-0.5">${box1Val}</p>
+                    <p class="text-[10px] text-slate-500">${box1Sub}</p>
+                </div>
+                <div class="bg-slate-900/60 p-3.5 rounded-2xl border border-slate-800/60">
+                    <p class="text-[11px] text-slate-400">${box2Title}</p>
+                    <p class="text-lg font-extrabold font-mono ${box2Cls} mt-0.5">${box2Val}</p>
+                    <p class="text-[10px] text-slate-500">${box2Sub}</p>
+                </div>
+                <div class="bg-slate-900/60 p-3.5 rounded-2xl border border-slate-800/60 text-right">
+                    <p class="text-[11px] text-slate-400">Saving %</p>
+                    <p class="text-xl font-extrabold font-mono ${pctCls} mt-0.5">${pct != null ? pct.toFixed(2) + '%' : 'NA'}</p>
+                    <p class="text-[10px] text-slate-500">${pctSub}</p>
+                </div>
+            </div>
+            ${footerHtml}
+            ${detailsHtml}
+        `;
     }
 
     function renderMonthlyBreakdown(container, filteredTxs) {
@@ -662,7 +924,49 @@
             }
         });
 
-        let html = `<div class="apple-card rounded-3xl p-6 space-y-4">
+        let html = '';
+        const slices = Object.values(catMap).map(c => ({ id: c.id, label: c.name, value: c.invested })).filter(s => s.value > 0).sort((a, b) => b.value - a.value);
+        const totalSliceVal = slices.reduce((acc, s) => acc + s.value, 0);
+        if (slices.length > 0) {
+            const sym = displayInINR ? '₹' : '';
+            html += `
+            <div class="apple-card rounded-3xl p-6 space-y-4 mb-6">
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                        <h4 class="font-bold text-sm text-white">Where Investments Went</h4>
+                        <p class="text-xs text-slate-400">Click any category slice or row to expand its asset breakdown below</p>
+                    </div>
+                    <div class="inline-flex items-center bg-slate-950 p-0.5 rounded-xl border border-slate-800 text-[11px]">
+                        <button type="button" onclick="monthlyPieDisplayMode='chart'; renderFlowsView();" class="px-2.5 py-1 rounded-lg ${monthlyPieDisplayMode==='chart'?'font-bold bg-indigo-600 text-white':'font-semibold text-slate-400'}">Chart</button>
+                        <button type="button" onclick="monthlyPieDisplayMode='table'; renderFlowsView();" class="px-2.5 py-1 rounded-lg ${monthlyPieDisplayMode==='table'?'font-bold bg-indigo-600 text-white':'font-semibold text-slate-400'}">Table</button>
+                    </div>
+                </div>
+                ${monthlyPieDisplayMode === 'chart' ? `
+                <div class="flex flex-col sm:flex-row items-center gap-6">
+                    <div class="relative w-[176px] h-[176px] shrink-0"><canvas id="flow-period-chart"></canvas></div>
+                    <div class="w-full flex-1 space-y-1.5">
+                        ${slices.map((s, i) => {
+                            const col = FLOW_PALETTE[i % FLOW_PALETTE.length];
+                            const pct = totalSliceVal > 0 ? (s.value / totalSliceVal * 100) : 0;
+                            return `<div onclick="expandedCategories.add(${s.id}); renderFlowsView();" class="flex items-center justify-between text-xs py-1.5 border-b border-slate-800/40 cursor-pointer hover:bg-slate-800/30 px-2 rounded-lg">
+                                <div class="flex items-center gap-2"><span class="w-2.5 h-2.5 rounded-full" style="background:${col}"></span><span class="font-medium text-slate-200">${s.label}</span></div>
+                                <span class="font-mono text-slate-300">${sym}${formatValCompact(s.value)} <strong class="ml-1 text-white">${pct.toFixed(1)}%</strong></span>
+                            </div>`;
+                        }).join('')}
+                    </div>
+                </div>` : `
+                <div class="space-y-2">${slices.map((s, i) => {
+                    const col = FLOW_PALETTE[i % FLOW_PALETTE.length];
+                    const pct = totalSliceVal > 0 ? (s.value / totalSliceVal * 100) : 0;
+                    return `<div onclick="expandedCategories.add(${s.id}); renderFlowsView();" class="space-y-1 py-1 cursor-pointer">
+                        <div class="flex justify-between text-xs"><span class="font-medium text-slate-200">${s.label}</span><span class="font-mono text-slate-300">${formatVal(s.value)} (${pct.toFixed(1)}%)</span></div>
+                        <div class="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden"><div class="h-full rounded-full" style="width:${Math.max(2, pct).toFixed(1)}%; background:${col}"></div></div>
+                    </div>`;
+                }).join('')}</div>`}
+            </div>`;
+        }
+
+        html += `<div class="apple-card rounded-3xl p-6 space-y-4">
             <h4 class="font-bold text-sm text-white mb-2">Breakdown by Category &amp; Asset</h4>
             <div class="space-y-3">`;
 
@@ -739,6 +1043,31 @@
 
         html += `</div></div>`;
         container.innerHTML = html;
+
+        if (monthlyPieDisplayMode === 'chart' && slices.length > 0 && typeof Chart !== 'undefined') {
+            const canvas = document.getElementById('flow-period-chart');
+            if (canvas) {
+                if (_flowActiveChart) { _flowActiveChart.destroy(); _flowActiveChart = null; }
+                _flowActiveChart = new Chart(canvas.getContext('2d'), {
+                    type: 'pie',
+                    data: {
+                        labels: slices.map(s => s.label),
+                        datasets: [{ data: slices.map(s => s.value), backgroundColor: slices.map((_, i) => FLOW_PALETTE[i % FLOW_PALETTE.length]), borderWidth: 0 }]
+                    },
+                    options: {
+                        responsive: true, maintainAspectRatio: false,
+                        onClick: (_, els) => { if (els && els[0]) { const s = slices[els[0].index]; if (s) { expandedCategories.add(s.id); renderFlowsView(); } } },
+                        plugins: { legend: { display: false } }
+                    }
+                });
+            }
+        }
+    }
+
+    function toggleAllCategories(catIds, expandAll) {
+        if (expandAll) catIds.forEach(id => expandedCategories.add(id));
+        else catIds.forEach(id => expandedCategories.delete(id));
+        renderFlowsView();
     }
 
     function renderYearlyMatrix(container, selectedYear) {
@@ -748,59 +1077,102 @@
             return;
         }
 
+        const catRows = [];
+        categoriesData.forEach(cat => {
+            const catTxs = yearTxs.filter(tx => tx.category_id === cat.id);
+            if (catTxs.length === 0) return;
+
+            let catInvested = 0, catRebal = 0, catCashSell = 0, catBuys = 0, catSells = 0, catRebalCnt = 0;
+            const mBuys = {}, mRebal = {}, mCounts = {};
+            for (let m = 1; m <= 12; m++) { mBuys[m] = 0; mRebal[m] = 0; mCounts[m] = { buy: 0, sell: 0, rebal: 0 }; }
+
+            const assetMap = {};
+            catTxs.forEach(tx => {
+                const amt = displayInINR ? tx.amount_inr : tx.amount_native;
+                const aid = tx.asset_id || 0;
+                if (!assetMap[aid]) {
+                    assetMap[aid] = {
+                        id: aid, name: tx.asset_name || 'Asset',
+                        mBuys: Array.from({length: 13}, () => 0),
+                        mRebal: Array.from({length: 13}, () => 0),
+                        mCounts: Array.from({length: 13}, () => ({ buy: 0, sell: 0, rebal: 0 })),
+                        buyTot: 0, rebalTot: 0, buys: 0, sells: 0, rebalCnt: 0
+                    };
+                }
+                const a = assetMap[aid];
+                if (tx.type === 'BUY') {
+                    mBuys[tx.month] += amt; mCounts[tx.month].buy++; catInvested += amt; catBuys++;
+                    a.mBuys[tx.month] += amt; a.mCounts[tx.month].buy++; a.buyTot += amt; a.buys++;
+                } else if (tx.type === 'SELL') {
+                    mCounts[tx.month].sell++; catSells++;
+                    a.mCounts[tx.month].sell++; a.sells++;
+                    if (tx.is_reinvested === true) {
+                        mRebal[tx.month] += amt; mCounts[tx.month].rebal++; catRebal += amt; catRebalCnt++;
+                        a.mRebal[tx.month] += amt; a.mCounts[tx.month].rebal++; a.rebalTot += amt; a.rebalCnt++;
+                    } else {
+                        catCashSell += amt;
+                    }
+                }
+            });
+
+            const mNewInflows = {};
+            for (let m = 1; m <= 12; m++) mNewInflows[m] = Math.max(0, mBuys[m] - mRebal[m]);
+            const catNewTotal = Math.max(0, catInvested - catRebal);
+            const assetList = Object.values(assetMap).map(a => {
+                const mNew = {};
+                for (let m = 1; m <= 12; m++) mNew[m] = Math.max(0, a.mBuys[m] - a.mRebal[m]);
+                return { ...a, mNewInflows: mNew, newTotal: Math.max(0, a.buyTot - a.rebalTot) };
+            }).sort((x, y) => y.newTotal - x.newTotal);
+
+            catRows.push({
+                id: cat.id, name: cat.name, currency: cat.currency,
+                mNewInflows, mRebal, mCounts,
+                newTotal: catNewTotal, rebalTotal: catRebal,
+                buys: catBuys, sells: catSells, rebalCnt: catRebalCnt,
+                assets: assetList
+            });
+        });
+
+        const allCatIds = catRows.map(r => r.id);
+        const allExp = catRows.length > 0 && catRows.every(r => expandedCategories.has(r.id));
+
         let html = `
+            <div class="space-y-6">
+            <div class="apple-card rounded-3xl p-6 space-y-3">
+                <div>
+                    <h4 class="font-bold text-sm text-white">Monthly Investments by Category (${selectedYear})</h4>
+                    <p class="text-xs text-slate-400">New fresh inflows stacked across asset categories</p>
+                </div>
+                <div class="h-[240px]"><canvas id="flow-yearly-bar-chart"></canvas></div>
+            </div>
+
             <div class="apple-card rounded-3xl p-6 space-y-4">
-                <h4 class="font-bold text-sm text-white">Breakdown by Category &amp; Asset (Inflows &amp; Trades Matrix)</h4>
+                <div class="flex items-center justify-between">
+                    <h4 class="font-bold text-sm text-white">Monthly Matrix by Category &amp; Asset</h4>
+                    <button type="button" onclick='toggleAllCategories(${JSON.stringify(allCatIds)}, ${!allExp})' class="text-xs font-bold text-indigo-400 hover:text-indigo-300">
+                        ${allExp ? 'Collapse All' : 'Expand All'}
+                    </button>
+                </div>
                 <div class="overflow-x-auto border border-slate-800 rounded-2xl">
                     <table class="w-full text-left text-xs border-collapse font-mono">
                         <thead>
                             <tr class="bg-slate-950 border-b border-slate-800 text-slate-400 font-bold text-[10px] uppercase">
-                                <th class="p-3 min-w-[140px] sticky left-0 bg-slate-950 z-10">Category / Asset</th>
-                                ${monthShorts.map(m => `<th class="p-2 text-center min-w-[60px]">${m}</th>`).join('')}
-                                <th class="p-3 text-right min-w-[90px] sticky right-0 bg-slate-950 z-10">Year Total</th>
+                                <th class="p-3 min-w-[160px] sticky left-0 bg-slate-950 z-10">Category / Asset</th>
+                                ${monthShorts.map(m => `<th class="p-2 text-center min-w-[64px]">${m}</th>`).join('')}
+                                <th class="p-3 text-right min-w-[92px] sticky right-0 bg-slate-950 z-10">Year Total</th>
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-slate-800/60">
         `;
 
-        categoriesData.forEach(cat => {
-            const catTxs = yearTxs.filter(tx => tx.category_id === cat.id);
-            if (catTxs.length === 0) return;
-
-            let catTotal = 0.0;
-            let catBuys = 0;
-            let catSells = 0;
-
-            const monthlyVal = {};
-            const monthlyRebal = {};
-            const monthlyCounts = {};
-            for (let m = 1; m <= 12; m++) {
-                monthlyVal[m] = 0.0;
-                monthlyRebal[m] = 0.0;
-                monthlyCounts[m] = { buy: 0, sell: 0 };
-            }
-
-            catTxs.forEach(tx => {
-                const amt = displayInINR ? tx.amount_inr : tx.amount_native;
-                if (tx.type === 'BUY') {
-                    monthlyVal[tx.month] += amt;
-                    monthlyCounts[tx.month].buy++;
-                    catTotal += amt;
-                    catBuys++;
-                } else if (tx.type === 'SELL') {
-                    monthlyCounts[tx.month].sell++;
-                    if (tx.is_reinvested === true) monthlyRebal[tx.month] += amt;
-                    catSells++;
-                }
-            });
-
-            html += `<tr class="bg-slate-900/90 font-bold">
-                <td class="p-3 text-indigo-400 sticky left-0 bg-slate-900 z-10 font-sans">${cat.name}</td>
+        catRows.forEach(cat => {
+            const isExp = expandedCategories.has(cat.id);
+            html += `<tr onclick="toggleCategoryAccordion(${cat.id})" class="bg-slate-900/90 font-bold cursor-pointer hover:bg-slate-800/60 transition">
+                <td class="p-3 text-indigo-400 sticky left-0 bg-slate-900 z-10 font-sans">
+                    <i class="fa-solid ${isExp ? 'fa-chevron-down' : 'fa-chevron-right'} text-[10px] mr-1.5"></i>${cat.name}
+                </td>
                 ${monthShorts.map((_, i) => {
-                    const m = i + 1;
-                    const v = monthlyVal[m];
-                    const r = monthlyRebal[m];
-                    const c = monthlyCounts[m];
+                    const m = i + 1, v = cat.mNewInflows[m], r = cat.mRebal[m], c = cat.mCounts[m];
                     return `<td class="p-2 text-center text-[10px]">
                         <div>${v > 0 ? formatValCompact(v) : '-'}</div>
                         ${r > 0 ? `<div class="text-[8px] text-purple-400 font-semibold">R:${formatValCompact(r)}</div>` : ''}
@@ -808,83 +1180,390 @@
                     </td>`;
                 }).join('')}
                 <td class="p-3 text-right text-indigo-300 sticky right-0 bg-slate-900 z-10">
-                    <div>${formatValCompact(catTotal)}</div>
-                    <div class="text-[9px] text-emerald-400 font-sans">${catBuys}B/${catSells}S</div>
+                    <div>${formatValCompact(cat.newTotal)}</div>
+                    <div class="text-[9px] text-emerald-400 font-sans">${cat.buys}B/${cat.sells}S</div>
                 </td>
             </tr>`;
+
+            if (isExp) {
+                cat.assets.forEach(a => {
+                    html += `<tr class="bg-slate-950/60">
+                        <td class="p-2.5 pl-6 text-slate-300 sticky left-0 bg-slate-950 z-10 font-sans text-[11px]">${a.name}</td>
+                        ${monthShorts.map((_, i) => {
+                            const m = i + 1, v = a.mNewInflows[m], r = a.mRebal[m], c = a.mCounts[m];
+                            return `<td class="p-2 text-center text-[10px]">
+                                <div class="text-slate-300">${v > 0 ? formatValCompact(v) : '-'}</div>
+                                ${r > 0 ? `<div class="text-[8px] text-purple-400">R:${formatValCompact(r)}</div>` : ''}
+                                ${c.buy > 0 || c.sell > 0 ? `<div class="text-[8px] ${c.sell===0?'text-emerald-400':'text-rose-400'} font-sans">${c.buy}B/${c.sell}S</div>` : ''}
+                            </td>`;
+                        }).join('')}
+                        <td class="p-2.5 text-right text-slate-200 sticky right-0 bg-slate-950 z-10 text-[10px]">
+                            <div>${formatValCompact(a.newTotal)}</div>
+                            <div class="text-[8px] text-slate-400 font-sans">${a.buys}B/${a.sells}S</div>
+                        </td>
+                    </tr>`;
+                });
+            }
         });
 
         html += `</tbody></table></div></div>`;
+
+        // Category & Asset Accordion Cards (Yearly)
+        html += `<div class="apple-card rounded-3xl p-6 space-y-4">
+            <h4 class="font-bold text-sm text-white">Breakdown by Category &amp; Asset (${selectedYear})</h4>
+            <div class="space-y-3">
+            ${catRows.map(row => {
+                const isExp = expandedCategories.has(row.id);
+                return `<div class="border border-slate-800 rounded-2xl overflow-hidden bg-slate-900/60">
+                    <div onclick="toggleCategoryAccordion(${row.id})" class="p-4 cursor-pointer hover:bg-slate-800/50 transition space-y-3">
+                        <div class="flex items-center justify-between">
+                            <div class="flex items-center space-x-2">
+                                <span class="font-bold text-sm text-white">${row.name}</span>
+                                <span class="text-xs text-slate-500 font-mono">(${displayInINR ? 'INR ₹' : row.currency})</span>
+                            </div>
+                            <div class="flex items-center space-x-2">
+                                <span class="px-2 py-0.5 text-[10px] font-bold rounded-full ${row.sells===0?'bg-emerald-950 text-emerald-300 border border-emerald-500/30':'bg-amber-950 text-amber-300 border border-amber-500/30'}">${row.buys}B / ${row.sells}S</span>
+                                ${row.rebalTotal > 0 ? `<span class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-purple-950 text-purple-300 border border-purple-500/30">Rebal</span>` : ''}
+                                <i class="fa-solid ${isExp ? 'fa-chevron-up' : 'fa-chevron-down'} text-xs text-slate-400"></i>
+                            </div>
+                        </div>
+                        <div class="grid grid-cols-3 gap-2 text-xs font-mono border-t border-slate-800/60 pt-2.5">
+                            <div><span class="text-[10px] text-slate-500 block">New Inflows</span><span class="font-bold text-indigo-400">${formatVal(row.newTotal, row.currency)}</span><span class="text-[9px] text-emerald-400 block font-sans">${row.buys} Buy Txs</span></div>
+                            <div class="text-center"><span class="text-[10px] text-slate-500 block">Rebalanced</span><span class="font-bold ${row.rebalTotal>0?'text-purple-400':'text-slate-500'}">${row.rebalTotal>0?formatVal(row.rebalTotal, row.currency):'-'}</span><span class="text-[9px] text-purple-400 block font-sans">${row.rebalCnt} Rebal Sells</span></div>
+                            <div class="text-right"><span class="text-[10px] text-slate-500 block">Assets Active</span><span class="font-bold text-white">${row.assets.length}</span><span class="text-[9px] ${(row.sells-row.rebalCnt)>0?'text-rose-400':'text-slate-500'} block font-sans">${row.sells-row.rebalCnt} Cash Sells</span></div>
+                        </div>
+                    </div>
+                    ${isExp ? `<div class="bg-slate-950/60 border-t border-slate-800 px-4 py-3 space-y-2 text-xs font-mono">
+                        <div class="grid grid-cols-4 text-[10px] font-bold text-slate-500 uppercase pb-1 border-b border-slate-800/40">
+                            <span>Asset Name</span><span class="text-right">New Inflows</span><span class="text-right">Rebalanced</span><span class="text-right">Trades</span>
+                        </div>
+                        ${row.assets.map(a => `<div class="grid grid-cols-4 py-2 border-b border-slate-800/30 last:border-0 items-center">
+                            <span class="font-sans font-semibold text-slate-200 truncate">${a.name}</span>
+                            <span class="text-right text-indigo-300">${a.newTotal>0?formatVal(a.newTotal, row.currency):'-'}</span>
+                            <span class="text-right ${a.rebalTot>0?'text-purple-400':'text-slate-500'}">${a.rebalTot>0?formatVal(a.rebalTot, row.currency):'-'}</span>
+                            <div class="text-right flex items-center justify-end gap-2">
+                                <span class="text-[10px] ${a.sells===0?'text-emerald-400':'text-amber-400'}">${a.buys}B/${a.sells}S</span>
+                                <button type="button" onclick="openAssetTxPopup(${a.id}, '${a.name.replace(/'/g, "\\'")}', '${row.name.replace(/'/g, "\\'")}')" class="px-2 py-0.5 bg-indigo-600/80 hover:bg-indigo-500 text-white rounded text-[10px] font-sans font-bold">View</button>
+                            </div>
+                        </div>`).join('')}
+                    </div>` : ''}
+                </div>`;
+            }).join('')}
+            </div>
+        </div></div>`;
+
         container.innerHTML = html;
+
+        if (typeof Chart !== 'undefined') {
+            const canvas = document.getElementById('flow-yearly-bar-chart');
+            if (canvas) {
+                if (_flowActiveChart) { _flowActiveChart.destroy(); _flowActiveChart = null; }
+                _flowActiveChart = new Chart(canvas.getContext('2d'), {
+                    type: 'bar',
+                    data: {
+                        labels: monthShorts,
+                        datasets: catRows.map((c, idx) => ({
+                            label: c.name,
+                            data: Array.from({length: 12}, (_, i) => c.mNewInflows[i + 1] || 0),
+                            backgroundColor: FLOW_PALETTE[idx % FLOW_PALETTE.length],
+                            borderRadius: 4
+                        }))
+                    },
+                    options: {
+                        responsive: true, maintainAspectRatio: false,
+                        scales: { x: { stacked: true, grid: { display: false }, ticks: { color: '#94a3b8' } }, y: { stacked: true, ticks: { color: '#94a3b8', callback: v => formatValCompact(v) }, grid: { color: 'rgba(148,163,184,0.1)' } } },
+                        plugins: { legend: { position: 'bottom', labels: { color: '#cbd5e1', boxWidth: 10, font: { size: 10 } } } }
+                    }
+                });
+            }
+        }
     }
 
     function renderLifetimeMatrix(container) {
+        const yrs = AVAILABLE_YEARS_ASC;
+        const catRows = [];
+
+        categoriesData.forEach(cat => {
+            const catTxs = rawTxs.filter(tx => tx.category_id === cat.id);
+            if (catTxs.length === 0) return;
+
+            const yBuys = {}, yRebal = {}, yWithdrawn = {}, yCounts = {};
+            yrs.forEach(y => { yBuys[y] = 0; yRebal[y] = 0; yWithdrawn[y] = 0; yCounts[y] = { buy: 0, sell: 0, rebal: 0 }; });
+            let totBuyAmt = 0, totRebalAmt = 0, totWithdrawn = 0, totBuys = 0, totSells = 0, totRebalCnt = 0;
+            const assetMap = {};
+
+            catTxs.forEach(tx => {
+                const amt = displayInINR ? tx.amount_inr : tx.amount_native;
+                const y = tx.year;
+                const aid = tx.asset_id || 0;
+                if (!assetMap[aid]) {
+                    assetMap[aid] = {
+                        id: aid, name: tx.asset_name || 'Asset',
+                        yBuys: {}, yRebal: {}, yWithdrawn: {}, yCounts: {},
+                        buyAmt: 0, rebalAmt: 0, cashedOut: 0, buys: 0, sells: 0, rebalCnt: 0
+                    };
+                    yrs.forEach(yr => { assetMap[aid].yBuys[yr]=0; assetMap[aid].yRebal[yr]=0; assetMap[aid].yWithdrawn[yr]=0; assetMap[aid].yCounts[yr]={buy:0,sell:0,rebal:0}; });
+                }
+                const a = assetMap[aid];
+                if (tx.type === 'BUY') {
+                    totBuyAmt += amt; totBuys++;
+                    a.buyAmt += amt; a.buys++;
+                    if (yBuys[y] !== undefined) { yBuys[y] += amt; yCounts[y].buy++; a.yBuys[y] += amt; a.yCounts[y].buy++; }
+                } else if (tx.type === 'SELL') {
+                    totSells++; a.sells++;
+                    if (yCounts[y] !== undefined) { yCounts[y].sell++; a.yCounts[y].sell++; }
+                    if (tx.is_reinvested === true) {
+                        totRebalAmt += amt; totRebalCnt++;
+                        a.rebalAmt += amt; a.rebalCnt++;
+                        if (yRebal[y] !== undefined) { yRebal[y] += amt; yCounts[y].rebal++; a.yRebal[y] += amt; a.yCounts[y].rebal++; }
+                    } else {
+                        totWithdrawn += amt; a.cashedOut += amt;
+                        if (yWithdrawn[y] !== undefined) { yWithdrawn[y] += amt; a.yWithdrawn[y] += amt; }
+                    }
+                }
+            });
+
+            const yNewInv = {}, yNet = {};
+            yrs.forEach(y => { yNewInv[y] = Math.max(0, yBuys[y] - yRebal[y]); yNet[y] = yNewInv[y] - yWithdrawn[y]; });
+            const overallNew = Math.max(0, totBuyAmt - totRebalAmt);
+            const overallNet = overallNew - totWithdrawn;
+
+            const assetList = Object.values(assetMap).map(a => {
+                const aNew = {}, aNet = {};
+                yrs.forEach(y => { aNew[y] = Math.max(0, a.yBuys[y] - a.yRebal[y]); aNet[y] = aNew[y] - a.yWithdrawn[y]; });
+                const oNew = Math.max(0, a.buyAmt - a.rebalAmt);
+                return { ...a, yNewInv: aNew, yNet: aNet, overallNew: oNew, overallWithdrawn: a.cashedOut, overallNet: oNew - a.cashedOut };
+            }).sort((x, y) => Math.abs(y.overallNet) - Math.abs(x.overallNet));
+
+            catRows.push({
+                id: cat.id, name: cat.name, currency: cat.currency,
+                yNewInv, yNet, yRebal, yCounts,
+                overallNew, overallWithdrawn: totWithdrawn, overallNet, overallRebal: totRebalAmt,
+                buys: totBuys, sells: totSells, rebalCnt: totRebalCnt,
+                assets: assetList
+            });
+        });
+
+        const allCatIds = catRows.map(r => r.id);
+        const allExp = catRows.length > 0 && catRows.every(r => expandedCategories.has(r.id));
+
         let html = `
+            <div class="space-y-6">
+            <div class="apple-card rounded-3xl p-6 space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                        <h4 class="font-bold text-sm text-white">Yearly Investments by Category</h4>
+                        <p class="text-xs text-slate-400">${yrs[0] || {{ current_year }}} &ndash; ${yrs[yrs.length-1] || {{ current_year }}} across asset categories</p>
+                    </div>
+                    <div class="inline-flex items-center bg-slate-950 p-0.5 rounded-xl border border-slate-800 text-[11px]">
+                        <button type="button" onclick="lifetimeChartMetric='newInflows'; renderFlowsView();" class="px-2.5 py-1 rounded-lg ${lifetimeChartMetric==='newInflows'?'font-bold bg-indigo-600 text-white':'font-semibold text-slate-400'}">New Inflows</button>
+                        <button type="button" onclick="lifetimeChartMetric='netFlow'; renderFlowsView();" class="px-2.5 py-1 rounded-lg ${lifetimeChartMetric==='netFlow'?'font-bold bg-indigo-600 text-white':'font-semibold text-slate-400'}">Net Flow</button>
+                    </div>
+                </div>
+                <div class="h-[240px]"><canvas id="flow-lifetime-bar-chart"></canvas></div>
+            </div>
+
             <div class="apple-card rounded-3xl p-6 space-y-4">
-                <h4 class="font-bold text-sm text-white">Lifetime Net Flows &amp; Trade Activity (Decade View)</h4>
+                <div class="flex items-center justify-between">
+                    <h4 class="font-bold text-sm text-white">Yearly Net Flows Matrix</h4>
+                    <button type="button" onclick='toggleAllCategories(${JSON.stringify(allCatIds)}, ${!allExp})' class="text-xs font-bold text-indigo-400 hover:text-indigo-300">
+                        ${allExp ? 'Collapse All' : 'Expand All'}
+                    </button>
+                </div>
                 <div class="overflow-x-auto border border-slate-800 rounded-2xl">
                     <table class="w-full text-left text-xs border-collapse font-mono">
                         <thead>
                             <tr class="bg-slate-950 border-b border-slate-800 text-slate-400 font-bold text-[10px] uppercase">
-                                <th class="p-3 min-w-[140px] sticky left-0 bg-slate-950 z-10">Category / Asset</th>
-                                {% for y in available_years %}
-                                <th class="p-2 text-center min-w-[70px]">{{ y }}</th>
-                                {% endfor %}
+                                <th class="p-3 min-w-[160px] sticky left-0 bg-slate-950 z-10">Category / Asset</th>
+                                ${yrs.map(y => `<th class="p-2 text-center min-w-[70px]">${y}</th>`).join('')}
                                 <th class="p-3 text-right min-w-[100px] sticky right-0 bg-slate-950 z-10">Overall Net</th>
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-slate-800/60">
         `;
 
-        categoriesData.forEach(cat => {
-            const catTxs = rawTxs.filter(tx => tx.category_id === cat.id);
-            if (catTxs.length === 0) return;
-
-            let overallNet = 0.0;
-            let totalBuys = 0;
-            let totalSells = 0;
-
-            const yearlyNet = {};
-            const yearlyCounts = {};
-            {% for y in available_years %}
-            yearlyNet[{{ y }}] = 0.0;
-            yearlyCounts[{{ y }}] = { buy: 0, sell: 0 };
-            {% endfor %}
-
-            catTxs.forEach(tx => {
-                const amt = displayInINR ? tx.amount_inr : tx.amount_native;
-                if (yearlyNet[tx.year] !== undefined) {
-                    if (tx.type === 'BUY') {
-                        yearlyNet[tx.year] += amt;
-                        yearlyCounts[tx.year].buy++;
-                        overallNet += amt;
-                        totalBuys++;
-                    } else if (tx.type === 'SELL') {
-                        yearlyNet[tx.year] -= amt;
-                        yearlyCounts[tx.year].sell++;
-                        overallNet -= amt;
-                        totalSells++;
-                    }
-                }
-            });
-
-            html += `<tr class="bg-slate-900/90 font-bold">
-                <td class="p-3 text-indigo-400 sticky left-0 bg-slate-900 z-10 font-sans">${cat.name}</td>
-                {% for y in available_years %}
-                <td class="p-2 text-center text-[10px]">
-                    <div class="${yearlyNet[{{y}}]>0?'text-emerald-400':(yearlyNet[{{y}}]<0?'text-rose-400':'text-slate-500')}">${yearlyNet[{{y}}]!==0?formatValCompact(yearlyNet[{{y}}]):'-'}</div>
-                    ${yearlyCounts[{{y}}].buy>0||yearlyCounts[{{y}}].sell>0?`<div class="text-[8px] text-emerald-400 font-sans">${yearlyCounts[{{y}}].buy}B/${yearlyCounts[{{y}}].sell}S</div>`:''}
+        catRows.forEach(cat => {
+            const isExp = expandedCategories.has(cat.id);
+            html += `<tr onclick="toggleCategoryAccordion(${cat.id})" class="bg-slate-900/90 font-bold cursor-pointer hover:bg-slate-800/60 transition">
+                <td class="p-3 text-indigo-400 sticky left-0 bg-slate-900 z-10 font-sans">
+                    <i class="fa-solid ${isExp ? 'fa-chevron-down' : 'fa-chevron-right'} text-[10px] mr-1.5"></i>${cat.name}
                 </td>
-                {% endfor %}
+                ${yrs.map(y => {
+                    const v = cat.yNet[y], c = cat.yCounts[y];
+                    return `<td class="p-2 text-center text-[10px]">
+                        <div class="${v>0?'text-emerald-400':(v<0?'text-rose-400':'text-slate-500')}">${v!==0?formatValCompact(v):'-'}</div>
+                        ${c.buy>0||c.sell>0?`<div class="text-[8px] text-emerald-400 font-sans">${c.buy}B/${c.sell}S</div>`:''}
+                    </td>`;
+                }).join('')}
                 <td class="p-3 text-right text-indigo-300 sticky right-0 bg-slate-900 z-10">
-                    <div>${formatValCompact(overallNet)}</div>
-                    <div class="text-[9px] text-emerald-400 font-sans">${totalBuys}B/${totalSells}S</div>
+                    <div>${formatValCompact(cat.overallNet)}</div>
+                    <div class="text-[9px] text-emerald-400 font-sans">${cat.buys}B/${cat.sells}S</div>
                 </td>
             </tr>`;
+
+            if (isExp) {
+                cat.assets.forEach(a => {
+                    html += `<tr class="bg-slate-950/60">
+                        <td class="p-2.5 pl-6 text-slate-300 sticky left-0 bg-slate-950 z-10 font-sans text-[11px]">${a.name}</td>
+                        ${yrs.map(y => {
+                            const v = a.yNet[y], c = a.yCounts[y];
+                            return `<td class="p-2 text-center text-[10px]">
+                                <div class="${v>0?'text-emerald-400':(v<0?'text-rose-400':'text-slate-500')}">${v!==0?formatValCompact(v):'-'}</div>
+                                ${c.buy>0||c.sell>0?`<div class="text-[8px] ${c.sell===0?'text-emerald-400':'text-rose-400'} font-sans">${c.buy}B/${c.sell}S</div>`:''}
+                            </td>`;
+                        }).join('')}
+                        <td class="p-2.5 text-right ${a.overallNet>=0?'text-emerald-400':'text-rose-400'} sticky right-0 bg-slate-950 z-10 text-[10px]">
+                            <div>${formatValCompact(a.overallNet)}</div>
+                            <div class="text-[8px] text-slate-400 font-sans">${a.buys}B/${a.sells}S</div>
+                        </td>
+                    </tr>`;
+                });
+            }
         });
 
         html += `</tbody></table></div></div>`;
+
+        // Category & Asset Accordion Cards (Lifetime)
+        html += `<div class="apple-card rounded-3xl p-6 space-y-4">
+            <h4 class="font-bold text-sm text-white">Breakdown by Category &amp; Asset (Lifetime)</h4>
+            <div class="space-y-3">
+            ${catRows.map(row => {
+                const isExp = expandedCategories.has(row.id);
+                return `<div class="border border-slate-800 rounded-2xl overflow-hidden bg-slate-900/60">
+                    <div onclick="toggleCategoryAccordion(${row.id})" class="p-4 cursor-pointer hover:bg-slate-800/50 transition space-y-3">
+                        <div class="flex items-center justify-between">
+                            <div class="flex items-center space-x-2">
+                                <span class="font-bold text-sm text-white">${row.name}</span>
+                                <span class="text-xs text-slate-500 font-mono">(${displayInINR ? 'INR ₹' : row.currency})</span>
+                            </div>
+                            <div class="flex items-center space-x-2">
+                                <span class="px-2 py-0.5 text-[10px] font-bold rounded-full ${row.sells===0?'bg-emerald-950 text-emerald-300 border border-emerald-500/30':'bg-amber-950 text-amber-300 border border-amber-500/30'}">${row.buys}B / ${row.sells}S</span>
+                                ${row.overallRebal > 0 ? `<span class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-purple-950 text-purple-300 border border-purple-500/30">Rebal</span>` : ''}
+                                <i class="fa-solid ${isExp ? 'fa-chevron-up' : 'fa-chevron-down'} text-xs text-slate-400"></i>
+                            </div>
+                        </div>
+                        <div class="grid grid-cols-3 gap-2 text-xs font-mono border-t border-slate-800/60 pt-2.5">
+                            <div><span class="text-[10px] text-slate-500 block">New Inflows</span><span class="font-bold text-indigo-400">${formatVal(row.overallNew, row.currency)}</span><span class="text-[9px] text-emerald-400 block font-sans">${row.buys} Buy Txs</span></div>
+                            <div class="text-center"><span class="text-[10px] text-slate-500 block">Withdrawn</span><span class="font-bold ${row.overallWithdrawn>0?'text-rose-400':'text-slate-500'}">${row.overallWithdrawn>0?formatVal(row.overallWithdrawn, row.currency):'-'}</span><span class="text-[9px] ${(row.sells-row.rebalCnt)>0?'text-rose-400':'text-slate-500'} block font-sans">${row.sells-row.rebalCnt} Cash Sells</span></div>
+                            <div class="text-right"><span class="text-[10px] text-slate-500 block">Net Flow</span><span class="font-bold ${row.overallNet>=0?'text-emerald-400':'text-rose-400'}">${formatVal(row.overallNet, row.currency)}</span><span class="text-[9px] text-slate-400 block font-sans">${row.assets.length} Assets</span></div>
+                        </div>
+                    </div>
+                    ${isExp ? `<div class="bg-slate-950/60 border-t border-slate-800 px-4 py-3 space-y-2 text-xs font-mono">
+                        <div class="grid grid-cols-4 text-[10px] font-bold text-slate-500 uppercase pb-1 border-b border-slate-800/40">
+                            <span>Asset Name</span><span class="text-right">New Inflow</span><span class="text-right">Withdrawn</span><span class="text-right">Net Flow</span>
+                        </div>
+                        ${row.assets.map(a => `<div class="grid grid-cols-4 py-2 border-b border-slate-800/30 last:border-0 items-center">
+                            <span class="font-sans font-semibold text-slate-200 truncate">${a.name}</span>
+                            <span class="text-right text-indigo-300">${a.overallNew>0?formatVal(a.overallNew, row.currency):'-'}</span>
+                            <span class="text-right ${a.overallWithdrawn>0?'text-rose-400':'text-slate-500'}">${a.overallWithdrawn>0?formatVal(a.overallWithdrawn, row.currency):'-'}</span>
+                            <div class="text-right flex items-center justify-end gap-2">
+                                <span class="font-bold ${a.overallNet>=0?'text-emerald-400':'text-rose-400'}">${formatVal(a.overallNet, row.currency)}</span>
+                                <button type="button" onclick="openAssetTxPopup(${a.id}, '${a.name.replace(/'/g, "\\'")}', '${row.name.replace(/'/g, "\\'")}')" class="px-2 py-0.5 bg-indigo-600/80 hover:bg-indigo-500 text-white rounded text-[10px] font-sans font-bold">View</button>
+                            </div>
+                        </div>`).join('')}
+                    </div>` : ''}
+                </div>`;
+            }).join('')}
+            </div>
+        </div></div>`;
+
         container.innerHTML = html;
+
+        if (typeof Chart !== 'undefined') {
+            const canvas = document.getElementById('flow-lifetime-bar-chart');
+            if (canvas) {
+                if (_flowActiveChart) { _flowActiveChart.destroy(); _flowActiveChart = null; }
+                _flowActiveChart = new Chart(canvas.getContext('2d'), {
+                    type: 'bar',
+                    data: {
+                        labels: yrs.map(String),
+                        datasets: catRows.map((c, idx) => ({
+                            label: c.name,
+                            data: yrs.map(y => lifetimeChartMetric === 'newInflows' ? (c.yNewInv[y] || 0) : (c.yNet[y] || 0)),
+                            backgroundColor: FLOW_PALETTE[idx % FLOW_PALETTE.length],
+                            borderRadius: 4
+                        }))
+                    },
+                    options: {
+                        responsive: true, maintainAspectRatio: false,
+                        scales: { x: { stacked: true, grid: { display: false }, ticks: { color: '#94a3b8' } }, y: { stacked: true, ticks: { color: '#94a3b8', callback: v => formatValCompact(v) }, grid: { color: 'rgba(148,163,184,0.1)' } } },
+                        plugins: { legend: { position: 'bottom', labels: { color: '#cbd5e1', boxWidth: 10, font: { size: 10 } } } }
+                    }
+                });
+            }
+        }
+    }
+
+    function openMarkSalaryModal() {
+        salaryModalScope = (currentPeriod === 'monthly' || currentPeriod === 'yearly') ? 'current' : 'all';
+        document.getElementById('markSalarySearch').value = '';
+        renderMarkSalaryList();
+        document.getElementById('markSalaryModal').classList.remove('hidden');
+    }
+
+    function setMarkSalaryScope(scope) {
+        salaryModalScope = scope;
+        renderMarkSalaryList();
+    }
+
+    function renderMarkSalaryList() {
+        document.getElementById('btn-sal-scope-current').className = salaryModalScope === 'current'
+            ? 'flex-1 py-1.5 rounded-lg text-xs font-bold bg-teal-600 text-white' : 'flex-1 py-1.5 rounded-lg text-xs font-semibold text-slate-400';
+        document.getElementById('btn-sal-scope-all').className = salaryModalScope === 'all'
+            ? 'flex-1 py-1.5 rounded-lg text-xs font-bold bg-teal-600 text-white' : 'flex-1 py-1.5 rounded-lg text-xs font-semibold text-slate-400';
+
+        const y = parseInt(document.getElementById('flow-year-select')?.value || '2026');
+        const m = parseInt(document.getElementById('flow-month-select')?.value || '1');
+        const q = (document.getElementById('markSalarySearch')?.value || '').trim().toLowerCase();
+
+        const list = bankCreditTxs.filter(t => {
+            if (salaryModalScope === 'current') {
+                if (currentPeriod === 'monthly' && (t.year !== y || t.month !== m)) return false;
+                if (currentPeriod === 'yearly' && t.year !== y) return false;
+            }
+            if (q && !(`${t.description} ${t.account_label} ${t.notes}`.toLowerCase().includes(q))) return false;
+            return true;
+        });
+
+        const container = document.getElementById('markSalaryList');
+        if (list.length === 0) {
+            container.innerHTML = `<p class="text-xs text-slate-500 text-center py-8">No eligible credit transactions found. Switch to "All Bank Credits" or add a credit deposit first.</p>`;
+            return;
+        }
+        container.innerHTML = list.map(t => `
+            <label class="flex items-center justify-between gap-3 p-3 rounded-2xl bg-slate-950/70 border border-slate-800/70 cursor-pointer hover:border-teal-500/40">
+                <div class="min-w-0 flex-1">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="text-xs font-semibold text-white truncate">${t.description}</span>
+                        <span class="text-xs font-bold font-mono text-teal-400 shrink-0">₹${t.amount.toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2})}</span>
+                    </div>
+                    <p class="text-[11px] text-slate-400 mt-0.5">${t.dateDisplay} · ${t.account_label} · ${t.transaction_type}</p>
+                </div>
+                <input type="checkbox" ${t.is_salary_credit ? 'checked' : ''} onchange="toggleFlowSalaryTx(${t.id}, this.checked)" class="w-4 h-4 accent-teal-500 rounded shrink-0">
+            </label>
+        `).join('');
+    }
+
+    async function toggleFlowSalaryTx(txId, markAsSalary) {
+        try {
+            const res = await fetch(`/banking/transactions/${txId}/toggle-salary`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
+                body: JSON.stringify({ is_salary: markAsSalary })
+            });
+            const data = await res.json();
+            if (res.ok && data.ok) {
+                const target = bankCreditTxs.find(x => x.id === txId);
+                if (target) {
+                    target.is_salary_credit = data.is_salary;
+                    target.transaction_type = data.transaction_type;
+                }
+                renderMarkSalaryList();
+                renderFlowsView();
+            }
+        } catch (err) {
+            console.error('Toggle salary failed:', err);
+        }
     }
 
     function handleTxTypeChange(selectEl, unitsWrapId, priceLabelId) {
@@ -1062,9 +1741,10 @@
             `- Cashed Out (External Sells & Withdrawals): ${formatVal(st.totalWithdrawn)}`,
             `- Net External Cash Flow: ${formatVal(st.netFlow)}`,
             `- Trades: ${st.buyCount} BUY, ${st.sellCount} SELL, ${st.divCount} DIV`,
+            window._lastSavingsLlmLine || '',
             "",
-            "Please analyze my cash flow deployment pattern, rebalancing efficiency, and hold discipline."
-        ];
+            "Please analyze my cash flow deployment pattern, rebalancing efficiency, savings rate, and hold discipline."
+        ].filter(Boolean);
         document.getElementById('flowsLlmPromptText').value = lines.join('\n');
         document.getElementById('flowsLlmModal').classList.remove('hidden');
     }
@@ -1076,6 +1756,26 @@
         setTimeout(() => document.getElementById('flowsLlmCopied').classList.add('hidden'), 1800);
     }
 </script>
+
+<!-- MARK SALARY TRANSACTIONS MODAL -->
+<div id="markSalaryModal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-lg p-6 space-y-4 max-h-[85vh] flex flex-col">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-3 shrink-0">
+            <h3 class="font-bold text-base text-white"><i class="fa-solid fa-briefcase text-teal-400 mr-2"></i>Mark Salary Transactions</h3>
+            <button type="button" onclick="document.getElementById('markSalaryModal').classList.add('hidden')" class="text-slate-400 hover:text-white text-lg">&times;</button>
+        </div>
+        <div class="flex bg-slate-950 p-1 rounded-xl border border-slate-800 shrink-0">
+            <button type="button" id="btn-sal-scope-current" onclick="setMarkSalaryScope('current')" class="flex-1 py-1.5 rounded-lg text-xs font-bold bg-teal-600 text-white">Selected Period</button>
+            <button type="button" id="btn-sal-scope-all" onclick="setMarkSalaryScope('all')" class="flex-1 py-1.5 rounded-lg text-xs font-semibold text-slate-400">All Bank Credits</button>
+        </div>
+        <input type="text" id="markSalarySearch" oninput="renderMarkSalaryList()" placeholder="Search description, bank account..." class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-xs text-white shrink-0">
+        <p class="text-[11px] text-slate-400 shrink-0">Toggle Salary on any credited deposit to include it in Monthly &amp; Yearly Savings % calculations.</p>
+        <div id="markSalaryList" class="overflow-y-auto flex-1 space-y-2 pr-1"></div>
+        <div class="flex justify-end pt-2 border-t border-slate-800 shrink-0">
+            <button type="button" onclick="document.getElementById('markSalaryModal').classList.add('hidden')" class="px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-bold">Done</button>
+        </div>
+    </div>
+</div>
 
 <!-- COPY FOR LLM MODAL -->
 <div id="flowsLlmModal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">

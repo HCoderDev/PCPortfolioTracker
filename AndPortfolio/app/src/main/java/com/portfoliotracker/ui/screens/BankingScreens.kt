@@ -1555,17 +1555,34 @@ fun BankAccountDetailScreen(
                         Text(tx.txDescription.ifBlank { tx.transactionType.rawValue }, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text("${Formatters.formatDateAbbreviated(tx.transactionDateMillis)} • ${tx.transactionType.rawValue}${tx.referenceNumber?.takeIf { it.isNotBlank() }?.let { " • Ref: $it" } ?: ""}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f, fill = false))
-                            if (!isCash && tx.transactionType.isInterestIncome) {
+                            if (tx.isSalaryCredit) {
+                                PillBadge("SALARY", Color(0xFF00BFA5))
+                            } else if (!isCash && tx.transactionType.isInterestIncome) {
                                 PillBadge("PASSIVE INCOME", AppTheme.Profit)
                             }
                         }
                     }
-                    Text(
-                        "${if (isCredit) "+" else "-"}${tx.amount.formattedINR()}",
-                        color = if (isCredit) AppTheme.Profit else AppTheme.Loss,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            "${if (isCredit) "+" else "-"}${tx.amount.formattedINR()}",
+                            color = if (isCredit) AppTheme.Profit else AppTheme.Loss,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                        if (tx.canToggleSalaryStatus) {
+                            IconButton(
+                                onClick = { runCatching { bankingService.toggleSalaryStatus(tx) } },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Work,
+                                    contentDescription = if (tx.isSalaryCredit) "Unmark as Salary" else "Mark as Salary",
+                                    tint = if (tx.isSalaryCredit) Color(0xFF00BFA5) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1703,8 +1720,21 @@ private fun BankTransactionSheetDialog(
                     )
                 }
                 if (effectiveSide == LedgerEntrySide.CREDIT && txType != BankTransactionType.INTEREST_CREDIT && txType != BankTransactionType.INVESTMENT_REDEMPTION) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Mark as Salary Income", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Switch(
+                            checked = txType == BankTransactionType.SALARY_CREDIT,
+                            onCheckedChange = { isSalary ->
+                                txType = if (isSalary) BankTransactionType.SALARY_CREDIT else BankTransactionType.DEPOSIT
+                            }
+                        )
+                    }
                     Text(
-                        "Statement credit only — not counted as Bank Passive Income (dividends & other passive incomes are tracked separately).",
+                        "Statement credit only — updates bank balance, not counted as Bank Passive Income. Salary credits count toward Monthly & Yearly Savings %.",
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1907,7 +1937,22 @@ private fun EditBankTransactionDialog(
                         if (effectiveSide == LedgerEntrySide.CREDIT) AppTheme.Profit else AppTheme.Loss
                     )
                 }
-                if (!isTypeLocked && effectiveSide == LedgerEntrySide.CREDIT && txType != BankTransactionType.INTEREST_CREDIT && txType != BankTransactionType.FD_INTEREST_PAYOUT && txType != BankTransactionType.INVESTMENT_REDEMPTION) {
+                if (!isTypeLocked && effectiveSide == LedgerEntrySide.CREDIT && !showsTDSField && !txType.isInterestIncome && !txType.isInvestmentFlow) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Mark as Salary Income", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Switch(
+                            checked = txType == BankTransactionType.SALARY_CREDIT,
+                            onCheckedChange = { isSalary ->
+                                txType = if (isSalary) BankTransactionType.SALARY_CREDIT else BankTransactionType.DEPOSIT
+                            }
+                        )
+                    }
+                }
+                if (!isTypeLocked && effectiveSide == LedgerEntrySide.CREDIT && txType != BankTransactionType.INTEREST_CREDIT && txType != BankTransactionType.FD_INTEREST_PAYOUT && txType != BankTransactionType.INVESTMENT_REDEMPTION && txType != BankTransactionType.SALARY_CREDIT) {
                     Text("Statement credit only — not counted as Bank Passive Income (dividends & other passive incomes are tracked separately).", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 if (showsTDSField) {

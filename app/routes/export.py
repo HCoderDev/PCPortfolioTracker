@@ -51,9 +51,40 @@ def download_db():
         get_db().execute("PRAGMA wal_checkpoint(FULL);")
     except Exception:
         pass
-    
+
+    import sqlite3
+    import tempfile
+    from flask import after_this_request
+
     filename = os.path.basename(db_path) or "PortfolioTrackerBackup.db"
-    return send_file(db_path, as_attachment=True, download_name=filename)
+    tmp = tempfile.NamedTemporaryFile(prefix="pt_backup_", suffix=".db", delete=False)
+    tmp_path = tmp.name
+    tmp.close()
+    try:
+        src = sqlite3.connect(db_path, timeout=10.0)
+        dst = sqlite3.connect(tmp_path)
+        with dst:
+            src.backup(dst)
+        dst.close()
+        src.close()
+
+        @after_this_request
+        def _cleanup_tmp(response):
+            try:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+            except Exception:
+                pass
+            return response
+
+        return send_file(tmp_path, as_attachment=True, download_name=filename)
+    except Exception:
+        try:
+            if os.path.exists(tmp_path):
+                os.remove(tmp_path)
+        except Exception:
+            pass
+        return send_file(db_path, as_attachment=True, download_name=filename)
 
 @export_bp.route('/export/db/import', methods=['POST'])
 def import_db():

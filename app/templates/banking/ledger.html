@@ -47,9 +47,14 @@
                         {% else %}—{% endif %}
                     </td>
                     <td class="py-2.5 px-3">
-                        <span class="px-2 py-0.5 rounded-md font-semibold {% if t.entry_side == 'Credit' %}bg-emerald-500/15 text-emerald-400{% else %}bg-rose-500/15 text-rose-400{% endif %}">
-                            {{ t.transaction_type }}
-                        </span>
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                            <span class="px-2 py-0.5 rounded-md font-semibold {% if t.entry_side == 'Credit' %}bg-emerald-500/15 text-emerald-400{% else %}bg-rose-500/15 text-rose-400{% endif %}">
+                                {{ t.transaction_type }}
+                            </span>
+                            {% if t.is_salary_credit %}
+                            <span class="px-1.5 py-0.5 rounded bg-teal-500/15 border border-teal-500/30 text-[9px] font-bold uppercase text-teal-300">Salary</span>
+                            {% endif %}
+                        </div>
                     </td>
                     <td class="py-2.5 px-3">
                         <p class="text-white font-medium">{{ t.description or t.transaction_type }}</p>
@@ -60,6 +65,13 @@
                     </td>
                     <td class="py-2.5 px-3 text-right whitespace-nowrap">
                         <div class="inline-flex items-center gap-1.5">
+                            {% if t.can_toggle_salary_status %}
+                            <form method="POST" action="{{ url_for('banking.toggle_bank_tx_salary', tx_id=t.id) }}">
+                                <button type="submit" class="px-2 py-1 rounded-lg text-[11px] font-semibold {% if t.is_salary_credit %}bg-teal-600/25 text-teal-300 border border-teal-500/40 hover:bg-teal-600/40{% else %}bg-slate-800 hover:bg-slate-700 text-slate-300{% endif %}">
+                                    <i class="fa-solid fa-briefcase mr-1"></i>{{ 'Salary ✓' if t.is_salary_credit else 'Salary' }}
+                                </button>
+                            </form>
+                            {% endif %}
                             <button type="button"
                                 data-tx='{{ {
                                     "id": t.id,
