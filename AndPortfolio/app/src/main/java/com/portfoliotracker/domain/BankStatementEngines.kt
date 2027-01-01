@@ -60,12 +60,23 @@ data class ParsedBankImportRow(
     val descriptionText: String = "",
     val referenceNumber: String? = null,
     val notes: String? = null,
+    val counterpartyAccountId: UUID? = null,
+    val linkedCounterpartyTransactionId: UUID? = null,
     val duplicateStatus: BankDuplicateStatus = BankDuplicateStatus.None,
     val isSelected: Boolean = true,
     val validationError: String? = null
 ) {
     val isValid: Boolean get() = validationError == null && dateMillis != null && (amount ?: BigDecimal.ZERO) > BigDecimal.ZERO
+    val isPairedTransfer: Boolean
+        get() = (transactionType == BankTransactionType.BANK_TRANSFER_OUT || transactionType == BankTransactionType.BANK_TRANSFER_IN) &&
+            counterpartyAccountId != null
 }
+
+data class LinkedExistingTransferUndoRecord(
+    val importedTxId: UUID,
+    val existingPeerTxId: UUID,
+    val previousPeerTypeRaw: String
+)
 
 data class BankPostImportReport(
     val id: UUID = UUID.randomUUID(),
@@ -76,9 +87,11 @@ data class BankPostImportReport(
     val totalCreditAmount: BigDecimal = BigDecimal.ZERO,
     val totalDebitAmount: BigDecimal = BigDecimal.ZERO,
     val skippedDuplicateCount: Int = 0,
+    val pairedTransferCount: Int = 0,
     val typeCounts: Map<String, Int> = emptyMap(),
     val typeTotals: Map<String, BigDecimal> = emptyMap(),
     val insertedTransactionIds: List<UUID> = emptyList(),
+    val linkedExistingTransfers: List<LinkedExistingTransferUndoRecord> = emptyList(),
     val updatedAccountBalance: BigDecimal = BigDecimal.ZERO
 ) {
     val netImpact: BigDecimal get() = totalCreditAmount.subtract(totalDebitAmount)
@@ -606,6 +619,31 @@ Date,Type,Direction,Amount,TDS,Description,Reference,Notes
         }
 
         return updated
+    }
+
+    fun findMatchingUnlinkedCounterpartyTransactions(
+        row: ParsedBankImportRow,
+        counterpartyTransactions: List<BankTransactionEntity>
+    ): List<BankTransactionEntity> {
+        val amt = row.amount ?: return emptyList()
+        val rowDate = row.dateMillis ?: return emptyList()
+        val isOut = row.transactionType == BankTransactionType.BANK_TRANSFER_OUT ||
+            (row.transactionType != BankTransactionType.BANK_TRANSFER_IN && row.entrySide == LedgerEntrySide.DEBIT)
+        val expectedSide = if (isOut) LedgerEntrySide.CREDIT else LedgerEntrySide.DEBIT
+        val tolerance = BigDecimal("0.50")
+
+        return counterpartyTransactions
+            .filter { tx ->
+                tx.transferGroupId == null &&
+                    tx.entrySide == expectedSide &&
+                    tx.amount.subtract(amt).abs() <= tolerance &&
+                    abs(Formatters.calendarDaysBetween(tx.transactionDateMillis, rowDate)) <= 3
+            }
+            .sortedWith(
+                compareBy<BankTransactionEntity> {
+                    abs(Formatters.calendarDaysBetween(it.transactionDateMillis, rowDate))
+                }.thenByDescending { it.createdAtMillis }
+            )
     }
 }
 

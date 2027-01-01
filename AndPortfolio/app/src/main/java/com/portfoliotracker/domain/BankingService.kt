@@ -689,15 +689,43 @@ class BankingService(private val store: SwiftDataSqliteStore) {
         referenceNumber: String? = null,
         notes: String? = null
     ) {
+        transferBetweenAccountsReturningPair(
+            source = source,
+            sourceDisplayTitle = sourceDisplayTitle,
+            destination = destination,
+            destinationDisplayTitle = destinationDisplayTitle,
+            amount = amount,
+            dateMillis = dateMillis,
+            referenceNumber = referenceNumber,
+            notes = notes
+        )
+    }
+
+    fun transferBetweenAccountsReturningPair(
+        source: BankAccountEntity,
+        sourceDisplayTitle: String,
+        destination: BankAccountEntity,
+        destinationDisplayTitle: String,
+        amount: BigDecimal,
+        dateMillis: Long = System.currentTimeMillis(),
+        referenceNumber: String? = null,
+        notes: String? = null,
+        customOutDescription: String? = null,
+        customInDescription: String? = null
+    ): Pair<UUID, UUID> {
         if (source.id == destination.id) throw BankingException("Source and destination bank accounts must be different.")
         if (amount <= BigDecimal.ZERO) throw BankingException("Transfer amount must be greater than zero.")
+        val outTxId = UUID.randomUUID()
+        val inTxId = UUID.randomUUID()
         store.inTransaction { db ->
             val now = System.currentTimeMillis()
             val groupId = UUID.randomUUID()
             val cleanRef = referenceNumber?.trim()?.takeIf { it.isNotEmpty() }
             val cleanNotes = notes?.trim()?.takeIf { it.isNotEmpty() }
+            val outDesc = customOutDescription?.trim()?.takeIf { it.isNotEmpty() } ?: "Transfer to $destinationDisplayTitle"
+            val inDesc = customInDescription?.trim()?.takeIf { it.isNotEmpty() } ?: "Transfer from $sourceDisplayTitle"
             store.insertRow(db, "BankTransaction", "ZBANKTRANSACTION", ContentValues().apply {
-                putUuid("ZID", UUID.randomUUID())
+                putUuid("ZID", outTxId)
                 putTimestamp("ZTRANSACTIONDATE", dateMillis)
                 put("ZTRANSACTIONTYPERAW", BankTransactionType.BANK_TRANSFER_OUT.rawValue)
                 put("ZENTRYSIDERAW", LedgerEntrySide.DEBIT.rawValue)
@@ -706,13 +734,13 @@ class BankingService(private val store: SwiftDataSqliteStore) {
                 putUuid("ZCOUNTERPARTYACCOUNTID", destination.id)
                 putUuid("ZTRANSFERGROUPID", groupId)
                 put("ZREFERENCENUMBER", cleanRef)
-                put("ZTXDESCRIPTION", "Transfer to $destinationDisplayTitle")
+                put("ZTXDESCRIPTION", outDesc)
                 put("ZNOTES", cleanNotes)
                 put("ZAUDITLOG", "Created on ${Formatters.formatDateTimeAbbreviated(now)}")
                 putTimestamp("ZCREATEDAT", now)
             })
             store.insertRow(db, "BankTransaction", "ZBANKTRANSACTION", ContentValues().apply {
-                putUuid("ZID", UUID.randomUUID())
+                putUuid("ZID", inTxId)
                 putTimestamp("ZTRANSACTIONDATE", dateMillis)
                 put("ZTRANSACTIONTYPERAW", BankTransactionType.BANK_TRANSFER_IN.rawValue)
                 put("ZENTRYSIDERAW", LedgerEntrySide.CREDIT.rawValue)
@@ -721,13 +749,88 @@ class BankingService(private val store: SwiftDataSqliteStore) {
                 putUuid("ZCOUNTERPARTYACCOUNTID", source.id)
                 putUuid("ZTRANSFERGROUPID", groupId)
                 put("ZREFERENCENUMBER", cleanRef)
-                put("ZTXDESCRIPTION", "Transfer from $sourceDisplayTitle")
+                put("ZTXDESCRIPTION", inDesc)
                 put("ZNOTES", cleanNotes)
                 put("ZAUDITLOG", "Created on ${Formatters.formatDateTimeAbbreviated(now)}")
                 putTimestamp("ZCREATEDAT", now)
             })
             store.updateRow(db, "ZBANKACCOUNT", source.pk, ContentValues().apply { putTimestamp("ZUPDATEDAT", now) })
             store.updateRow(db, "ZBANKACCOUNT", destination.pk, ContentValues().apply { putTimestamp("ZUPDATEDAT", now) })
+        }
+        return outTxId to inTxId
+    }
+
+    fun linkExistingTransactionsAsTransfer(
+        importedTxId: UUID,
+        existingPeerTxId: UUID,
+        importedAccount: BankAccountEntity,
+        counterpartyAccount: BankAccountEntity
+    ): LinkedExistingTransferUndoRecord {
+        val state = store.state.value
+        val tx = state.bankTransactions.firstOrNull { it.id == importedTxId }
+            ?: throw BankingException("Imported transaction could not be found for linking.")
+        val peer = state.bankTransactions.firstOrNull { it.id == existingPeerTxId }
+            ?: throw BankingException("Selected counterparty transaction could not be found.")
+        if (importedAccount.id == counterpartyAccount.id) {
+            throw BankingException("Paired transfer accounts must be different.")
+        }
+        if (tx.transferGroupId != null || peer.transferGroupId != null) {
+            throw BankingException("One of the selected transactions is already linked to a transfer.")
+        }
+        if (tx.entrySide == peer.entrySide) {
+            throw BankingException("Counterparty entry must be on the opposite Credit/Debit side.")
+        }
+        val prevPeerType = peer.transactionTypeRaw
+        val isImportedDebit = tx.entrySide == LedgerEntrySide.DEBIT
+        val importedTypeRaw = if (isImportedDebit) BankTransactionType.BANK_TRANSFER_OUT.rawValue else BankTransactionType.BANK_TRANSFER_IN.rawValue
+        val peerTypeRaw = if (isImportedDebit) BankTransactionType.BANK_TRANSFER_IN.rawValue else BankTransactionType.BANK_TRANSFER_OUT.rawValue
+        val groupId = UUID.randomUUID()
+
+        store.inTransaction { db ->
+            val now = System.currentTimeMillis()
+            store.updateRow(db, "ZBANKTRANSACTION", tx.pk, ContentValues().apply {
+                putUuid("ZTRANSFERGROUPID", groupId)
+                putUuid("ZCOUNTERPARTYACCOUNTID", counterpartyAccount.id)
+                put("ZTRANSACTIONTYPERAW", importedTypeRaw)
+            })
+            store.updateRow(db, "ZBANKTRANSACTION", peer.pk, ContentValues().apply {
+                putUuid("ZTRANSFERGROUPID", groupId)
+                putUuid("ZCOUNTERPARTYACCOUNTID", importedAccount.id)
+                put("ZTRANSACTIONTYPERAW", peerTypeRaw)
+            })
+            store.updateRow(db, "ZBANKACCOUNT", importedAccount.pk, ContentValues().apply { putTimestamp("ZUPDATEDAT", now) })
+            store.updateRow(db, "ZBANKACCOUNT", counterpartyAccount.pk, ContentValues().apply { putTimestamp("ZUPDATEDAT", now) })
+        }
+        return LinkedExistingTransferUndoRecord(
+            importedTxId = importedTxId,
+            existingPeerTxId = existingPeerTxId,
+            previousPeerTypeRaw = prevPeerType
+        )
+    }
+
+    fun unlinkExistingTransferLinks(links: List<LinkedExistingTransferUndoRecord>) {
+        if (links.isEmpty()) return
+        val state = store.state.value
+        val byId = state.bankTransactions.associateBy { it.id }
+        store.inTransaction { db ->
+            val now = System.currentTimeMillis()
+            links.forEach { link ->
+                byId[link.importedTxId]?.let { impTx ->
+                    store.updateRow(db, "ZBANKTRANSACTION", impTx.pk, ContentValues().apply {
+                        putNull("ZTRANSFERGROUPID")
+                        putNull("ZCOUNTERPARTYACCOUNTID")
+                    })
+                    impTx.accountPk?.let { store.updateRow(db, "ZBANKACCOUNT", it, ContentValues().apply { putTimestamp("ZUPDATEDAT", now) }) }
+                }
+                byId[link.existingPeerTxId]?.let { peerTx ->
+                    store.updateRow(db, "ZBANKTRANSACTION", peerTx.pk, ContentValues().apply {
+                        putNull("ZTRANSFERGROUPID")
+                        putNull("ZCOUNTERPARTYACCOUNTID")
+                        put("ZTRANSACTIONTYPERAW", link.previousPeerTypeRaw)
+                    })
+                    peerTx.accountPk?.let { store.updateRow(db, "ZBANKACCOUNT", it, ContentValues().apply { putTimestamp("ZUPDATEDAT", now) }) }
+                }
+            }
         }
     }
 

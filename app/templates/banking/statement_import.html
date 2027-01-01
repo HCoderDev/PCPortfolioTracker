@@ -172,20 +172,63 @@
 
 <!-- Edit Parsed Row Modal -->
 <div id="editParsedRowModal" class="fixed inset-0 z-50 hidden flex items-center justify-center bg-black/75 p-4">
-    <div class="apple-card w-full max-w-md p-6 space-y-3 border border-slate-700 text-xs">
+    <div class="apple-card w-full max-w-lg max-h-[90vh] overflow-y-auto p-6 space-y-3 border border-slate-700 text-xs">
         <div class="flex items-center justify-between border-b border-slate-800 pb-2">
-            <h3 class="font-bold text-base text-white">Edit Import Row</h3>
+            <h3 id="epr_modal_title" class="font-bold text-base text-white">Edit Import Row</h3>
             <button type="button" onclick="document.getElementById('editParsedRowModal').classList.add('hidden')" class="text-slate-400 hover:text-white">&times;</button>
         </div>
         <input type="hidden" id="epr_idx">
-        <div class="grid grid-cols-2 gap-3">
-            <div><label class="block text-slate-400 mb-1">Date</label><input type="date" id="epr_date" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white"></div>
-            <div><label class="block text-slate-400 mb-1">Direction</label><select id="epr_side" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white"><option value="Credit">Credit</option><option value="Debit">Debit</option></select></div>
+
+        <!-- Inter-Bank Transfer Section -->
+        <div class="rounded-xl border border-indigo-500/30 bg-indigo-500/10 p-3 space-y-2.5">
+            <label class="flex items-center justify-between gap-2 cursor-pointer">
+                <div>
+                    <span class="font-bold text-indigo-300 text-xs"><i class="fa-solid fa-right-left mr-1.5"></i>Make Inter-Bank Transfer</span>
+                    <p class="text-[11px] text-slate-400 mt-0.5">Pairs this entry with another bank/cash account instead of treating it as income/expense.</p>
+                </div>
+                <input type="checkbox" id="epr_transfer_toggle" onchange="onTransferToggleChange()" class="w-4 h-4 accent-indigo-500">
+            </label>
+
+            <div id="epr_transfer_section" class="hidden space-y-2.5 pt-1 border-t border-indigo-500/20">
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                        <label class="block text-slate-400 mb-1">Transfer Direction</label>
+                        <select id="epr_transfer_dir" onchange="onTransferFieldsChange()" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white">
+                            <option value="Bank Transfer Out">Transfer Out (This → Other)</option>
+                            <option value="Bank Transfer In">Transfer In (Other → This)</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-slate-400 mb-1">Other Account</label>
+                        <select id="epr_cp_acc" onchange="onTransferFieldsChange(true)" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white">
+                            <option value="">-- Select Counterparty --</option>
+                            {% for oa in other_accounts %}
+                            <option value="{{ oa.id }}">{{ oa.display_title }}{% if oa.masked_account_number and oa.masked_account_number != 'Not Set' %} ({{ oa.masked_account_number }}){% endif %}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                </div>
+
+                <div id="epr_transfer_preview" class="hidden rounded-lg bg-slate-950/70 border border-slate-800 px-3 py-2 text-[11px] text-indigo-200"></div>
+
+                <div id="epr_peer_match_wrap" class="hidden">
+                    <label class="block text-slate-400 mb-1">Counterparty Handling</label>
+                    <select id="epr_peer_tx" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white">
+                        <option value="">Create New Entry in Other Bank</option>
+                    </select>
+                    <p id="epr_peer_hint" class="text-[10px] text-slate-400 mt-1"></p>
+                </div>
+            </div>
         </div>
-        <div><label class="block text-slate-400 mb-1">Type</label><select id="epr_type" onchange="onEditParsedRowTypeChange()" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white">{% for tt in all_tx_types %}<option value="{{ tt }}">{{ tt }}</option>{% endfor %}</select></div>
+
         <div class="grid grid-cols-2 gap-3">
-            <div><label class="block text-slate-400 mb-1">Amount (₹)</label><input type="number" step="0.01" id="epr_amt" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white font-mono"></div>
-            <div><label class="block text-slate-400 mb-1">TDS (₹)</label><input type="number" step="0.01" id="epr_tds" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white font-mono"></div>
+            <div><label class="block text-slate-400 mb-1">Date</label><input type="date" id="epr_date" onchange="onDateOrAmtChange()" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white"></div>
+            <div><label class="block text-slate-400 mb-1">Direction</label><select id="epr_side" onchange="onSideSelectChange()" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white"><option value="Credit">Credit</option><option value="Debit">Debit</option></select></div>
+        </div>
+        <div id="epr_type_wrap"><label class="block text-slate-400 mb-1">Type</label><select id="epr_type" onchange="onEditParsedRowTypeChange()" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white">{% for tt in all_tx_types %}<option value="{{ tt }}">{{ tt }}</option>{% endfor %}</select></div>
+        <div class="grid grid-cols-2 gap-3">
+            <div><label class="block text-slate-400 mb-1">Amount (₹)</label><input type="number" step="0.01" id="epr_amt" oninput="onDateOrAmtChange()" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white font-mono"></div>
+            <div id="epr_tds_wrap"><label class="block text-slate-400 mb-1">TDS (₹)</label><input type="number" step="0.01" id="epr_tds" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white font-mono"></div>
         </div>
         <div><label class="block text-slate-400 mb-1">Description</label><input type="text" id="epr_desc" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white"></div>
         <div><label class="block text-slate-400 mb-1">Reference / UTR</label><input type="text" id="epr_ref" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white"></div>
@@ -217,6 +260,9 @@ const IMPORT_FIELDS = {{ import_fields | tojson }};
 const ALL_TX_TYPES = {{ all_tx_types | tojson }};
 const IMP_DEFAULT_DEBITS = new Set({{ default_debit_types | tojson }});
 const ACC_ID = {{ account.id }};
+const ACC_TITLE = {{ account.display_title | tojson }};
+const OTHER_ACCOUNTS = {{ other_accounts | tojson }};
+const OTHER_ACCOUNT_MAP = Object.fromEntries(OTHER_ACCOUNTS.map(a => [String(a.id), a]));
 
 let _grid = [];
 let _colMap = {};
@@ -224,6 +270,15 @@ let _typeOverrides = {};
 let _parsedRows = [];
 let _uniqueRawTypes = [];
 let _lastInsertedIds = [];
+let _lastLinkedTransfers = [];
+
+function escHtml(s) {
+    return String(s == null ? '' : s)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
 
 function setStep(s) {
     [1, 2, 3].forEach(i => {
@@ -363,6 +418,11 @@ function renderMappingControls(headers) {
     `).join('') : '<p class="text-slate-500">No raw Type column mapped; types inferred from description &amp; direction.</p>';
 }
 
+function isRowPairedTransfer(r) {
+    return (r.transaction_type === 'Bank Transfer Out' || r.transaction_type === 'Bank Transfer In')
+        && r.counterparty_account_id != null && r.counterparty_account_id !== '';
+}
+
 function renderReviewTable() {
     let newC = 0, dupC = 0, invC = 0;
     const tbody = document.getElementById('review_tbody');
@@ -372,18 +432,31 @@ function renderReviewTable() {
         else newC++;
 
         let statusBadge = `<span class="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-400 font-bold text-[10px]">NEW</span>`;
-        if (!r.is_valid) statusBadge = `<span class="px-2 py-0.5 rounded bg-rose-500/15 text-rose-400 font-bold text-[10px]">${r.error_message}</span>`;
-        else if (r.duplicate_status !== 'none') statusBadge = `<span class="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 font-bold text-[10px]">${r.duplicate_label}</span>`;
+        if (!r.is_valid) statusBadge = `<span class="px-2 py-0.5 rounded bg-rose-500/15 text-rose-400 font-bold text-[10px]">${escHtml(r.error_message)}</span>`;
+        else if (r.duplicate_status !== 'none') statusBadge = `<span class="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 font-bold text-[10px]">${escHtml(r.duplicate_label)}</span>`;
+
+        let pairedBadge = '';
+        if (isRowPairedTransfer(r)) {
+            const cpAcc = OTHER_ACCOUNT_MAP[String(r.counterparty_account_id)];
+            const cpTitle = cpAcc ? cpAcc.display_title : 'Other Bank';
+            const arrowText = r.transaction_type === 'Bank Transfer Out' ? `Transfer Out → ${cpTitle}` : `Transfer In ← ${cpTitle}`;
+            const modeText = r.linked_counterparty_tx_id ? 'Links Existing' : 'Paired Both Banks';
+            pairedBadge = `<div class="mt-1"><span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 text-[10px] font-bold"><i class="fa-solid fa-right-left"></i> ${escHtml(arrowText)} · ${modeText}</span></div>`;
+        }
+
+        const transferBtn = OTHER_ACCOUNTS.length
+            ? `<button type="button" onclick="openEditParsedRow(${i}, true)" class="px-2 py-1 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 font-semibold mr-1" title="Mark as Inter-Bank Transfer">Transfer</button>`
+            : '';
 
         return `<tr class="${r.is_selected ? '' : 'opacity-55'} hover:bg-slate-900/60">
             <td class="p-2.5"><input type="checkbox" ${r.is_selected ? 'checked' : ''} ${!r.is_valid ? 'disabled' : ''} onchange="_parsedRows[${i}].is_selected=this.checked;renderReviewTable()"></td>
             <td class="p-2.5 font-mono text-slate-500">${r.row_index}</td>
-            <td class="p-2.5 font-mono text-slate-200 whitespace-nowrap">${r.date_display}</td>
-            <td class="p-2.5"><span class="font-semibold text-white">${r.transaction_type}</span> <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${r.entry_side==='Credit'?'bg-emerald-500/15 text-emerald-400':'bg-rose-500/15 text-rose-400'}">${r.entry_side}</span></td>
+            <td class="p-2.5 font-mono text-slate-200 whitespace-nowrap">${escHtml(r.date_display)}</td>
+            <td class="p-2.5"><span class="font-semibold text-white">${escHtml(r.transaction_type)}</span> <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${r.entry_side==='Credit'?'bg-emerald-500/15 text-emerald-400':'bg-rose-500/15 text-rose-400'}">${escHtml(r.entry_side)}</span>${pairedBadge}</td>
             <td class="p-2.5 text-right font-mono font-bold text-white">₹${Number(r.amount||0).toLocaleString('en-IN',{minimumFractionDigits:2})}</td>
-            <td class="p-2.5"><p class="text-white">${r.description}</p>${r.reference_number ? `<p class="text-[10px] text-slate-400 font-mono">Ref: ${r.reference_number}</p>` : ''}</td>
+            <td class="p-2.5"><p class="text-white">${escHtml(r.description)}</p>${r.reference_number ? `<p class="text-[10px] text-slate-400 font-mono">Ref: ${escHtml(r.reference_number)}</p>` : ''}</td>
             <td class="p-2.5">${statusBadge}</td>
-            <td class="p-2.5 text-right"><button type="button" onclick="openEditParsedRow(${i})" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold">Edit</button></td>
+            <td class="p-2.5 text-right whitespace-nowrap">${transferBtn}<button type="button" onclick="openEditParsedRow(${i}, false)" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold">Edit</button></td>
         </tr>`;
     }).join('');
     document.getElementById('badge_new_count').textContent = `${newC} New`;
@@ -395,18 +468,166 @@ function selectAllNewRows() { _parsedRows.forEach(r => { if (r.is_valid && r.dup
 function deselectDuplicates() { _parsedRows.forEach(r => { if (r.duplicate_status !== 'none') r.is_selected = false; }); renderReviewTable(); }
 function deselectAllRows() { _parsedRows.forEach(r => { r.is_selected = false; }); renderReviewTable(); }
 
-function openEditParsedRow(i) {
+let _pendingPeerTxId = '';
+
+function openEditParsedRow(i, startAsTransfer = false) {
     const r = _parsedRows[i];
     document.getElementById('epr_idx').value = i;
+    document.getElementById('epr_modal_title').textContent = `Edit Import Row #${r.row_index}`;
     document.getElementById('epr_date').value = r.date_iso || '';
     document.getElementById('epr_type').value = r.transaction_type;
     document.getElementById('epr_side').value = r.entry_side;
     document.getElementById('epr_amt').value = r.amount;
     document.getElementById('epr_tds').value = r.tds_amount || 0;
     document.getElementById('epr_desc').value = r.description;
-    document.getElementById('epr_ref').value = r.reference_number;
-    document.getElementById('epr_notes').value = r.notes;
+    document.getElementById('epr_ref').value = r.reference_number || '';
+    document.getElementById('epr_notes').value = r.notes || '';
+
+    const activeTransfer = startAsTransfer || isRowPairedTransfer(r);
+    const toggleEl = document.getElementById('epr_transfer_toggle');
+    toggleEl.disabled = OTHER_ACCOUNTS.length === 0;
+    toggleEl.checked = activeTransfer && OTHER_ACCOUNTS.length > 0;
+
+    if (toggleEl.checked) {
+        const dir = (r.transaction_type === 'Bank Transfer In' || (r.transaction_type !== 'Bank Transfer Out' && r.entry_side === 'Credit'))
+            ? 'Bank Transfer In'
+            : 'Bank Transfer Out';
+        document.getElementById('epr_transfer_dir').value = dir;
+        const cpVal = r.counterparty_account_id ? String(r.counterparty_account_id) : (OTHER_ACCOUNTS[0] ? String(OTHER_ACCOUNTS[0].id) : '');
+        document.getElementById('epr_cp_acc').value = cpVal;
+        _pendingPeerTxId = r.linked_counterparty_tx_id ? String(r.linked_counterparty_tx_id) : '';
+    } else {
+        document.getElementById('epr_cp_acc').value = OTHER_ACCOUNTS[0] ? String(OTHER_ACCOUNTS[0].id) : '';
+        _pendingPeerTxId = '';
+    }
+
+    syncTransferModalUi(true);
     document.getElementById('editParsedRowModal').classList.remove('hidden');
+}
+
+function onTransferToggleChange() {
+    const isTransfer = document.getElementById('epr_transfer_toggle').checked;
+    if (isTransfer) {
+        const side = document.getElementById('epr_side').value;
+        const curType = document.getElementById('epr_type').value;
+        const dir = (curType === 'Bank Transfer In' || (curType !== 'Bank Transfer Out' && side === 'Credit'))
+            ? 'Bank Transfer In'
+            : 'Bank Transfer Out';
+        document.getElementById('epr_transfer_dir').value = dir;
+        if (!document.getElementById('epr_cp_acc').value && OTHER_ACCOUNTS[0]) {
+            document.getElementById('epr_cp_acc').value = String(OTHER_ACCOUNTS[0].id);
+        }
+        document.getElementById('epr_tds').value = 0;
+        _pendingPeerTxId = '';
+    } else {
+        const curType = document.getElementById('epr_type').value;
+        if (curType === 'Bank Transfer Out' || curType === 'Bank Transfer In') {
+            document.getElementById('epr_type').value = document.getElementById('epr_side').value === 'Debit'
+                ? 'UPI / Online Transfer Out'
+                : 'Deposit';
+        }
+        _pendingPeerTxId = '';
+    }
+    syncTransferModalUi(isTransfer);
+}
+
+function onTransferFieldsChange(resetPeer = false) {
+    if (resetPeer) _pendingPeerTxId = '';
+    syncTransferModalUi(true);
+}
+
+function onDateOrAmtChange() {
+    if (document.getElementById('epr_transfer_toggle').checked) {
+        _pendingPeerTxId = document.getElementById('epr_peer_tx').value || '';
+        syncTransferModalUi(true);
+    }
+}
+
+function onSideSelectChange() {
+    if (document.getElementById('epr_transfer_toggle').checked) {
+        const side = document.getElementById('epr_side').value;
+        document.getElementById('epr_transfer_dir').value = side === 'Debit' ? 'Bank Transfer Out' : 'Bank Transfer In';
+        syncTransferModalUi(true);
+    }
+}
+
+function syncTransferModalUi(fetchMatches = false) {
+    const isTransfer = document.getElementById('epr_transfer_toggle').checked;
+    document.getElementById('epr_transfer_section').classList.toggle('hidden', !isTransfer);
+    document.getElementById('epr_type_wrap').classList.toggle('hidden', isTransfer);
+    document.getElementById('epr_tds_wrap').classList.toggle('hidden', isTransfer);
+    document.getElementById('epr_side').disabled = isTransfer;
+
+    if (!isTransfer) {
+        onEditParsedRowTypeChange();
+        return;
+    }
+
+    const dir = document.getElementById('epr_transfer_dir').value;
+    document.getElementById('epr_type').value = dir;
+    document.getElementById('epr_side').value = dir === 'Bank Transfer Out' ? 'Debit' : 'Credit';
+    document.getElementById('epr_tds').value = 0;
+
+    const cpId = document.getElementById('epr_cp_acc').value;
+    const cpAcc = OTHER_ACCOUNT_MAP[cpId];
+    const previewEl = document.getElementById('epr_transfer_preview');
+    const peerWrap = document.getElementById('epr_peer_match_wrap');
+
+    if (cpAcc) {
+        previewEl.classList.remove('hidden');
+        if (dir === 'Bank Transfer Out') {
+            previewEl.innerHTML = `<i class="fa-solid fa-circle-info mr-1"></i><strong>Paired Transfer Out:</strong> Debits <strong>${escHtml(ACC_TITLE)}</strong> and credits <strong>${escHtml(cpAcc.display_title)}</strong>.`;
+        } else {
+            previewEl.innerHTML = `<i class="fa-solid fa-circle-info mr-1"></i><strong>Paired Transfer In:</strong> Debits <strong>${escHtml(cpAcc.display_title)}</strong> and credits <strong>${escHtml(ACC_TITLE)}</strong>.`;
+        }
+        peerWrap.classList.remove('hidden');
+        if (fetchMatches) refreshCounterpartyMatches(cpId);
+    } else {
+        previewEl.classList.add('hidden');
+        peerWrap.classList.add('hidden');
+    }
+}
+
+async function refreshCounterpartyMatches(cpId) {
+    const peerSelect = document.getElementById('epr_peer_tx');
+    const peerHint = document.getElementById('epr_peer_hint');
+    const dir = document.getElementById('epr_transfer_dir').value;
+    const cpAcc = OTHER_ACCOUNT_MAP[cpId];
+    const createLabel = `Create New Entry in ${cpAcc ? cpAcc.display_title : 'Other Bank'}`;
+    peerSelect.innerHTML = `<option value="">${escHtml(createLabel)}</option>`;
+    peerHint.textContent = 'Checking for unlinked matching entries (±3 days)...';
+
+    const rowPayload = {
+        date_iso: document.getElementById('epr_date').value,
+        amount: parseFloat(document.getElementById('epr_amt').value || '0'),
+        transaction_type: dir,
+        entry_side: dir === 'Bank Transfer Out' ? 'Debit' : 'Credit',
+    };
+    try {
+        const res = await fetch(`/banking/accounts/${ACC_ID}/import/counterparty-matches`, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ counterparty_account_id: cpId, row: rowPayload })
+        });
+        const d = await res.json();
+        const matches = (d && d.success && Array.isArray(d.matches)) ? d.matches : [];
+        matches.forEach(m => {
+            const opt = document.createElement('option');
+            opt.value = String(m.id);
+            opt.textContent = `Link Existing: ${m.date_display} · ${m.description} (₹${Number(m.amount).toLocaleString('en-IN',{minimumFractionDigits:2})})`;
+            peerSelect.appendChild(opt);
+        });
+        if (_pendingPeerTxId && matches.some(m => String(m.id) === String(_pendingPeerTxId))) {
+            peerSelect.value = String(_pendingPeerTxId);
+        } else {
+            peerSelect.value = '';
+        }
+        peerHint.textContent = matches.length
+            ? `${matches.length} matching unlinked entry(s) found in ${cpAcc ? cpAcc.display_title : 'other account'} (±3 days).`
+            : `No unlinked matching entry found (±3 days) — importing will auto-create the paired leg in ${cpAcc ? cpAcc.display_title : 'the other account'}.`;
+    } catch (e) {
+        peerHint.textContent = '';
+    }
 }
 
 function onEditParsedRowTypeChange() {
@@ -417,12 +638,31 @@ function onEditParsedRowTypeChange() {
 async function applyEditParsedRow() {
     const i = parseInt(document.getElementById('epr_idx').value);
     const r = _parsedRows[i];
+    const isTransfer = document.getElementById('epr_transfer_toggle').checked;
+    const cpVal = isTransfer ? (document.getElementById('epr_cp_acc').value || null) : null;
+    if (isTransfer && !cpVal) {
+        alert('Please select the counterparty bank account for this inter-bank transfer.');
+        return;
+    }
+
     r.date_iso = document.getElementById('epr_date').value;
     if (r.date_iso) { const [y,m,d] = r.date_iso.split('-'); r.date_display = `${d}-${m}-${y}`; }
-    r.transaction_type = document.getElementById('epr_type').value;
-    r.entry_side = document.getElementById('epr_side').value;
+    if (isTransfer) {
+        const dir = document.getElementById('epr_transfer_dir').value;
+        r.transaction_type = dir;
+        r.entry_side = dir === 'Bank Transfer Out' ? 'Debit' : 'Credit';
+        r.tds_amount = 0;
+        r.counterparty_account_id = parseInt(cpVal, 10);
+        const peerVal = document.getElementById('epr_peer_tx').value;
+        r.linked_counterparty_tx_id = peerVal ? parseInt(peerVal, 10) : null;
+    } else {
+        r.transaction_type = document.getElementById('epr_type').value;
+        r.entry_side = document.getElementById('epr_side').value;
+        r.tds_amount = parseFloat(document.getElementById('epr_tds').value || '0');
+        r.counterparty_account_id = null;
+        r.linked_counterparty_tx_id = null;
+    }
     r.amount = parseFloat(document.getElementById('epr_amt').value || '0');
-    r.tds_amount = parseFloat(document.getElementById('epr_tds').value || '0');
     r.description = document.getElementById('epr_desc').value.trim() || r.transaction_type;
     r.reference_number = document.getElementById('epr_ref').value.trim();
     r.notes = document.getElementById('epr_notes').value.trim();
@@ -443,13 +683,15 @@ function openImportConfirmModal() {
     const sel = _parsedRows.filter(r => r.is_valid && r.is_selected);
     const dupSel = sel.filter(r => r.duplicate_status !== 'none').length;
     const dupSkip = _parsedRows.filter(r => r.is_valid && r.duplicate_status !== 'none' && !r.is_selected).length;
+    const pairedCount = sel.filter(isRowPairedTransfer).length;
     const cr = sel.filter(r => r.entry_side === 'Credit');
     const dr = sel.filter(r => r.entry_side === 'Debit');
     const crSum = cr.reduce((a, b) => a + b.amount, 0);
     const drSum = dr.reduce((a, b) => a + b.amount, 0);
     document.getElementById('confirm_import_summary').innerHTML = `
-        <p><strong>Account:</strong> {{ account.display_title }}</p>
+        <p><strong>Account:</strong> ${escHtml(ACC_TITLE)}</p>
         <p><strong>Selected Entries:</strong> ${sel.length} (${cr.length} Credits: ₹${crSum.toLocaleString('en-IN',{minimumFractionDigits:2})} · ${dr.length} Debits: ₹${drSum.toLocaleString('en-IN',{minimumFractionDigits:2})})</p>
+        ${pairedCount > 0 ? `<p class="text-indigo-300"><strong>Paired Inter-Bank Transfers:</strong> ${pairedCount} (links or creates counterparty entries)</p>` : ''}
         <p><strong>Skipped Duplicates:</strong> ${dupSkip}</p>
     `;
     const w = document.getElementById('confirm_dup_warning');
@@ -469,8 +711,10 @@ async function executeFinalImport() {
     if (!d.success) { alert(d.error || 'Import failed'); return; }
     const rep = d.report;
     _lastInsertedIds = rep.inserted_ids || [];
+    _lastLinkedTransfers = rep.linked_existing_transfers || [];
+    const pairedNote = rep.paired_transfer_count > 0 ? ` Includes ${rep.paired_transfer_count} paired inter-bank transfer(s).` : '';
     document.getElementById('import_result_summary').textContent =
-        `Imported ${rep.imported_count} entries (${rep.credit_count} Credits: ₹${Number(rep.imported_credits).toLocaleString('en-IN',{minimumFractionDigits:2})}, ${rep.debit_count} Debits: ₹${Number(rep.imported_debits).toLocaleString('en-IN',{minimumFractionDigits:2})}).`;
+        `Imported ${rep.imported_count} entries (${rep.credit_count} Credits: ₹${Number(rep.imported_credits).toLocaleString('en-IN',{minimumFractionDigits:2})}, ${rep.debit_count} Debits: ₹${Number(rep.imported_debits).toLocaleString('en-IN',{minimumFractionDigits:2})}).${pairedNote}`;
     document.getElementById('import_result_card').classList.remove('hidden');
 }
 
@@ -478,11 +722,15 @@ async function undoLastImport() {
     if (!_lastInsertedIds.length) return;
     const res = await fetch(`/banking/accounts/${ACC_ID}/import/undo`, {
         method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ inserted_ids: _lastInsertedIds })
+        body: JSON.stringify({
+            inserted_ids: _lastInsertedIds,
+            linked_existing_transfers: _lastLinkedTransfers
+        })
     });
     const d = await res.json();
     if (d.success) {
         _lastInsertedIds = [];
+        _lastLinkedTransfers = [];
         document.getElementById('import_result_card').classList.add('hidden');
         const reRes = await fetch(`/banking/accounts/${ACC_ID}/import/parse`, {
             method: 'POST', headers: {'Content-Type': 'application/json'},

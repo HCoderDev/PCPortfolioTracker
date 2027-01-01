@@ -1385,11 +1385,13 @@ def import_statement_wizard(acc_id: int):
     now = datetime.now(timezone.utc)
     default_from = now - timedelta(days=30)
     accounts = BankAccountRepository.get_all(include_archived=False)
+    other_accounts = [a for a in accounts if a['id'] != acc_id]
     prompt = generate_llm_prompt(acc, txs, default_from, now)
     return render_template(
         'banking/statement_import.html',
         account=acc,
         accounts=accounts,
+        other_accounts=other_accounts,
         import_fields=BANK_IMPORT_FIELDS,
         all_tx_types=ALL_BANK_TX_TYPES,
         default_debit_types=sorted(BANK_DEFAULT_DEBIT_TYPES),
@@ -1488,6 +1490,24 @@ def import_parse_statement(acc_id: int):
     })
 
 
+@banking_bp.route('/banking/accounts/<int:acc_id>/import/counterparty-matches', methods=['POST'])
+def import_counterparty_matches(acc_id: int):
+    from app.services.bank_statement_import_service import find_matching_unlinked_counterparty_txs
+    payload = request.get_json(silent=True) or {}
+    row = payload.get('row') or {}
+    raw_cp_id = payload.get('counterparty_account_id')
+    if not raw_cp_id:
+        return jsonify({'success': True, 'matches': []})
+    try:
+        cp_id = int(raw_cp_id)
+    except (TypeError, ValueError):
+        return jsonify({'success': False, 'error': 'Invalid counterparty account.'}), 400
+    if cp_id == acc_id:
+        return jsonify({'success': True, 'matches': []})
+    matches = find_matching_unlinked_counterparty_txs(row, cp_id)
+    return jsonify({'success': True, 'matches': matches})
+
+
 @banking_bp.route('/banking/accounts/<int:acc_id>/import/execute', methods=['POST'])
 def import_execute_statement(acc_id: int):
     from app.services.bank_statement_import_service import execute_statement_import
@@ -1504,7 +1524,10 @@ def import_execute_statement(acc_id: int):
 def import_undo_statement(acc_id: int):
     from app.services.bank_statement_import_service import undo_statement_import
     payload = request.get_json(silent=True) or {}
-    deleted = undo_statement_import(payload.get('inserted_ids') or [])
+    deleted = undo_statement_import(
+        payload.get('inserted_ids') or [],
+        payload.get('linked_existing_transfers') or [],
+    )
     return jsonify({'success': True, 'deleted_count': deleted})
 
 

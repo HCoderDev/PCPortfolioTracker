@@ -425,6 +425,35 @@ class BankTransactionRepository:
         db.commit()
 
     @staticmethod
+    def set_transfer_link(tx_id: int, group_uuid: str, counterparty_acc_uuid: str, tx_type: str = None):
+        db = get_db()
+        db.execute("""
+            UPDATE ZBANKTRANSACTION SET
+                ZTRANSFERGROUPID = ?,
+                ZCOUNTERPARTYACCOUNTID = ?,
+                ZTRANSACTIONTYPERAW = COALESCE(?, ZTRANSACTIONTYPERAW)
+            WHERE Z_PK = ?;
+        """, (
+            uuid_to_bytes(group_uuid) if group_uuid else None,
+            uuid_to_bytes(counterparty_acc_uuid) if counterparty_acc_uuid else None,
+            tx_type,
+            tx_id,
+        ))
+        db.commit()
+
+    @staticmethod
+    def clear_transfer_link(tx_id: int, tx_type: str = None):
+        db = get_db()
+        db.execute("""
+            UPDATE ZBANKTRANSACTION SET
+                ZTRANSFERGROUPID = NULL,
+                ZCOUNTERPARTYACCOUNTID = NULL,
+                ZTRANSACTIONTYPERAW = COALESCE(?, ZTRANSACTIONTYPERAW)
+            WHERE Z_PK = ?;
+        """, (tx_type, tx_id))
+        db.commit()
+
+    @staticmethod
     def delete(tx_id: int):
         db = get_db()
         db.execute("DELETE FROM ZBANKTRANSACTION WHERE Z_PK = ?;", (tx_id,))

@@ -634,6 +634,29 @@ class BankingService:
 
     @staticmethod
     def transfer_between_accounts(source_id: int, dest_id: int, amount: float, tx_date: datetime, description: str = '', notes: str = '', ref: str = ''):
+        group_uuid, _, _ = BankingService.transfer_between_accounts_paired(
+            source_id=source_id,
+            dest_id=dest_id,
+            amount=amount,
+            tx_date=tx_date,
+            description=description,
+            notes=notes,
+            ref=ref,
+        )
+        return group_uuid
+
+    @staticmethod
+    def transfer_between_accounts_paired(
+        source_id: int,
+        dest_id: int,
+        amount: float,
+        tx_date: datetime,
+        description: str = '',
+        notes: str = '',
+        ref: str = '',
+        custom_out_description: str = '',
+        custom_in_description: str = '',
+    ):
         amt = round(float(amount or 0.0), 2)
         if amt <= 0:
             raise BankingValidationError("Transfer amount must be positive.")
@@ -646,10 +669,10 @@ class BankingService:
             raise BankingValidationError("Invalid source or destination account.")
 
         group_uuid = str(uuid.uuid4())
-        desc_out = description.strip() or f"Transfer to {dst['display_title']}"
-        desc_in = description.strip() or f"Transfer from {src['display_title']}"
+        desc_out = (custom_out_description or description or '').strip() or f"Transfer to {dst['display_title']}"
+        desc_in = (custom_in_description or description or '').strip() or f"Transfer from {src['display_title']}"
 
-        BankTransactionRepository.create({
+        out_id, _ = BankTransactionRepository.create({
             'account_id': source_id,
             'transaction_date': tx_date,
             'transaction_type': 'Bank Transfer Out',
@@ -661,7 +684,7 @@ class BankingService:
             'notes': notes,
             'reference_number': ref,
         })
-        BankTransactionRepository.create({
+        in_id, _ = BankTransactionRepository.create({
             'account_id': dest_id,
             'transaction_date': tx_date,
             'transaction_type': 'Bank Transfer In',
@@ -673,7 +696,53 @@ class BankingService:
             'notes': notes,
             'reference_number': ref,
         })
-        return group_uuid
+        return group_uuid, out_id, in_id
+
+    @staticmethod
+    def link_existing_transfer_pair(imported_tx_id: int, peer_tx_id: int) -> dict:
+        tx = BankTransactionRepository.get_by_id(int(imported_tx_id))
+        peer = BankTransactionRepository.get_by_id(int(peer_tx_id))
+        if not tx or not peer:
+            raise BankingValidationError("Selected counterparty transaction could not be found.")
+        if tx.get('account_id') == peer.get('account_id'):
+            raise BankingValidationError("Paired transfer accounts must be different.")
+        if tx.get('transfer_group_uuid') or peer.get('transfer_group_uuid'):
+            raise BankingValidationError("One of the selected transactions is already linked to a transfer.")
+        if tx.get('entry_side') == peer.get('entry_side'):
+            raise BankingValidationError("Counterparty transaction must be on the opposite Credit/Debit side.")
+
+        tx_acc = BankAccountRepository.get_by_id(tx['account_id'])
+        peer_acc = BankAccountRepository.get_by_id(peer['account_id'])
+        if not tx_acc or not peer_acc:
+            raise BankingValidationError("Counterparty bank account not found.")
+
+        previous_peer_type = peer['transaction_type']
+        group_uuid = str(uuid.uuid4())
+        is_imported_debit = (tx.get('entry_side') == 'Debit')
+        imported_type = 'Bank Transfer Out' if is_imported_debit else 'Bank Transfer In'
+        peer_type = 'Bank Transfer In' if is_imported_debit else 'Bank Transfer Out'
+
+        BankTransactionRepository.set_transfer_link(tx['id'], group_uuid, peer_acc['uuid'], imported_type)
+        BankTransactionRepository.set_transfer_link(peer['id'], group_uuid, tx_acc['uuid'], peer_type)
+        return {
+            'imported_tx_id': tx['id'],
+            'existing_peer_tx_id': peer['id'],
+            'previous_peer_type': previous_peer_type,
+        }
+
+    @staticmethod
+    def unlink_existing_transfer_links(links: list):
+        for link in links or []:
+            try:
+                imp_id = link.get('imported_tx_id')
+                peer_id = link.get('existing_peer_tx_id')
+                prev_type = link.get('previous_peer_type')
+                if imp_id is not None:
+                    BankTransactionRepository.clear_transfer_link(int(imp_id))
+                if peer_id is not None:
+                    BankTransactionRepository.clear_transfer_link(int(peer_id), prev_type)
+            except Exception:
+                pass
 
     @staticmethod
     def withdraw_cash_to_hand(source_id: int, amount: float, tx_date: datetime, description: str = '', notes: str = ''):

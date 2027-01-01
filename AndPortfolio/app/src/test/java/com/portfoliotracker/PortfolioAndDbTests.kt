@@ -362,11 +362,11 @@ class PortfolioAndDbTests {
         assertTrue(BankingPortfolioIntegration.isValidBankPassiveIncome(fdEntry, state))
     }
 
+    private fun dateAt(y: Int, m: Int, d: Int): Long =
+        Calendar.getInstance().apply { set(y, m - 1, d, 0, 0, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
+
     @Test
     fun salaryTaggingAndSavingsRateAnalyticsWorkAcrossPeriods() {
-        fun dateAt(y: Int, m: Int, d: Int): Long =
-            Calendar.getInstance().apply { set(y, m - 1, d, 0, 0, 0); set(Calendar.MILLISECOND, 0) }.timeInMillis
-
         val salaryTx = BankTransactionEntity(
             pk = 1L,
             transactionDateMillis = dateAt(2026, 12, 1),
@@ -433,5 +433,69 @@ class PortfolioAndDbTests {
         val custom = BankingPortfolioIntegration.customRangeSavingsMetric(dateAt(2026, 11, 1), dateAt(2026, 12, 31), btxs, expenses)
         assertEquals(1, custom.coveredMonths)
         assertEquals(60.0, custom.savingsPercentage!!, 0.01)
+    }
+
+    @Test
+    fun pairedTransferCandidateMatching() {
+        val importRow = ParsedBankImportRow(
+            rowIndex = 2,
+            rawData = emptyList(),
+            dateMillis = dateAt(2026, 12, 10),
+            transactionType = BankTransactionType.BANK_TRANSFER_OUT,
+            entrySide = LedgerEntrySide.DEBIT,
+            amount = BigDecimal("15000.00"),
+            descriptionText = "NEFT TO HDFC",
+            counterpartyAccountId = UUID.randomUUID()
+        )
+        assertTrue(importRow.isPairedTransfer)
+
+        val closeMatch = BankTransactionEntity(
+            pk = 101L,
+            transactionDateMillis = dateAt(2026, 12, 11),
+            transactionTypeRaw = BankTransactionType.DEPOSIT.rawValue,
+            entrySideRaw = LedgerEntrySide.CREDIT.rawValue,
+            amount = BigDecimal("15000.25"),
+            txDescription = "NEFT CR",
+            createdAtMillis = 2000L
+        )
+        val exactDayMatch = BankTransactionEntity(
+            pk = 102L,
+            transactionDateMillis = dateAt(2026, 12, 10),
+            transactionTypeRaw = BankTransactionType.DEPOSIT.rawValue,
+            entrySideRaw = LedgerEntrySide.CREDIT.rawValue,
+            amount = BigDecimal("15000.00"),
+            txDescription = "EXACT DAY CR",
+            createdAtMillis = 1000L
+        )
+        val alreadyLinked = BankTransactionEntity(
+            pk = 103L,
+            transactionDateMillis = dateAt(2026, 12, 10),
+            transactionTypeRaw = BankTransactionType.BANK_TRANSFER_IN.rawValue,
+            entrySideRaw = LedgerEntrySide.CREDIT.rawValue,
+            amount = BigDecimal("15000.00"),
+            transferGroupId = UUID.randomUUID()
+        )
+        val wrongSide = BankTransactionEntity(
+            pk = 104L,
+            transactionDateMillis = dateAt(2026, 12, 10),
+            transactionTypeRaw = BankTransactionType.WITHDRAWAL.rawValue,
+            entrySideRaw = LedgerEntrySide.DEBIT.rawValue,
+            amount = BigDecimal("15000.00")
+        )
+        val farDate = BankTransactionEntity(
+            pk = 105L,
+            transactionDateMillis = dateAt(2026, 12, 20),
+            transactionTypeRaw = BankTransactionType.DEPOSIT.rawValue,
+            entrySideRaw = LedgerEntrySide.CREDIT.rawValue,
+            amount = BigDecimal("15000.00")
+        )
+
+        val candidates = BankStatementImportEngine.findMatchingUnlinkedCounterpartyTransactions(
+            importRow,
+            listOf(closeMatch, alreadyLinked, wrongSide, farDate, exactDayMatch)
+        )
+        assertEquals(2, candidates.size)
+        assertEquals(102L, candidates[0].pk)
+        assertEquals(101L, candidates[1].pk)
     }
 }

@@ -96,6 +96,12 @@ fun BankStatementImportScreen(
     }
     val selectedAccount = selectedAccountPk?.let { state.bankAccountsByPk[it] }
     val selectedBankName = selectedAccount?.let { state.bankNameFor(it) } ?: "Bank"
+    val otherAccounts = remember(state.bankAccounts, selectedAccountPk) {
+        state.bankAccounts.filter { it.pk != selectedAccountPk && it.status != BankAccountStatus.ARCHIVED }
+    }
+    val bankAccountsById = remember(state.bankAccounts) {
+        state.bankAccounts.associateBy { it.id }
+    }
     val existingTxs = remember(selectedAccountPk, state.bankTransactions) {
         selectedAccountPk?.let { state.transactionsForBankAccount(it) } ?: emptyList()
     }
@@ -137,6 +143,7 @@ fun BankStatementImportScreen(
     var parsedRows by remember { mutableStateOf<List<ParsedBankImportRow>>(emptyList()) }
     var hideDuplicates by remember { mutableStateOf(false) }
     var editingRow by remember { mutableStateOf<ParsedBankImportRow?>(null) }
+    var editingStartAsTransfer by remember { mutableStateOf(false) }
     var showConfirmDialog by remember { mutableStateOf(false) }
     var importError by remember { mutableStateOf<String?>(null) }
     var postImportReport by remember { mutableStateOf<BankPostImportReport?>(null) }
@@ -284,7 +291,12 @@ fun BankStatementImportScreen(
                             Text("Import Complete", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = AppTheme.Profit)
                         }
                         Text(
-                            "Imported ${report.totalImportedCount} transactions into ${report.accountName} (${report.skippedDuplicateCount} skipped/duplicates).",
+                            buildString {
+                                append("Imported ${report.totalImportedCount} transactions into ${report.accountName} (${report.skippedDuplicateCount} skipped/duplicates).")
+                                if (report.pairedTransferCount > 0) {
+                                    append(" Includes ${report.pairedTransferCount} paired inter-bank transfer(s).")
+                                }
+                            },
                             fontSize = 13.sp
                         )
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -314,6 +326,7 @@ fun BankStatementImportScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedButton(
                                 onClick = {
+                                    runCatching { bankingService.unlinkExistingTransferLinks(report.linkedExistingTransfers) }
                                     report.insertedTransactionIds.forEach { txId ->
                                         runCatching { bankingService.deleteBankTransactionById(txId) }
                                     }
@@ -779,13 +792,24 @@ fun BankStatementImportScreen(
                                     Text("Ref: ${row.referenceNumber}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
+                            if (row.isPairedTransfer) {
+                                val cpAcc = row.counterpartyAccountId?.let { bankAccountsById[it] }
+                                val cpTitle = cpAcc?.let { state.displayTitleFor(it) } ?: "Other Bank"
+                                val arrowLabel = if (row.transactionType == BankTransactionType.BANK_TRANSFER_OUT) {
+                                    "Transfer Out → $cpTitle"
+                                } else {
+                                    "Transfer In ← $cpTitle"
+                                }
+                                val modeLabel = if (row.linkedCounterpartyTransactionId != null) "Links Existing" else "Paired Both Banks"
+                                PillBadge("$arrowLabel · $modeLabel", Color(0xFF6366F1))
+                            }
                             if (row.validationError != null) {
                                 Text(row.validationError, fontSize = 11.sp, color = AppTheme.Loss)
                             } else if (row.tdsAmount > BigDecimal.ZERO) {
                                 Text("TDS: ${row.tdsAmount.formattedINR()}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
-                        Column(horizontalAlignment = Alignment.End) {
+                        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             val amtText = row.amount?.let {
                                 val prefix = if (row.entrySide == LedgerEntrySide.CREDIT) "+" else "-"
                                 "$prefix${it.formattedINR()}"
@@ -797,8 +821,28 @@ fun BankStatementImportScreen(
                                 fontFamily = FontFamily.Monospace,
                                 color = if (row.entrySide == LedgerEntrySide.CREDIT) AppTheme.Profit else AppTheme.Loss
                             )
-                            IconButton(onClick = { editingRow = row }, modifier = Modifier.size(28.dp)) {
-                                Icon(Icons.Default.Edit, contentDescription = "Edit Row", modifier = Modifier.size(16.dp), tint = AppTheme.Accent)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                if (otherAccounts.isNotEmpty()) {
+                                    TextButton(
+                                        onClick = {
+                                            editingStartAsTransfer = true
+                                            editingRow = row
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                        modifier = Modifier.height(26.dp)
+                                    ) {
+                                        Text("Transfer", fontSize = 11.sp, color = Color(0xFF6366F1), fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        editingStartAsTransfer = false
+                                        editingRow = row
+                                    },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(Icons.Default.Edit, contentDescription = "Edit Row", modifier = Modifier.size(16.dp), tint = AppTheme.Accent)
+                                }
                             }
                         }
                     }
@@ -812,11 +856,19 @@ fun BankStatementImportScreen(
         EditParsedBankImportRowDialog(
             row = targetRow,
             isCash = selectedAccount?.isCashInHand == true,
-            onDismiss = { editingRow = null },
+            currentAccountTitle = selectedAccount?.let { state.displayTitleFor(it) } ?: "This Account",
+            otherAccounts = otherAccounts,
+            state = state,
+            startAsTransfer = editingStartAsTransfer,
+            onDismiss = {
+                editingRow = null
+                editingStartAsTransfer = false
+            },
             onSave = { updatedRow ->
                 val replaced = parsedRows.map { if (it.id == updatedRow.id) updatedRow else it }
                 parsedRows = BankStatementImportEngine.detectDuplicates(replaced, existingTxs)
                 editingRow = null
+                editingStartAsTransfer = false
             }
         )
     }
@@ -824,6 +876,7 @@ fun BankStatementImportScreen(
     // Final Confirmation AlertDialog
     if (showConfirmDialog && selectedAccount != null) {
         val selectedValid = parsedRows.filter { it.isSelected && it.isValid }
+        val pairedCount = selectedValid.count { it.isPairedTransfer }
         val crTotal = selectedValid.filter { it.entrySide == LedgerEntrySide.CREDIT }.fold(BigDecimal.ZERO) { a, r ->
             val amt = r.amount ?: BigDecimal.ZERO
             val eff = if (r.transactionType == BankTransactionType.INTEREST_CREDIT || r.transactionType == BankTransactionType.FD_INTEREST_PAYOUT) {
@@ -843,6 +896,9 @@ fun BankStatementImportScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Account: ${state.displayTitleFor(selectedAccount)}", fontWeight = FontWeight.SemiBold)
                     Text("Transactions: ${selectedValid.size}")
+                    if (pairedCount > 0) {
+                        Text("Paired Inter-Bank Transfers: $pairedCount (updates/links counterparty accounts)", color = Color(0xFF6366F1), fontSize = 12.sp)
+                    }
                     Text("Total Credits: ${crTotal.formattedINR()}", color = AppTheme.Profit)
                     Text("Total Debits: ${drTotal.formattedINR()}", color = AppTheme.Loss)
                     Text("Projected Balance: ${projectedBalance.formattedINR()}", fontWeight = FontWeight.Bold)
@@ -854,19 +910,83 @@ fun BankStatementImportScreen(
                         showConfirmDialog = false
                         importError = null
                         val insertedIds = mutableListOf<UUID>()
+                        val linkedExistingTransfers = mutableListOf<LinkedExistingTransferUndoRecord>()
                         val typeCounts = mutableMapOf<String, Int>()
                         val typeTotals = mutableMapOf<String, BigDecimal>()
                         var crCount = 0
                         var drCount = 0
                         var crAmt = BigDecimal.ZERO
                         var drAmt = BigDecimal.ZERO
+                        var importedPairedCount = 0
                         val displayTitle = state.displayTitleFor(selectedAccount)
 
                         val execResult = runCatching {
                             selectedValid.forEach { row ->
                                 val amt = row.amount ?: return@forEach
                                 val dt = row.dateMillis ?: return@forEach
-                                if (row.transactionType == BankTransactionType.INTEREST_CREDIT && !selectedAccount.isCashInHand) {
+                                if (row.isPairedTransfer) {
+                                    val cpId = row.counterpartyAccountId ?: throw BankingException("Missing counterparty account.")
+                                    val cpAcc = bankAccountsById[cpId] ?: throw BankingException("Counterparty account not found.")
+                                    val cpTitle = state.displayTitleFor(cpAcc)
+                                    val isOut = row.transactionType == BankTransactionType.BANK_TRANSFER_OUT
+                                    val cleanDesc = row.descriptionText.trim()
+                                    val customDesc = if (
+                                        cleanDesc.isNotEmpty() &&
+                                        cleanDesc != BankTransactionType.BANK_TRANSFER_OUT.rawValue &&
+                                        cleanDesc != BankTransactionType.BANK_TRANSFER_IN.rawValue
+                                    ) cleanDesc else null
+
+                                    val existingPeerId = row.linkedCounterpartyTransactionId
+                                    if (existingPeerId != null) {
+                                        val fallbackDesc = if (isOut) "Transfer to $cpTitle" else "Transfer from $cpTitle"
+                                        val newId = bankingService.recordBankTransactionReturningId(
+                                            account = selectedAccount,
+                                            displayTitle = displayTitle,
+                                            type = row.transactionType,
+                                            amount = amt,
+                                            dateMillis = dt,
+                                            description = customDesc ?: fallbackDesc,
+                                            referenceNumber = row.referenceNumber,
+                                            notes = row.notes,
+                                            entrySideOverride = if (isOut) LedgerEntrySide.DEBIT else LedgerEntrySide.CREDIT
+                                        ) ?: throw BankingException("Failed to create transfer transaction.")
+                                        insertedIds.add(newId)
+                                        val linkRec = bankingService.linkExistingTransactionsAsTransfer(
+                                            importedTxId = newId,
+                                            existingPeerTxId = existingPeerId,
+                                            importedAccount = selectedAccount,
+                                            counterpartyAccount = cpAcc
+                                        )
+                                        linkedExistingTransfers.add(linkRec)
+                                    } else {
+                                        val src = if (isOut) selectedAccount else cpAcc
+                                        val srcTitle = if (isOut) displayTitle else cpTitle
+                                        val dst = if (isOut) cpAcc else selectedAccount
+                                        val dstTitle = if (isOut) cpTitle else displayTitle
+                                        val pairIds = bankingService.transferBetweenAccountsReturningPair(
+                                            source = src,
+                                            sourceDisplayTitle = srcTitle,
+                                            destination = dst,
+                                            destinationDisplayTitle = dstTitle,
+                                            amount = amt,
+                                            dateMillis = dt,
+                                            referenceNumber = row.referenceNumber,
+                                            notes = row.notes,
+                                            customOutDescription = if (isOut) customDesc else null,
+                                            customInDescription = if (!isOut) customDesc else null
+                                        )
+                                        insertedIds.add(if (isOut) pairIds.first else pairIds.second)
+                                    }
+
+                                    if (isOut) {
+                                        drCount++; drAmt = drAmt.add(amt)
+                                    } else {
+                                        crCount++; crAmt = crAmt.add(amt)
+                                    }
+                                    typeCounts[row.transactionType.rawValue] = (typeCounts[row.transactionType.rawValue] ?: 0) + 1
+                                    typeTotals[row.transactionType.rawValue] = (typeTotals[row.transactionType.rawValue] ?: BigDecimal.ZERO).add(amt)
+                                    importedPairedCount++
+                                } else if (row.transactionType == BankTransactionType.INTEREST_CREDIT && !selectedAccount.isCashInHand) {
                                     val newId = bankingService.recordSavingsInterestReturningId(
                                         account = selectedAccount,
                                         displayTitle = displayTitle,
@@ -909,6 +1029,7 @@ fun BankStatementImportScreen(
                         }
 
                         if (execResult.isFailure) {
+                            runCatching { bankingService.unlinkExistingTransferLinks(linkedExistingTransfers) }
                             insertedIds.forEach { id -> runCatching { bankingService.deleteBankTransactionById(id) } }
                             importError = "Import rolled back: ${execResult.exceptionOrNull()?.message ?: "Unknown error"}"
                         } else {
@@ -920,9 +1041,11 @@ fun BankStatementImportScreen(
                                 totalCreditAmount = crAmt.rounded(2),
                                 totalDebitAmount = drAmt.rounded(2),
                                 skippedDuplicateCount = parsedRows.size - selectedValid.size,
+                                pairedTransferCount = importedPairedCount,
                                 typeCounts = typeCounts,
                                 typeTotals = typeTotals,
                                 insertedTransactionIds = insertedIds,
+                                linkedExistingTransfers = linkedExistingTransfers,
                                 updatedAccountBalance = projectedBalance
                             )
                         }
@@ -940,6 +1063,10 @@ fun BankStatementImportScreen(
 private fun EditParsedBankImportRowDialog(
     row: ParsedBankImportRow,
     isCash: Boolean,
+    currentAccountTitle: String,
+    otherAccounts: List<BankAccountEntity>,
+    state: PortfolioState,
+    startAsTransfer: Boolean = false,
     onDismiss: () -> Unit,
     onSave: (ParsedBankImportRow) -> Unit
 ) {
@@ -952,11 +1079,55 @@ private fun EditParsedBankImportRowDialog(
     var reference by remember { mutableStateOf(row.referenceNumber ?: "") }
     var notes by remember { mutableStateOf(row.notes ?: "") }
 
+    val initialIsTransfer = (startAsTransfer || row.isPairedTransfer) && otherAccounts.isNotEmpty()
+    var isPairedTransfer by remember { mutableStateOf(initialIsTransfer) }
+    var counterpartyId by remember {
+        mutableStateOf(
+            row.counterpartyAccountId?.takeIf { id -> otherAccounts.any { it.id == id } }
+                ?: otherAccounts.firstOrNull()?.id
+        )
+    }
+    var linkedPeerTxId by remember { mutableStateOf(row.linkedCounterpartyTransactionId) }
+
+    LaunchedEffect(initialIsTransfer) {
+        if (initialIsTransfer) {
+            val isIn = row.transactionType == BankTransactionType.BANK_TRANSFER_IN ||
+                (row.transactionType != BankTransactionType.BANK_TRANSFER_OUT && row.entrySide == LedgerEntrySide.CREDIT)
+            txType = if (isIn) BankTransactionType.BANK_TRANSFER_IN else BankTransactionType.BANK_TRANSFER_OUT
+            side = if (isIn) LedgerEntrySide.CREDIT else LedgerEntrySide.DEBIT
+            tdsStr = "0"
+        }
+    }
+
     val availableTypes = remember(isCash) {
         (BankTransactionType.manualCreditTypes(isCash) + BankTransactionType.manualDebitTypes(isCash) + listOf(
             BankTransactionType.BANK_TRANSFER_IN, BankTransactionType.BANK_TRANSFER_OUT,
             BankTransactionType.FD_INTEREST_PAYOUT, BankTransactionType.ADJUSTMENT
         )).distinct()
+    }
+
+    val selectedCounterparty = counterpartyId?.let { id -> otherAccounts.firstOrNull { it.id == id } }
+    val matchingPeers = remember(isPairedTransfer, selectedCounterparty, dateMillis, amountStr, txType, side, state.bankTransactions) {
+        if (!isPairedTransfer || selectedCounterparty == null) emptyList()
+        else {
+            val parsedAmt = BankStatementImportEngine.parseDecimal(amountStr)?.rounded(2)
+            val previewRow = row.copy(
+                dateMillis = Formatters.startOfDayMillis(dateMillis),
+                transactionType = txType,
+                entrySide = side,
+                amount = parsedAmt
+            )
+            BankStatementImportEngine.findMatchingUnlinkedCounterpartyTransactions(
+                previewRow,
+                state.transactionsForBankAccount(selectedCounterparty.pk)
+            )
+        }
+    }
+
+    LaunchedEffect(matchingPeers) {
+        if (linkedPeerTxId != null && matchingPeers.none { it.id == linkedPeerTxId }) {
+            linkedPeerTxId = null
+        }
     }
 
     Dialog(onDismissRequest = onDismiss) {
@@ -966,21 +1137,110 @@ private fun EditParsedBankImportRowDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text("Edit Row #${row.rowIndex}", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                DatePickerRow("Date", dateMillis, { dateMillis = it })
-                DropdownSelector(
-                    label = "Transaction Type",
-                    selectedLabel = txType.rawValue,
-                    options = availableTypes.map { it.rawValue to it },
-                    onSelect = { chosen ->
-                        txType = chosen
-                        if (chosen != BankTransactionType.ADJUSTMENT) side = chosen.defaultSide
+
+                if (otherAccounts.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFF6366F1).copy(alpha = 0.08f),
+                        border = BorderStroke(1.dp, Color(0xFF6366F1).copy(alpha = 0.28f))
+                    ) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Make Inter-Bank Transfer", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = Color(0xFF6366F1))
+                                    Text("Pairs with another bank/cash account", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Switch(
+                                    checked = isPairedTransfer,
+                                    onCheckedChange = { checked ->
+                                        isPairedTransfer = checked
+                                        if (checked) {
+                                            val isIn = txType == BankTransactionType.BANK_TRANSFER_IN ||
+                                                (txType != BankTransactionType.BANK_TRANSFER_OUT && side == LedgerEntrySide.CREDIT)
+                                            txType = if (isIn) BankTransactionType.BANK_TRANSFER_IN else BankTransactionType.BANK_TRANSFER_OUT
+                                            side = if (isIn) LedgerEntrySide.CREDIT else LedgerEntrySide.DEBIT
+                                            tdsStr = "0"
+                                            if (counterpartyId == null) counterpartyId = otherAccounts.firstOrNull()?.id
+                                        } else {
+                                            if (txType == BankTransactionType.BANK_TRANSFER_OUT || txType == BankTransactionType.BANK_TRANSFER_IN) {
+                                                txType = if (side == LedgerEntrySide.DEBIT) BankTransactionType.UPI_TRANSFER else BankTransactionType.DEPOSIT
+                                            }
+                                            linkedPeerTxId = null
+                                        }
+                                    }
+                                )
+                            }
+
+                            if (isPairedTransfer) {
+                                SegmentedControl(
+                                    options = listOf("Transfer Out", "Transfer In"),
+                                    selectedIndex = if (txType == BankTransactionType.BANK_TRANSFER_OUT) 0 else 1,
+                                    onSelect = { idx ->
+                                        txType = if (idx == 0) BankTransactionType.BANK_TRANSFER_OUT else BankTransactionType.BANK_TRANSFER_IN
+                                        side = if (idx == 0) LedgerEntrySide.DEBIT else LedgerEntrySide.CREDIT
+                                    }
+                                )
+                                DropdownSelector(
+                                    label = "Other Account",
+                                    selectedLabel = selectedCounterparty?.let { state.displayTitleFor(it) } ?: "Select Account",
+                                    options = otherAccounts.map { state.displayTitleFor(it) to it.id },
+                                    onSelect = { pickedId ->
+                                        counterpartyId = pickedId
+                                        linkedPeerTxId = null
+                                    }
+                                )
+                                selectedCounterparty?.let { cpAcc ->
+                                    val cpTitle = state.displayTitleFor(cpAcc)
+                                    val previewMsg = if (txType == BankTransactionType.BANK_TRANSFER_OUT) {
+                                        "Debits $currentAccountTitle and credits $cpTitle."
+                                    } else {
+                                        "Debits $cpTitle and credits $currentAccountTitle."
+                                    }
+                                    Text(previewMsg, fontSize = 11.sp, color = Color(0xFF6366F1), fontWeight = FontWeight.Medium)
+
+                                    val peerOptions: List<Pair<String, UUID?>> = listOf(
+                                        "Create New Entry in $cpTitle" to null
+                                    ) + matchingPeers.map { peer ->
+                                        "Link Existing: ${Formatters.formatDateAbbreviated(peer.transactionDateMillis)} · ${peer.txDescription} (${peer.amount.formattedINR()})" to peer.id
+                                    }
+                                    val selectedPeerLabel = peerOptions.firstOrNull { it.second == linkedPeerTxId }?.first
+                                        ?: "Create New Entry in $cpTitle"
+                                    DropdownSelector(
+                                        label = "Counterparty Handling",
+                                        selectedLabel = selectedPeerLabel,
+                                        options = peerOptions,
+                                        onSelect = { pickedPeerId -> linkedPeerTxId = pickedPeerId }
+                                    )
+                                }
+                            }
+                        }
                     }
-                )
-                SegmentedControl(
-                    options = listOf("Credit", "Debit"),
-                    selectedIndex = if (side == LedgerEntrySide.CREDIT) 0 else 1,
-                    onSelect = { idx -> side = if (idx == 0) LedgerEntrySide.CREDIT else LedgerEntrySide.DEBIT }
-                )
+                }
+
+                DatePickerRow("Date", dateMillis, { dateMillis = it })
+                if (!isPairedTransfer) {
+                    DropdownSelector(
+                        label = "Transaction Type",
+                        selectedLabel = txType.rawValue,
+                        options = availableTypes.map { it.rawValue to it },
+                        onSelect = { chosen ->
+                            txType = chosen
+                            if (chosen != BankTransactionType.ADJUSTMENT) side = chosen.defaultSide
+                        }
+                    )
+                    SegmentedControl(
+                        options = listOf("Credit", "Debit"),
+                        selectedIndex = if (side == LedgerEntrySide.CREDIT) 0 else 1,
+                        onSelect = { idx -> side = if (idx == 0) LedgerEntrySide.CREDIT else LedgerEntrySide.DEBIT }
+                    )
+                }
                 OutlinedTextField(
                     value = amountStr,
                     onValueChange = { amountStr = it },
@@ -989,7 +1249,7 @@ private fun EditParsedBankImportRowDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                if (txType == BankTransactionType.INTEREST_CREDIT || txType == BankTransactionType.FD_INTEREST_PAYOUT) {
+                if (!isPairedTransfer && (txType == BankTransactionType.INTEREST_CREDIT || txType == BankTransactionType.FD_INTEREST_PAYOUT)) {
                     OutlinedTextField(
                         value = tdsStr,
                         onValueChange = { tdsStr = it },
@@ -1023,20 +1283,32 @@ private fun EditParsedBankImportRowDialog(
                     TextButton(onClick = onDismiss) { Text("Cancel") }
                     Spacer(Modifier.width(8.dp))
                     Button(
+                        enabled = !isPairedTransfer || counterpartyId != null,
                         onClick = {
                             val parsedAmt = BankStatementImportEngine.parseDecimal(amountStr)?.rounded(2)
-                            val parsedTds = maxOf(BigDecimal.ZERO, BankStatementImportEngine.parseDecimal(tdsStr) ?: BigDecimal.ZERO).rounded(2)
-                            val err = if (parsedAmt == null || parsedAmt <= BigDecimal.ZERO) "Invalid amount" else null
+                            val parsedTds = if (isPairedTransfer) BigDecimal.ZERO
+                            else maxOf(BigDecimal.ZERO, BankStatementImportEngine.parseDecimal(tdsStr) ?: BigDecimal.ZERO).rounded(2)
+                            val err = when {
+                                parsedAmt == null || parsedAmt <= BigDecimal.ZERO -> "Invalid amount"
+                                isPairedTransfer && counterpartyId == null -> "Counterparty account required"
+                                else -> null
+                            }
+                            val finalType = txType
+                            val finalSide = if (isPairedTransfer) {
+                                if (finalType == BankTransactionType.BANK_TRANSFER_OUT) LedgerEntrySide.DEBIT else LedgerEntrySide.CREDIT
+                            } else side
                             onSave(
                                 row.copy(
                                     dateMillis = Formatters.startOfDayMillis(dateMillis),
-                                    transactionType = txType,
-                                    entrySide = side,
+                                    transactionType = finalType,
+                                    entrySide = finalSide,
                                     amount = parsedAmt,
                                     tdsAmount = parsedTds,
-                                    descriptionText = description.trim().ifEmpty { txType.rawValue },
+                                    descriptionText = description.trim().ifEmpty { finalType.rawValue },
                                     referenceNumber = reference.trim().takeIf { it.isNotEmpty() },
                                     notes = notes.trim().takeIf { it.isNotEmpty() },
+                                    counterpartyAccountId = if (isPairedTransfer) counterpartyId else null,
+                                    linkedCounterpartyTransactionId = if (isPairedTransfer) linkedPeerTxId else null,
                                     validationError = err,
                                     isSelected = err == null && row.isSelected
                                 )

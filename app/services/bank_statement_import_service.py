@@ -521,6 +521,8 @@ def build_parsed_rows(grid: list, header_offset: int, col_map: dict, type_overri
             'duplicate_status': 'none',
             'duplicate_label': '',
             'is_selected': is_valid,
+            'counterparty_account_id': None,
+            'linked_counterparty_tx_id': None,
         })
 
     existing_txs = BankTransactionRepository.get_by_account(account['id'])
@@ -583,6 +585,53 @@ def sample_csv() -> str:
 """
 
 
+def find_matching_unlinked_counterparty_txs(row: dict, counterparty_acc_id: int) -> list:
+    amt = round(float(row.get('amount') or 0.0), 2)
+    row_dt = parse_import_date(row.get('date_iso'))
+    if amt <= 0 or not row_dt or not counterparty_acc_id:
+        return []
+
+    tx_type = (row.get('transaction_type') or '').strip()
+    side = (row.get('entry_side') or '').strip()
+    is_out = (tx_type == 'Bank Transfer Out') or (tx_type != 'Bank Transfer In' and side == 'Debit')
+    expected_side = 'Credit' if is_out else 'Debit'
+
+    txs = BankTransactionRepository.get_by_account(int(counterparty_acc_id))
+    candidates = []
+    for t in txs:
+        if t.get('transfer_group_uuid'):
+            continue
+        if t.get('entry_side') != expected_side:
+            continue
+        if abs(float(t.get('amount') or 0.0) - amt) > 0.50:
+            continue
+        tx_dt = t.get('transaction_date')
+        if not tx_dt:
+            continue
+        day_diff = abs((tx_dt.date() - row_dt.date()).days)
+        if day_diff > 3:
+            continue
+        created_ts = t['created_at'].timestamp() if t.get('created_at') else 0.0
+        candidates.append((day_diff, -created_ts, t))
+
+    candidates.sort(key=lambda item: (item[0], item[1]))
+    results = []
+    for day_diff, _, t in candidates:
+        tx_dt = t['transaction_date']
+        results.append({
+            'id': t['id'],
+            'date_display': tx_dt.strftime('%d %b %Y'),
+            'date_iso': tx_dt.strftime('%Y-%m-%d'),
+            'description': t.get('description') or t.get('transaction_type') or '',
+            'amount': round(float(t.get('amount') or 0.0), 2),
+            'entry_side': t.get('entry_side') or '',
+            'transaction_type': t.get('transaction_type') or '',
+            'reference_number': t.get('reference_number') or '',
+            'day_diff': day_diff,
+        })
+    return results
+
+
 def execute_statement_import(account_id: int, selected_rows: list) -> dict:
     acc = BankAccountRepository.get_by_id(account_id)
     if not acc:
@@ -590,10 +639,12 @@ def execute_statement_import(account_id: int, selected_rows: list) -> dict:
     is_cash = _is_cash_account(acc)
 
     created_ids = []
+    linked_existing_transfers = []
     imported_credits = 0.0
     imported_debits = 0.0
     credit_count = 0
     debit_count = 0
+    paired_transfer_count = 0
 
     try:
         for row in selected_rows:
@@ -605,10 +656,65 @@ def execute_statement_import(account_id: int, selected_rows: list) -> dict:
             desc = (row.get('description') or tx_type).strip()
             ref = (row.get('reference_number') or '').strip()
             notes = (row.get('notes') or '').strip()
+            raw_cp_id = row.get('counterparty_account_id')
+            cp_id = int(raw_cp_id) if raw_cp_id not in (None, '', False) else None
+            raw_peer_id = row.get('linked_counterparty_tx_id')
+            peer_tx_id = int(raw_peer_id) if raw_peer_id not in (None, '', False) else None
             if not tx_dt or amt <= 0:
                 continue
 
-            if tx_type == 'Interest Credit' and not is_cash:
+            is_paired_transfer = tx_type in ('Bank Transfer Out', 'Bank Transfer In') and cp_id is not None
+
+            if is_paired_transfer:
+                if cp_id == account_id:
+                    raise ValueError("Counterparty bank account must be different from the statement account.")
+                cp_acc = BankAccountRepository.get_by_id(cp_id)
+                if not cp_acc:
+                    raise ValueError("Selected counterparty bank account could not be found.")
+                is_out = (tx_type == 'Bank Transfer Out')
+                expected_side = 'Debit' if is_out else 'Credit'
+                custom_desc = desc if (desc and desc not in ('Bank Transfer Out', 'Bank Transfer In')) else ''
+
+                if peer_tx_id is not None:
+                    # Case A: Record current account's side & link to pre-existing counterparty entry
+                    tx_id = BankingService.record_bank_transaction(
+                        account_id=account_id,
+                        tx_type=tx_type,
+                        amount=amt,
+                        tx_date=tx_dt,
+                        description=custom_desc or (f"Transfer to {cp_acc['display_title']}" if is_out else f"Transfer from {cp_acc['display_title']}"),
+                        entry_side=expected_side,
+                        notes=notes,
+                        reference_number=ref,
+                    )
+                    created_ids.append(tx_id)
+                    link_rec = BankingService.link_existing_transfer_pair(tx_id, peer_tx_id)
+                    linked_existing_transfers.append(link_rec)
+                else:
+                    # Case B: Create a paired inter-bank transfer affecting both accounts
+                    src_id = account_id if is_out else cp_id
+                    dst_id = cp_id if is_out else account_id
+                    _, out_id, in_id = BankingService.transfer_between_accounts_paired(
+                        source_id=src_id,
+                        dest_id=dst_id,
+                        amount=amt,
+                        tx_date=tx_dt,
+                        description='',
+                        notes=notes,
+                        ref=ref,
+                        custom_out_description=custom_desc if is_out else '',
+                        custom_in_description=custom_desc if not is_out else '',
+                    )
+                    created_ids.append(out_id if is_out else in_id)
+
+                if is_out:
+                    imported_debits += amt
+                    debit_count += 1
+                else:
+                    imported_credits += amt
+                    credit_count += 1
+                paired_transfer_count += 1
+            elif tx_type == 'Interest Credit' and not is_cash:
                 tx_id = BankingService.record_savings_interest(
                     account_id=account_id,
                     gross_interest=amt,
@@ -624,6 +730,7 @@ def execute_statement_import(account_id: int, selected_rows: list) -> dict:
                 net = round(max(0.0, amt - min(tds, amt)), 2)
                 imported_credits += net
                 credit_count += 1
+                created_ids.append(tx_id)
             else:
                 tx_id = BankingService.record_bank_transaction(
                     account_id=account_id,
@@ -641,8 +748,9 @@ def execute_statement_import(account_id: int, selected_rows: list) -> dict:
                 else:
                     imported_debits += amt
                     debit_count += 1
-            created_ids.append(tx_id)
+                created_ids.append(tx_id)
     except Exception:
+        BankingService.unlink_existing_transfer_links(linked_existing_transfers)
         for cid in created_ids:
             try:
                 BankingService.delete_bank_transaction(cid)
@@ -657,10 +765,13 @@ def execute_statement_import(account_id: int, selected_rows: list) -> dict:
         'debit_count': debit_count,
         'imported_credits': round(imported_credits, 2),
         'imported_debits': round(imported_debits, 2),
+        'paired_transfer_count': paired_transfer_count,
+        'linked_existing_transfers': linked_existing_transfers,
     }
 
 
-def undo_statement_import(tx_ids: list) -> int:
+def undo_statement_import(tx_ids: list, linked_existing_transfers: list = None) -> int:
+    BankingService.unlink_existing_transfer_links(linked_existing_transfers or [])
     deleted = 0
     for tid in tx_ids or []:
         try:
