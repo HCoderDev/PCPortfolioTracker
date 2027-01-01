@@ -831,7 +831,14 @@ fun BankStatementImportScreen(
                                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                                         modifier = Modifier.height(26.dp)
                                     ) {
-                                        Text("Transfer", fontSize = 11.sp, color = Color(0xFF6366F1), fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            "Transfer",
+                                            fontSize = 11.sp,
+                                            color = if (row.isPairedTransfer) Color(0xFF6366F1) else AppTheme.Accent,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
                                     }
                                 }
                                 IconButton(

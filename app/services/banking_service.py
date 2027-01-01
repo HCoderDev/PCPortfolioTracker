@@ -745,6 +745,232 @@ class BankingService:
                 pass
 
     @staticmethod
+    def matching_unlinked_peers(for_date: datetime, amount: float, is_transfer_out: bool, counterparty_acc_id: int) -> list:
+        amt = round(float(amount or 0.0), 2)
+        if amt <= 0 or not for_date or not counterparty_acc_id:
+            return []
+        expected_side = 'Credit' if is_transfer_out else 'Debit'
+        txs = BankTransactionRepository.get_by_account(int(counterparty_acc_id))
+        candidates = []
+        target_date = for_date.date() if hasattr(for_date, 'date') else for_date
+        for t in txs:
+            if t.get('transfer_group_uuid'):
+                continue
+            if t.get('entry_side') != expected_side:
+                continue
+            if abs(float(t.get('amount') or 0.0) - amt) > 0.50:
+                continue
+            tx_dt = t.get('transaction_date')
+            if not tx_dt:
+                continue
+            day_diff = abs((tx_dt.date() - target_date).days)
+            if day_diff > 3:
+                continue
+            created_ts = t['created_at'].timestamp() if t.get('created_at') else 0.0
+            candidates.append((day_diff, -created_ts, t))
+        candidates.sort(key=lambda item: (item[0], item[1]))
+        results = []
+        for day_diff, _, t in candidates:
+            tx_dt = t['transaction_date']
+            results.append({
+                'id': t['id'],
+                'date_display': tx_dt.strftime('%d %b %Y'),
+                'date_iso': tx_dt.strftime('%Y-%m-%d'),
+                'description': t.get('description') or t.get('transaction_type') or '',
+                'amount': round(float(t.get('amount') or 0.0), 2),
+                'entry_side': t.get('entry_side') or '',
+                'transaction_type': t.get('transaction_type') or '',
+                'reference_number': t.get('reference_number') or '',
+                'day_diff': day_diff,
+            })
+        return results
+
+    @staticmethod
+    def apply_transfer_linkage(
+        tx_id: int,
+        counterparty_acc_id: int,
+        is_transfer_out: bool,
+        existing_unlinked_peer_id: int = None,
+    ):
+        tx = BankTransactionRepository.get_by_id(int(tx_id))
+        if not tx or not tx.get('account_id'):
+            raise BankingValidationError("Missing bank account for transaction.")
+        current_acc = BankAccountRepository.get_by_id(tx['account_id'])
+        counterparty = BankAccountRepository.get_by_id(int(counterparty_acc_id))
+        if not current_acc or not counterparty:
+            raise BankingValidationError("Counterparty bank account not found.")
+        if current_acc['id'] == counterparty['id']:
+            raise BankingValidationError("Source and destination accounts cannot be the same.")
+
+        new_tx_type = 'Bank Transfer Out' if is_transfer_out else 'Bank Transfer In'
+        new_side = 'Debit' if is_transfer_out else 'Credit'
+        peer_type = 'Bank Transfer In' if is_transfer_out else 'Bank Transfer Out'
+        peer_side = 'Credit' if is_transfer_out else 'Debit'
+
+        desc_val = (tx.get('description') or '').strip()
+        all_known_types_lower = {tt.lower() for tt in (BANK_ALL_CREDIT_TYPES + BANK_ALL_DEBIT_TYPES + ['Opening Balance', 'FD Renewal', 'FD Creation', 'FD Closure', 'FD Interest Payout', 'TDS Deduction', 'Credit Card Bill Payment', 'Adjustment'])}
+        is_generic = (
+            not desc_val
+            or desc_val.startswith('Transfer to ')
+            or desc_val.startswith('Transfer from ')
+            or desc_val.lower() in all_known_types_lower
+        )
+        new_desc = (
+            f"Transfer to {counterparty['display_title']}"
+            if is_transfer_out
+            else f"Transfer from {counterparty['display_title']}"
+        ) if is_generic else desc_val
+
+        stamp = datetime.now(timezone.utc).strftime('%d-%m-%Y %H:%M UTC')
+        tx_dt = tx.get('transaction_date') or datetime.now(timezone.utc)
+        amt = round(float(tx.get('amount') or 0.0), 2)
+        notes = tx.get('notes') or ''
+        ref = tx.get('reference_number') or ''
+        existing_group = tx.get('transfer_group_uuid')
+
+        if existing_group:
+            BankTransactionRepository.update(tx['id'], {
+                'amount': amt,
+                'transaction_date': tx_dt,
+                'transaction_type': new_tx_type,
+                'entry_side': new_side,
+                'description': new_desc,
+                'notes': notes,
+                'reference_number': ref,
+                'audit_log': tx.get('audit_log') or '',
+                'linked_expense_uuid': None,
+            })
+            BankTransactionRepository.set_transfer_link(tx['id'], existing_group, counterparty['uuid'], new_tx_type)
+
+            peers = [p for p in BankTransactionRepository.get_by_transfer_group(existing_group) if p['id'] != tx['id']]
+            if peers:
+                primary_peer = peers[0]
+                for extra in peers[1:]:
+                    BankTransactionRepository.delete(extra['id'])
+                p_desc = (primary_peer.get('description') or '').strip()
+                p_generic = (not p_desc) or p_desc.startswith('Transfer to ') or p_desc.startswith('Transfer from ')
+                new_p_desc = (
+                    f"Transfer from {current_acc['display_title']}"
+                    if is_transfer_out
+                    else f"Transfer to {current_acc['display_title']}"
+                ) if p_generic else p_desc
+                old_p_log = (primary_peer.get('audit_log') or '').strip()
+                p_log = f"{old_p_log}\nSynced transfer update on {stamp}".strip() if old_p_log else f"Synced transfer update on {stamp}"
+                BankTransactionRepository.update_transfer_peer(
+                    tx_id=primary_peer['id'],
+                    account_id=counterparty['id'],
+                    amount=amt,
+                    tx_date=tx_dt,
+                    tx_type=peer_type,
+                    entry_side=peer_side,
+                    counterparty_acc_uuid=current_acc['uuid'],
+                    description=new_p_desc,
+                    notes=notes,
+                    reference_number=ref,
+                    audit_log=p_log,
+                )
+            else:
+                BankTransactionRepository.create({
+                    'account_id': counterparty['id'],
+                    'transaction_date': tx_dt,
+                    'transaction_type': peer_type,
+                    'entry_side': peer_side,
+                    'amount': amt,
+                    'counterparty_account_uuid': current_acc['uuid'],
+                    'transfer_group_uuid': existing_group,
+                    'description': f"Transfer from {current_acc['display_title']}" if is_transfer_out else f"Transfer to {current_acc['display_title']}",
+                    'notes': notes,
+                    'reference_number': ref,
+                })
+        else:
+            group_uuid = str(uuid.uuid4())
+            BankTransactionRepository.update(tx['id'], {
+                'amount': amt,
+                'transaction_date': tx_dt,
+                'transaction_type': new_tx_type,
+                'entry_side': new_side,
+                'description': new_desc,
+                'notes': notes,
+                'reference_number': ref,
+                'audit_log': tx.get('audit_log') or '',
+                'linked_expense_uuid': None,
+            })
+            BankTransactionRepository.set_transfer_link(tx['id'], group_uuid, counterparty['uuid'], new_tx_type)
+
+            linked_existing = False
+            if existing_unlinked_peer_id:
+                match_peer = BankTransactionRepository.get_by_id(int(existing_unlinked_peer_id))
+                if (
+                    match_peer
+                    and not match_peer.get('transfer_group_uuid')
+                    and match_peer.get('account_id') == counterparty['id']
+                    and match_peer['id'] != tx['id']
+                ):
+                    old_m_log = (match_peer.get('audit_log') or '').strip()
+                    m_log = f"{old_m_log}\nPaired as transfer on {stamp}".strip() if old_m_log else f"Paired as transfer on {stamp}"
+                    m_ref = (match_peer.get('reference_number') or '').strip() or ref
+                    BankTransactionRepository.update_transfer_peer(
+                        tx_id=match_peer['id'],
+                        account_id=counterparty['id'],
+                        amount=amt,
+                        tx_date=tx_dt,
+                        tx_type=peer_type,
+                        entry_side=peer_side,
+                        counterparty_acc_uuid=current_acc['uuid'],
+                        description=match_peer.get('description') or peer_type,
+                        notes=match_peer.get('notes') or notes,
+                        reference_number=m_ref,
+                        audit_log=m_log,
+                    )
+                    BankTransactionRepository.set_transfer_link(match_peer['id'], group_uuid, current_acc['uuid'], peer_type)
+                    linked_existing = True
+
+            if not linked_existing:
+                BankTransactionRepository.create({
+                    'account_id': counterparty['id'],
+                    'transaction_date': tx_dt,
+                    'transaction_type': peer_type,
+                    'entry_side': peer_side,
+                    'amount': amt,
+                    'counterparty_account_uuid': current_acc['uuid'],
+                    'transfer_group_uuid': group_uuid,
+                    'description': f"Transfer from {current_acc['display_title']}" if is_transfer_out else f"Transfer to {current_acc['display_title']}",
+                    'notes': notes,
+                    'reference_number': ref,
+                })
+
+    @staticmethod
+    def unlink_transfer_relationship(tx_id: int, delete_counterparty_entry: bool = True):
+        tx = BankTransactionRepository.get_by_id(int(tx_id))
+        if not tx or not tx.get('transfer_group_uuid'):
+            return
+        group_uuid = tx['transfer_group_uuid']
+        stamp = datetime.now(timezone.utc).strftime('%d-%m-%Y %H:%M UTC')
+        peers = [p for p in BankTransactionRepository.get_by_transfer_group(group_uuid) if p['id'] != tx['id']]
+        for peer in peers:
+            if delete_counterparty_entry:
+                BankTransactionRepository.delete(peer['id'])
+            else:
+                new_peer_type = peer['transaction_type']
+                if new_peer_type in ('Bank Transfer Out', 'Bank Transfer In'):
+                    new_peer_type = 'Deposit' if peer.get('entry_side') == 'Credit' else 'Withdrawal'
+                old_p_log = (peer.get('audit_log') or '').strip()
+                p_log = f"{old_p_log}\nUnlinked from transfer on {stamp}".strip() if old_p_log else f"Unlinked from transfer on {stamp}"
+                BankTransactionRepository.clear_transfer_link(peer['id'], new_peer_type)
+                BankTransactionRepository.update(peer['id'], {
+                    'amount': peer['amount'],
+                    'transaction_date': peer.get('transaction_date'),
+                    'transaction_type': new_peer_type,
+                    'entry_side': peer['entry_side'],
+                    'description': peer.get('description') or new_peer_type,
+                    'notes': peer.get('notes') or '',
+                    'reference_number': peer.get('reference_number') or '',
+                    'audit_log': p_log,
+                    'linked_expense_uuid': peer.get('linked_expense_uuid'),
+                })
+        BankTransactionRepository.clear_transfer_link(tx['id'], None)
+
+    @staticmethod
     def withdraw_cash_to_hand(source_id: int, amount: float, tx_date: datetime, description: str = '', notes: str = ''):
         src = BankAccountRepository.get_by_id(source_id)
         if not src:

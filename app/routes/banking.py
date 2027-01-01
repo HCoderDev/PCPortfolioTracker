@@ -320,6 +320,9 @@ def account_detail(acc_id: int):
     exp_uuids = {e['uuid']: e for e in ExpenseEntryRepository.get_all() if e.get('uuid')}
     is_cash_acc = bool(acc.get('is_cash_in_hand') or acc.get('account_type') == 'Cash in Hand')
 
+    all_accs_with_archived = BankAccountRepository.get_all(include_archived=True)
+    acc_uuid_map = {a['uuid']: a for a in all_accs_with_archived if a.get('uuid')}
+
     filtered_txs = []
     for t in txs:
         if tx_type_filter != 'all' and t['transaction_type'] != tx_type_filter:
@@ -333,12 +336,16 @@ def account_detail(acc_id: int):
         t['expense_category_id'] = exp_e.get('expense_category_id') if exp_e else None
         t['expense_merchant'] = exp_e.get('merchant', '') if exp_e else ''
         t['is_type_locked'] = bool(
-            t.get('transfer_group_uuid')
-            or fi_e
+            fi_e
             or t.get('linked_fd_uuid')
             or t.get('linked_credit_card_tx_uuid')
             or t.get('transaction_type') in ('Opening Balance', 'FD Renewal')
         )
+        t['is_paired_transfer'] = bool(t.get('transfer_group_uuid'))
+        t['is_transfer_type'] = bool(t.get('transaction_type') in ('Bank Transfer Out', 'Bank Transfer In'))
+        cp_acc = acc_uuid_map.get(t.get('counterparty_account_uuid'))
+        t['counterparty_account_id'] = cp_acc['id'] if cp_acc else None
+        t['counterparty_account_title'] = cp_acc['display_title'] if cp_acc else ''
         t['is_valid_passive_badge'] = bool((not is_cash_acc) and t.get('transaction_type') in ('Interest Credit', 'FD Interest Payout'))
         t['is_salary_credit'] = BankingService.is_salary_credit(t)
         t['can_toggle_salary_status'] = BankingService.can_toggle_salary_status(t)
@@ -376,6 +383,7 @@ def account_detail(acc_id: int):
         card_rows=card_rows,
         exp_cats=exp_cats,
         all_active_accounts=all_active_accs,
+        all_accounts=all_accs_with_archived,
         bank_categories=bank_categories,
         credit_types=manual_bank_credit_types(is_cash_acc),
         debit_types=manual_bank_debit_types(is_cash_acc),
@@ -557,6 +565,9 @@ def ledger():
                 fd_int_by_tx[fi['linked_bank_tx_uuid']] = fi
     exp_uuids = {e['uuid']: e for e in ExpenseEntryRepository.get_all() if e.get('uuid')}
 
+    all_accs_with_archived = BankAccountRepository.get_all(include_archived=True)
+    acc_uuid_map = {a['uuid']: a for a in all_accs_with_archived if a.get('uuid')}
+
     filtered = []
     for t in txs:
         if acc_filter and str(t['account_id']) != acc_filter:
@@ -578,12 +589,16 @@ def ledger():
         t['expense_category_id'] = exp_e.get('expense_category_id') if exp_e else None
         t['expense_merchant'] = exp_e.get('merchant', '') if exp_e else ''
         t['is_type_locked'] = bool(
-            t.get('transfer_group_uuid')
-            or fi_e
+            fi_e
             or t.get('linked_fd_uuid')
             or t.get('linked_credit_card_tx_uuid')
             or t.get('transaction_type') in ('Opening Balance', 'FD Renewal')
         )
+        t['is_paired_transfer'] = bool(t.get('transfer_group_uuid'))
+        t['is_transfer_type'] = bool(t.get('transaction_type') in ('Bank Transfer Out', 'Bank Transfer In'))
+        cp_acc = acc_uuid_map.get(t.get('counterparty_account_uuid'))
+        t['counterparty_account_id'] = cp_acc['id'] if cp_acc else None
+        t['counterparty_account_title'] = cp_acc['display_title'] if cp_acc else ''
         t['is_salary_credit'] = BankingService.is_salary_credit(t)
         t['can_toggle_salary_status'] = BankingService.can_toggle_salary_status(t)
         filtered.append(t)
@@ -592,6 +607,7 @@ def ledger():
         'banking/ledger.html',
         transactions=filtered,
         accounts=accounts,
+        all_accounts=all_accs_with_archived,
         exp_cats=exp_cats,
         acc_filter=acc_filter,
         type_filter=type_filter,
@@ -607,11 +623,56 @@ def ledger():
     )
 
 
+@banking_bp.route('/banking/transactions/matching-peers', methods=['POST'])
+def transaction_matching_peers():
+    payload = request.get_json(silent=True) or {}
+    raw_cp_id = payload.get('counterparty_account_id')
+    raw_amt = payload.get('amount')
+    raw_date = (payload.get('transaction_date') or '').strip()
+    is_out = bool(payload.get('is_transfer_out'))
+    if not raw_cp_id:
+        return jsonify({'success': True, 'peers': []})
+    try:
+        cp_id = int(raw_cp_id)
+        amt = float(raw_amt or 0.0)
+        tx_dt = _parse_date(raw_date)
+    except Exception:
+        return jsonify({'success': True, 'peers': []})
+    peers = BankingService.matching_unlinked_peers(tx_dt, amt, is_out, cp_id)
+    return jsonify({'success': True, 'peers': peers})
+
+
 @banking_bp.route('/banking/transactions/<int:tx_id>/edit', methods=['POST'])
 def edit_bank_tx(tx_id: int):
     try:
+        tx_before = BankTransactionRepository.get_by_id(tx_id)
+        if not tx_before:
+            raise BankingValidationError("Transaction not found.")
+        pi_before = PassiveIncomeEntryRepository.find_by_bank_tx(tx_before['uuid'])
+        is_locked = bool(
+            (pi_before and pi_before.get('linked_fd_interest_uuid'))
+            or tx_before.get('linked_fd_uuid')
+            or tx_before.get('linked_credit_card_tx_uuid')
+            or tx_before.get('transaction_type') in ('Opening Balance', 'FD Renewal')
+        )
         tds_raw = request.form.get('tds_amount', '').strip()
         exp_cat_raw = request.form.get('expense_category_id', '').strip()
+        is_transfer_mode = (not is_locked) and request.form.get('is_transfer_mode') in ('1', 'true', 'on')
+        is_transfer_out = request.form.get('is_transfer_out', '1') in ('1', 'true', 'Bank Transfer Out')
+        cp_acc_raw = (request.form.get('counterparty_account_id') or '').strip()
+        peer_tx_raw = (request.form.get('existing_peer_tx_id') or '').strip()
+        delete_peer_flag = request.form.get('delete_peer_when_unlinking', '1') in ('1', 'true', 'on')
+
+        tx_type_arg = request.form.get('transaction_type') or None
+        entry_side_arg = request.form.get('entry_side') or None
+        tds_arg = float(tds_raw) if tds_raw else None
+        link_exp_arg = bool(request.form.get('link_as_expense'))
+        if is_transfer_mode:
+            tx_type_arg = 'Bank Transfer Out' if is_transfer_out else 'Bank Transfer In'
+            entry_side_arg = 'Debit' if is_transfer_out else 'Credit'
+            tds_arg = None
+            link_exp_arg = False
+
         BankingService.update_bank_transaction(
             tx_id=tx_id,
             amount=float(request.form.get('amount') or 0.0),
@@ -619,13 +680,27 @@ def edit_bank_tx(tx_id: int):
             description=request.form.get('description', '').strip(),
             notes=request.form.get('notes', '').strip(),
             reference_number=request.form.get('reference_number', '').strip(),
-            transaction_type=request.form.get('transaction_type') or None,
-            entry_side=request.form.get('entry_side') or None,
-            tds_amount=float(tds_raw) if tds_raw else None,
-            link_as_expense=bool(request.form.get('link_as_expense')),
+            transaction_type=None if is_locked else tx_type_arg,
+            entry_side=None if is_locked else entry_side_arg,
+            tds_amount=tds_arg,
+            link_as_expense=link_exp_arg,
             expense_category_id=int(exp_cat_raw) if exp_cat_raw else None,
             merchant=request.form.get('merchant', '').strip(),
         )
+
+        if not is_locked:
+            if is_transfer_mode and cp_acc_raw:
+                BankingService.apply_transfer_linkage(
+                    tx_id=tx_id,
+                    counterparty_acc_id=int(cp_acc_raw),
+                    is_transfer_out=is_transfer_out,
+                    existing_unlinked_peer_id=int(peer_tx_raw) if (peer_tx_raw and not tx_before.get('transfer_group_uuid')) else None,
+                )
+            elif tx_before.get('transfer_group_uuid'):
+                BankingService.unlink_transfer_relationship(
+                    tx_id=tx_id,
+                    delete_counterparty_entry=delete_peer_flag,
+                )
         flash("Transaction updated and linked records synced.", "success")
     except Exception as e:
         flash(f"Update failed: {e}", "danger")

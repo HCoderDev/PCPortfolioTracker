@@ -445,7 +445,7 @@ function renderReviewTable() {
         }
 
         const transferBtn = OTHER_ACCOUNTS.length
-            ? `<button type="button" onclick="openEditParsedRow(${i}, true)" class="px-2 py-1 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 font-semibold mr-1" title="Mark as Inter-Bank Transfer">Transfer</button>`
+            ? `<button type="button" onclick="openEditParsedRow(${i}, true)" class="px-2 py-1 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 font-semibold mr-1 whitespace-nowrap" title="Mark as Inter-Bank Transfer">Transfer</button>`
             : '';
 
         return `<tr class="${r.is_selected ? '' : 'opacity-55'} hover:bg-slate-900/60">

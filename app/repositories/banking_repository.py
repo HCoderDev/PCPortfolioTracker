@@ -454,6 +454,43 @@ class BankTransactionRepository:
         db.commit()
 
     @staticmethod
+    def update_transfer_peer(
+        tx_id: int,
+        account_id: int,
+        amount: float,
+        tx_date,
+        tx_type: str,
+        entry_side: str,
+        counterparty_acc_uuid: str,
+        description: str,
+        notes: str,
+        reference_number: str,
+        audit_log: str,
+    ):
+        db = get_db()
+        db.execute("""
+            UPDATE ZBANKTRANSACTION SET
+                ZACCOUNT = ?, ZAMOUNT = ?, ZTRANSACTIONDATE = ?,
+                ZTRANSACTIONTYPERAW = ?, ZENTRYSIDERAW = ?,
+                ZCOUNTERPARTYACCOUNTID = ?,
+                ZTXDESCRIPTION = ?, ZNOTES = ?, ZREFERENCENUMBER = ?, ZAUDITLOG = ?
+            WHERE Z_PK = ?;
+        """, (
+            account_id,
+            round(float(amount or 0.0), 2),
+            _ts(tx_date),
+            tx_type,
+            entry_side,
+            uuid_to_bytes(counterparty_acc_uuid) if counterparty_acc_uuid else None,
+            description or '',
+            notes or '',
+            reference_number or '',
+            audit_log or '',
+            tx_id,
+        ))
+        db.commit()
+
+    @staticmethod
     def delete(tx_id: int):
         db = get_db()
         db.execute("DELETE FROM ZBANKTRANSACTION WHERE Z_PK = ?;", (tx_id,))

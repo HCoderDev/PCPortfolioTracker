@@ -834,6 +834,226 @@ class BankingService(private val store: SwiftDataSqliteStore) {
         }
     }
 
+    fun applyTransferLinkage(
+        txId: UUID,
+        counterparty: BankAccountEntity,
+        isTransferOut: Boolean,
+        existingUnlinkedPeer: BankTransactionEntity? = null
+    ) {
+        val state = store.state.value
+        val tx = state.bankTransactions.firstOrNull { it.id == txId }
+            ?: throw BankingException("Transaction could not be found.")
+        val currentAcc = tx.accountPk?.let { state.bankAccountsByPk[it] }
+            ?: throw BankingException("Missing bank account for this transaction.")
+        if (currentAcc.id == counterparty.id) {
+            throw BankingException("Source and destination bank accounts must be different.")
+        }
+
+        val currentTitle = state.displayTitleFor(currentAcc)
+        val counterpartyTitle = state.displayTitleFor(counterparty)
+        val newType = if (isTransferOut) BankTransactionType.BANK_TRANSFER_OUT else BankTransactionType.BANK_TRANSFER_IN
+        val newSide = if (isTransferOut) LedgerEntrySide.DEBIT else LedgerEntrySide.CREDIT
+        val peerType = if (isTransferOut) BankTransactionType.BANK_TRANSFER_IN else BankTransactionType.BANK_TRANSFER_OUT
+        val peerSide = if (isTransferOut) LedgerEntrySide.CREDIT else LedgerEntrySide.DEBIT
+
+        val descTrim = tx.txDescription.trim()
+        val isGenericDesc = descTrim.isEmpty() ||
+            descTrim.startsWith("Transfer to ") ||
+            descTrim.startsWith("Transfer from ") ||
+            BankTransactionType.values().any { it.rawValue.equals(descTrim, ignoreCase = true) }
+        val resolvedDesc = if (isGenericDesc) {
+            if (isTransferOut) "Transfer to $counterpartyTitle" else "Transfer from $counterpartyTitle"
+        } else {
+            tx.txDescription
+        }
+
+        store.inTransaction { db ->
+            val now = System.currentTimeMillis()
+            val stamp = Formatters.formatDateTimeAbbreviated(now)
+
+            store.updateRow(db, "ZBANKTRANSACTION", tx.pk, ContentValues().apply {
+                put("ZTRANSACTIONTYPERAW", newType.rawValue)
+                put("ZENTRYSIDERAW", newSide.rawValue)
+                putUuid("ZCOUNTERPARTYACCOUNTID", counterparty.id)
+                put("ZTXDESCRIPTION", resolvedDesc)
+                putNull("ZLINKEDEXPENSEID")
+            })
+            state.expenseEntries.filter { it.id == tx.linkedExpenseId || it.linkedBankTransactionId == tx.id }.forEach {
+                store.deleteRow(db, "ZEXPENSEENTRY", it.pk)
+            }
+
+            val existingGroupId = tx.transferGroupId
+            if (existingGroupId != null) {
+                val peers = state.bankTransactions.filter { it.transferGroupId == existingGroupId && it.id != tx.id }
+                val primaryPeer = peers.firstOrNull()
+                if (primaryPeer != null) {
+                    peers.drop(1).forEach { extra ->
+                        extra.accountPk?.let { accPk ->
+                            store.updateRow(db, "ZBANKACCOUNT", accPk, ContentValues().apply { putTimestamp("ZUPDATEDAT", now) })
+                        }
+                        store.deleteRow(db, "ZBANKTRANSACTION", extra.pk)
+                    }
+                    if (primaryPeer.accountPk != counterparty.pk) {
+                        primaryPeer.accountPk?.let { oldAccPk ->
+                            store.updateRow(db, "ZBANKACCOUNT", oldAccPk, ContentValues().apply { putTimestamp("ZUPDATEDAT", now) })
+                        }
+                    }
+                    val pDescTrim = primaryPeer.txDescription.trim()
+                    val pGeneric = pDescTrim.isEmpty() || pDescTrim.startsWith("Transfer to ") || pDescTrim.startsWith("Transfer from ")
+                    val resolvedPeerDesc = if (pGeneric) {
+                        if (isTransferOut) "Transfer from $currentTitle" else "Transfer to $currentTitle"
+                    } else {
+                        primaryPeer.txDescription
+                    }
+                    val newPeerLog = listOfNotNull(
+                        primaryPeer.auditLog?.trim()?.takeIf { it.isNotEmpty() },
+                        "Synced transfer update on $stamp"
+                    ).joinToString("\n")
+                    store.updateRow(db, "ZBANKTRANSACTION", primaryPeer.pk, ContentValues().apply {
+                        put("ZACCOUNT", counterparty.pk)
+                        put("ZTRANSACTIONTYPERAW", peerType.rawValue)
+                        put("ZENTRYSIDERAW", peerSide.rawValue)
+                        putDecimal("ZAMOUNT", tx.amount)
+                        putTimestamp("ZTRANSACTIONDATE", tx.transactionDateMillis)
+                        putUuid("ZCOUNTERPARTYACCOUNTID", currentAcc.id)
+                        put("ZREFERENCENUMBER", tx.referenceNumber)
+                        put("ZNOTES", tx.notes)
+                        put("ZTXDESCRIPTION", resolvedPeerDesc)
+                        put("ZAUDITLOG", newPeerLog)
+                    })
+                } else {
+                    store.insertRow(db, "BankTransaction", "ZBANKTRANSACTION", ContentValues().apply {
+                        putUuid("ZID", UUID.randomUUID())
+                        putTimestamp("ZTRANSACTIONDATE", tx.transactionDateMillis)
+                        put("ZTRANSACTIONTYPERAW", peerType.rawValue)
+                        put("ZENTRYSIDERAW", peerSide.rawValue)
+                        putDecimal("ZAMOUNT", tx.amount)
+                        put("ZACCOUNT", counterparty.pk)
+                        putUuid("ZCOUNTERPARTYACCOUNTID", currentAcc.id)
+                        putUuid("ZTRANSFERGROUPID", existingGroupId)
+                        put("ZREFERENCENUMBER", tx.referenceNumber)
+                        put("ZTXDESCRIPTION", if (isTransferOut) "Transfer from $currentTitle" else "Transfer to $currentTitle")
+                        put("ZNOTES", tx.notes)
+                        put("ZAUDITLOG", "Created on $stamp")
+                        putTimestamp("ZCREATEDAT", now)
+                    })
+                }
+            } else {
+                val groupId = UUID.randomUUID()
+                store.updateRow(db, "ZBANKTRANSACTION", tx.pk, ContentValues().apply {
+                    putUuid("ZTRANSFERGROUPID", groupId)
+                })
+                if (existingUnlinkedPeer != null &&
+                    existingUnlinkedPeer.transferGroupId == null &&
+                    existingUnlinkedPeer.accountPk == counterparty.pk &&
+                    existingUnlinkedPeer.id != tx.id
+                ) {
+                    val newPeerLog = listOfNotNull(
+                        existingUnlinkedPeer.auditLog?.trim()?.takeIf { it.isNotEmpty() },
+                        "Paired as transfer on $stamp"
+                    ).joinToString("\n")
+                    store.updateRow(db, "ZBANKTRANSACTION", existingUnlinkedPeer.pk, ContentValues().apply {
+                        putUuid("ZTRANSFERGROUPID", groupId)
+                        putUuid("ZCOUNTERPARTYACCOUNTID", currentAcc.id)
+                        put("ZTRANSACTIONTYPERAW", peerType.rawValue)
+                        put("ZENTRYSIDERAW", peerSide.rawValue)
+                        putDecimal("ZAMOUNT", tx.amount)
+                        putTimestamp("ZTRANSACTIONDATE", tx.transactionDateMillis)
+                        if (existingUnlinkedPeer.referenceNumber.isNullOrBlank() && !tx.referenceNumber.isNullOrBlank()) {
+                            put("ZREFERENCENUMBER", tx.referenceNumber)
+                        }
+                        put("ZAUDITLOG", newPeerLog)
+                    })
+                } else {
+                    store.insertRow(db, "BankTransaction", "ZBANKTRANSACTION", ContentValues().apply {
+                        putUuid("ZID", UUID.randomUUID())
+                        putTimestamp("ZTRANSACTIONDATE", tx.transactionDateMillis)
+                        put("ZTRANSACTIONTYPERAW", peerType.rawValue)
+                        put("ZENTRYSIDERAW", peerSide.rawValue)
+                        putDecimal("ZAMOUNT", tx.amount)
+                        put("ZACCOUNT", counterparty.pk)
+                        putUuid("ZCOUNTERPARTYACCOUNTID", currentAcc.id)
+                        putUuid("ZTRANSFERGROUPID", groupId)
+                        put("ZREFERENCENUMBER", tx.referenceNumber)
+                        put("ZTXDESCRIPTION", if (isTransferOut) "Transfer from $currentTitle" else "Transfer to $currentTitle")
+                        put("ZNOTES", tx.notes)
+                        put("ZAUDITLOG", "Created on $stamp")
+                        putTimestamp("ZCREATEDAT", now)
+                    })
+                }
+            }
+
+            store.updateRow(db, "ZBANKACCOUNT", currentAcc.pk, ContentValues().apply { putTimestamp("ZUPDATEDAT", now) })
+            store.updateRow(db, "ZBANKACCOUNT", counterparty.pk, ContentValues().apply { putTimestamp("ZUPDATEDAT", now) })
+        }
+    }
+
+    fun unlinkTransferRelationship(
+        txId: UUID,
+        deleteCounterpartyEntry: Boolean
+    ) {
+        val state = store.state.value
+        val tx = state.bankTransactions.firstOrNull { it.id == txId } ?: return
+        val groupId = tx.transferGroupId ?: return
+        store.inTransaction { db ->
+            val now = System.currentTimeMillis()
+            val stamp = Formatters.formatDateTimeAbbreviated(now)
+            state.bankTransactions.filter { it.transferGroupId == groupId && it.id != tx.id }.forEach { peer ->
+                if (deleteCounterpartyEntry) {
+                    peer.accountPk?.let { store.updateRow(db, "ZBANKACCOUNT", it, ContentValues().apply { putTimestamp("ZUPDATEDAT", now) }) }
+                    store.deleteRow(db, "ZBANKTRANSACTION", peer.pk)
+                } else {
+                    val updatedPeerType = if (peer.transactionType.isTransfer) {
+                        if (peer.entrySide == LedgerEntrySide.CREDIT) BankTransactionType.DEPOSIT else BankTransactionType.WITHDRAWAL
+                    } else {
+                        peer.transactionType
+                    }
+                    val newPeerLog = listOfNotNull(
+                        peer.auditLog?.trim()?.takeIf { it.isNotEmpty() },
+                        "Unlinked from transfer on $stamp"
+                    ).joinToString("\n")
+                    store.updateRow(db, "ZBANKTRANSACTION", peer.pk, ContentValues().apply {
+                        putNull("ZTRANSFERGROUPID")
+                        putNull("ZCOUNTERPARTYACCOUNTID")
+                        put("ZTRANSACTIONTYPERAW", updatedPeerType.rawValue)
+                        put("ZAUDITLOG", newPeerLog)
+                    })
+                    peer.accountPk?.let { store.updateRow(db, "ZBANKACCOUNT", it, ContentValues().apply { putTimestamp("ZUPDATEDAT", now) }) }
+                }
+            }
+            store.updateRow(db, "ZBANKTRANSACTION", tx.pk, ContentValues().apply {
+                putNull("ZTRANSFERGROUPID")
+                putNull("ZCOUNTERPARTYACCOUNTID")
+            })
+            tx.accountPk?.let { store.updateRow(db, "ZBANKACCOUNT", it, ContentValues().apply { putTimestamp("ZUPDATEDAT", now) }) }
+        }
+    }
+
+    companion object {
+        fun matchingUnlinkedPeers(
+            forDateMillis: Long,
+            amount: BigDecimal,
+            isTransferOut: Boolean,
+            counterpartyTransactions: List<BankTransactionEntity>
+        ): List<BankTransactionEntity> {
+            if (amount <= BigDecimal.ZERO) return emptyList()
+            val expectedPeerSide = if (isTransferOut) LedgerEntrySide.CREDIT else LedgerEntrySide.DEBIT
+            val tolerance = BigDecimal("0.50")
+            return counterpartyTransactions
+                .filter { candidate ->
+                    candidate.transferGroupId == null &&
+                        candidate.entrySide == expectedPeerSide &&
+                        candidate.amount.subtract(amount).abs() <= tolerance &&
+                        kotlin.math.abs(Formatters.calendarDaysBetween(candidate.transactionDateMillis, forDateMillis)) <= 3
+                }
+                .sortedWith(
+                    compareBy<BankTransactionEntity> {
+                        kotlin.math.abs(Formatters.calendarDaysBetween(it.transactionDateMillis, forDateMillis))
+                    }.thenByDescending { it.createdAtMillis }
+                )
+        }
+    }
+
     fun ensureDefaultCashInHandAccount(categoryPk: Long? = null): BankAccountEntity {
         val state = store.state.value
         if (categoryPk != null) {

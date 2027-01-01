@@ -629,21 +629,12 @@ Date,Type,Direction,Amount,TDS,Description,Reference,Notes
         val rowDate = row.dateMillis ?: return emptyList()
         val isOut = row.transactionType == BankTransactionType.BANK_TRANSFER_OUT ||
             (row.transactionType != BankTransactionType.BANK_TRANSFER_IN && row.entrySide == LedgerEntrySide.DEBIT)
-        val expectedSide = if (isOut) LedgerEntrySide.CREDIT else LedgerEntrySide.DEBIT
-        val tolerance = BigDecimal("0.50")
-
-        return counterpartyTransactions
-            .filter { tx ->
-                tx.transferGroupId == null &&
-                    tx.entrySide == expectedSide &&
-                    tx.amount.subtract(amt).abs() <= tolerance &&
-                    abs(Formatters.calendarDaysBetween(tx.transactionDateMillis, rowDate)) <= 3
-            }
-            .sortedWith(
-                compareBy<BankTransactionEntity> {
-                    abs(Formatters.calendarDaysBetween(it.transactionDateMillis, rowDate))
-                }.thenByDescending { it.createdAtMillis }
-            )
+        return BankingService.matchingUnlinkedPeers(
+            forDateMillis = rowDate,
+            amount = amt,
+            isTransferOut = isOut,
+            counterpartyTransactions = counterpartyTransactions
+        )
     }
 }
 

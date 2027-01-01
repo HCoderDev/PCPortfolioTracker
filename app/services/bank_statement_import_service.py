@@ -594,42 +594,7 @@ def find_matching_unlinked_counterparty_txs(row: dict, counterparty_acc_id: int)
     tx_type = (row.get('transaction_type') or '').strip()
     side = (row.get('entry_side') or '').strip()
     is_out = (tx_type == 'Bank Transfer Out') or (tx_type != 'Bank Transfer In' and side == 'Debit')
-    expected_side = 'Credit' if is_out else 'Debit'
-
-    txs = BankTransactionRepository.get_by_account(int(counterparty_acc_id))
-    candidates = []
-    for t in txs:
-        if t.get('transfer_group_uuid'):
-            continue
-        if t.get('entry_side') != expected_side:
-            continue
-        if abs(float(t.get('amount') or 0.0) - amt) > 0.50:
-            continue
-        tx_dt = t.get('transaction_date')
-        if not tx_dt:
-            continue
-        day_diff = abs((tx_dt.date() - row_dt.date()).days)
-        if day_diff > 3:
-            continue
-        created_ts = t['created_at'].timestamp() if t.get('created_at') else 0.0
-        candidates.append((day_diff, -created_ts, t))
-
-    candidates.sort(key=lambda item: (item[0], item[1]))
-    results = []
-    for day_diff, _, t in candidates:
-        tx_dt = t['transaction_date']
-        results.append({
-            'id': t['id'],
-            'date_display': tx_dt.strftime('%d %b %Y'),
-            'date_iso': tx_dt.strftime('%Y-%m-%d'),
-            'description': t.get('description') or t.get('transaction_type') or '',
-            'amount': round(float(t.get('amount') or 0.0), 2),
-            'entry_side': t.get('entry_side') or '',
-            'transaction_type': t.get('transaction_type') or '',
-            'reference_number': t.get('reference_number') or '',
-            'day_diff': day_diff,
-        })
-    return results
+    return BankingService.matching_unlinked_peers(row_dt, amt, is_out, int(counterparty_acc_id))
 
 
 def execute_statement_import(account_id: int, selected_rows: list) -> dict:
