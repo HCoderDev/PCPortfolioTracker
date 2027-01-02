@@ -89,6 +89,7 @@ private object Routes {
     const val REBALANCER = "rebalancer"
     const val TAX_PLANNER = "taxPlanner"
     const val FI_TRACKER = "fiTracker"
+    const val APP_IDEAS = "appIdeas"
     const val BROKERS = "brokers"
     const val CURRENCIES = "currencies"
     const val MORE_TOOLS = "moreTools"
@@ -127,6 +128,7 @@ private fun NavigationItem.toRoute(): String = when (this) {
     NavigationItem.REBALANCER -> Routes.REBALANCER
     NavigationItem.TAX_PLANNER -> Routes.TAX_PLANNER
     NavigationItem.FI_TRACKER -> Routes.FI_TRACKER
+    NavigationItem.APP_IDEAS -> Routes.APP_IDEAS
     NavigationItem.BROKERS -> Routes.BROKERS
     NavigationItem.CURRENCIES -> Routes.CURRENCIES
 }
@@ -199,6 +201,7 @@ private fun MainPortfolioScaffold(
             currentRoute.startsWith(Routes.REBALANCER) -> NavigationItem.REBALANCER
             currentRoute.startsWith(Routes.TAX_PLANNER) -> NavigationItem.TAX_PLANNER
             currentRoute.startsWith(Routes.FI_TRACKER) -> NavigationItem.FI_TRACKER
+            currentRoute.startsWith(Routes.APP_IDEAS) -> NavigationItem.APP_IDEAS
             currentRoute.startsWith(Routes.BROKERS) -> NavigationItem.BROKERS
             currentRoute.startsWith(Routes.CURRENCIES) -> NavigationItem.CURRENCIES
             else -> NavigationItem.DASHBOARD
@@ -208,7 +211,7 @@ private fun MainPortfolioScaffold(
     val topLevelRoutes = setOf(
         Routes.DASHBOARD, Routes.BANKING, Routes.EXPENSES, Routes.ASSETS, Routes.CATEGORIES,
         Routes.FLOWS, Routes.BUY_DECISION_HELPER, Routes.PASSIVE_INCOME, Routes.REMINDERS,
-        Routes.REBALANCER, Routes.TAX_PLANNER, Routes.FI_TRACKER, Routes.BROKERS, Routes.CURRENCIES
+        Routes.REBALANCER, Routes.TAX_PLANNER, Routes.FI_TRACKER, Routes.APP_IDEAS, Routes.BROKERS, Routes.CURRENCIES
     )
     val isDetailScreen = currentRoute !in topLevelRoutes && !currentRoute.startsWith("importWizard")
 
@@ -555,6 +558,7 @@ private fun MainPortfolioScaffold(
                             vm.saveFISettings(goal, birth, sip, ret, inf)
                         }
                     }
+                    composable(Routes.APP_IDEAS) { AppIdeasScreen(state, vm.portfolioService) }
                     composable(Routes.BROKERS) { BrokerListScreen(state, vm.portfolioService) }
                     composable(Routes.CURRENCIES) { CurrencyListScreen(state, vm.portfolioService) }
                     composable(Routes.MORE_TOOLS) {
@@ -570,6 +574,7 @@ private fun MainPortfolioScaffold(
                                 MoreToolRoute.SNAPSHOTS -> navController.navigate(Routes.SNAPSHOTS)
                                 MoreToolRoute.EXPORT_CSV -> navController.navigate(Routes.EXPORT_CSV)
                                 MoreToolRoute.ALL_NOTES -> navController.navigate(Routes.ALL_NOTES)
+                                MoreToolRoute.APP_IDEAS -> navController.navigate(Routes.APP_IDEAS)
                                 MoreToolRoute.REMINDERS -> navController.navigate(Routes.REMINDERS)
                                 MoreToolRoute.CMP_DIAGNOSTICS -> navController.navigate(Routes.CMP_DIAGNOSTICS)
                                 MoreToolRoute.FLOWS -> navController.navigate(Routes.FLOWS)

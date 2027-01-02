@@ -52,6 +52,7 @@ enum class NavigationItem(val title: String, val icon: ImageVector) {
     REBALANCER("Rebalancer", Icons.Default.Balance),
     TAX_PLANNER("Tax Liability Planner", Icons.Default.Percent),
     FI_TRACKER("Time to FI", Icons.Default.LocalFireDepartment),
+    APP_IDEAS("App Ideas", Icons.Default.Lightbulb),
     BROKERS("Brokers", Icons.Default.Business),
     CURRENCIES("Currencies", Icons.Default.AttachMoney)
 }
@@ -406,6 +407,7 @@ fun SidebarDrawerContent(
             DrawerNavItem(NavigationItem.IMPORT_WIZARD, selectedItem == NavigationItem.IMPORT_WIZARD) { onSelectItem(NavigationItem.IMPORT_WIZARD) }
             DrawerNavItem(NavigationItem.REBALANCER, selectedItem == NavigationItem.REBALANCER) { onSelectItem(NavigationItem.REBALANCER) }
             DrawerNavItem(NavigationItem.TAX_PLANNER, selectedItem == NavigationItem.TAX_PLANNER) { onSelectItem(NavigationItem.TAX_PLANNER) }
+            DrawerNavItem(NavigationItem.APP_IDEAS, selectedItem == NavigationItem.APP_IDEAS) { onSelectItem(NavigationItem.APP_IDEAS) }
 
             DrawerSectionHeader("SETTINGS")
             DrawerNavItem(NavigationItem.BROKERS, selectedItem == NavigationItem.BROKERS) { onSelectItem(NavigationItem.BROKERS) }

@@ -125,8 +125,8 @@ class PortfolioAndDbTests {
     }
 
     @Test
-    fun schemaCoversAll27SwiftDataEntities() {
-        assertEquals(27, SwiftDataSchema.entities.size)
+    fun schemaCoversAll28SwiftDataEntities() {
+        assertEquals(28, SwiftDataSchema.entities.size)
         val names = SwiftDataSchema.entities.map { it.entityName }.toSet()
         assertTrue(names.contains("User"))
         assertTrue(names.contains("Asset"))
@@ -135,7 +135,8 @@ class PortfolioAndDbTests {
         assertTrue(names.contains("FixedDeposit"))
         assertTrue(names.contains("CreditCard"))
         assertTrue(names.contains("ExpenseEntry"))
-        assertEquals(27, SwiftDataSchema.entities.map { it.entId }.distinct().size)
+        assertTrue(names.contains("AppIdeaNote"))
+        assertEquals(28, SwiftDataSchema.entities.map { it.entId }.distinct().size)
     }
 
     @Test
@@ -497,5 +498,144 @@ class PortfolioAndDbTests {
         assertEquals(2, candidates.size)
         assertEquals(102L, candidates[0].pk)
         assertEquals(101L, candidates[1].pk)
+    }
+
+    @Test
+    fun fdDuplicateDetectionAndTransferInferenceAndBalanceHistory() {
+        val dStmt = dateAt(2026, 12, 5)
+        val dFd = dateAt(2026, 12, 6)
+        val canara = BankAccountEntity(
+            pk = 1L,
+            id = UUID.randomUUID(),
+            bankNameSnapshot = "Canara",
+            nickname = "Savings",
+            openingBalance = BigDecimal("100000.00"),
+            openingBalanceDateMillis = dStmt
+        )
+        val axis = BankAccountEntity(
+            pk = 2L,
+            id = UUID.randomUUID(),
+            bankNameSnapshot = "Axis",
+            nickname = "Salary",
+            openingBalance = BigDecimal("100000.00"),
+            openingBalanceDateMillis = dStmt
+        )
+        val sbi = BankAccountEntity(
+            pk = 3L,
+            id = UUID.randomUUID(),
+            bankNameSnapshot = "SBI",
+            nickname = "Shopping",
+            openingBalance = BigDecimal.ZERO,
+            openingBalanceDateMillis = dFd
+        )
+
+        val stmtDebit = BankTransactionEntity(
+            pk = 10L,
+            transactionDateMillis = dStmt,
+            transactionTypeRaw = BankTransactionType.INVESTMENT_OUTFLOW.rawValue,
+            entrySideRaw = LedgerEntrySide.DEBIT.rawValue,
+            amount = BigDecimal("25000.00"),
+            accountPk = canara.pk,
+            txDescription = "Initial payment into fixed deposit"
+        )
+        val fdMatches = BankingService.matchingUnlinkedFDCreationDebits(
+            accountTransactions = listOf(stmtDebit),
+            amount = BigDecimal("25000.00"),
+            aroundDateMillis = dFd
+        )
+        assertEquals(1, fdMatches.size)
+
+        // Reverse order: FD Creation debit exists -> statement row detected as shifted duplicate
+        val fdCreateTx = BankTransactionEntity(
+            pk = 11L,
+            transactionDateMillis = dFd,
+            transactionTypeRaw = BankTransactionType.FD_CREATION.rawValue,
+            entrySideRaw = LedgerEntrySide.DEBIT.rawValue,
+            amount = BigDecimal("10000.00"),
+            accountPk = canara.pk,
+            txDescription = "Created Fixed Deposit (FD): Canara FD #2"
+        )
+        val fdImportRow = ParsedBankImportRow(
+            rowIndex = 2,
+            rawData = emptyList(),
+            dateMillis = dStmt,
+            transactionType = BankTransactionType.INVESTMENT_OUTFLOW,
+            entrySide = LedgerEntrySide.DEBIT,
+            amount = BigDecimal("10000.00"),
+            descriptionText = "TD INITIAL PAYIN fixed deposit"
+        )
+        val fdDupChecked = BankStatementImportEngine.detectDuplicates(listOf(fdImportRow), listOf(fdCreateTx))
+        assertTrue(fdDupChecked.first().duplicateStatus.isDuplicate)
+
+        // Counterparty inference matches Axis and excludes unknown external IPPB
+        val inferredAxis = BankStatementImportEngine.inferCounterpartyAccount(
+            description = "Transfer from own Axis Bank account",
+            currentAccountId = canara.id,
+            otherAccounts = listOf(axis, canara, sbi)
+        )
+        val inferredExt = BankStatementImportEngine.inferCounterpartyAccount(
+            description = "Transfer from Hewitt (India Post Payments Bank)",
+            currentAccountId = canara.id,
+            otherAccounts = listOf(axis, canara, sbi)
+        )
+        assertEquals(axis.id, inferredAxis?.id)
+        assertNull(inferredExt)
+
+        // Shifted transfer duplicate across differing SBI descriptions
+        val sbiTransferOut = BankTransactionEntity(
+            pk = 12L,
+            transactionDateMillis = dateAt(2026, 12, 27),
+            transactionTypeRaw = BankTransactionType.BANK_TRANSFER_OUT.rawValue,
+            entrySideRaw = LedgerEntrySide.DEBIT.rawValue,
+            amount = BigDecimal("6500.00"),
+            accountPk = canara.pk,
+            txDescription = "Transfer to SBI – Shopping"
+        )
+        val sbiCsvRow = ParsedBankImportRow(
+            rowIndex = 2,
+            rawData = emptyList(),
+            dateMillis = dateAt(2026, 12, 26),
+            transactionType = BankTransactionType.BANK_TRANSFER_OUT,
+            entrySide = LedgerEntrySide.DEBIT,
+            amount = BigDecimal("6500.00"),
+            descriptionText = "Transfer to own SBI account"
+        )
+        val transferDupChecked = BankStatementImportEngine.detectDuplicates(listOf(sbiCsvRow), listOf(sbiTransferOut))
+        assertTrue(transferDupChecked.first().duplicateStatus.isDuplicate)
+
+        // Monotonic daily balance history series with backdated & same-day entries
+        val hist = BankingCalculator.balanceHistory(
+            sbi,
+            listOf(
+                BankTransactionEntity(
+                    pk = 21L,
+                    transactionDateMillis = dateAt(2026, 11, 30) + 16 * 3600_000L,
+                    transactionTypeRaw = BankTransactionType.ADJUSTMENT.rawValue,
+                    entrySideRaw = LedgerEntrySide.CREDIT.rawValue,
+                    amount = BigDecimal("5000.00"),
+                    accountPk = sbi.pk
+                ),
+                BankTransactionEntity(
+                    pk = 22L,
+                    transactionDateMillis = dateAt(2026, 12, 12),
+                    transactionTypeRaw = BankTransactionType.UPI_TRANSFER.rawValue,
+                    entrySideRaw = LedgerEntrySide.DEBIT.rawValue,
+                    amount = BigDecimal("20000.00"),
+                    accountPk = sbi.pk
+                ),
+                BankTransactionEntity(
+                    pk = 23L,
+                    transactionDateMillis = dateAt(2026, 12, 12) + 7 * 3600_000L,
+                    transactionTypeRaw = BankTransactionType.BANK_TRANSFER_IN.rawValue,
+                    entrySideRaw = LedgerEntrySide.CREDIT.rawValue,
+                    amount = BigDecimal("25000.00"),
+                    accountPk = sbi.pk
+                )
+            )
+        )
+        assertEquals(2, hist.size)
+        assertTrue(hist[0].first < hist[1].first)
+        assertEquals(0, hist[0].second.compareTo(BigDecimal("5000.00")))
+        assertEquals(0, hist[1].second.compareTo(BigDecimal("10000.00")))
     }
 }

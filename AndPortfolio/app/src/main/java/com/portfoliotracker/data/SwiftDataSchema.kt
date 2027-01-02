@@ -612,6 +612,30 @@ object SwiftDataSchema {
                 "ZLINKEDBANKACCOUNTID" to "BLOB", "ZLINKEDBANKTRANSACTIONID" to "BLOB", "ZLINKEDEXPENSEID" to "BLOB"
             ),
             indexSqls = listOf("CREATE INDEX IF NOT EXISTS ZCREDITCARDTRANSACTION_ZCREDITCARD_INDEX ON ZCREDITCARDTRANSACTION (ZCREDITCARD)")
+        ),
+        EntitySpec(
+            entId = 28,
+            entityName = "AppIdeaNote",
+            tableName = "ZAPPIDEANOTE",
+            createSql = """
+                CREATE TABLE IF NOT EXISTS ZAPPIDEANOTE (
+                    Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, Z_OPT INTEGER,
+                    ZISPINNED INTEGER,
+                    ZCREATEDAT TIMESTAMP, ZIMPLEMENTEDAT TIMESTAMP, ZUPDATEDAT TIMESTAMP,
+                    ZAREA VARCHAR, ZDETAILS VARCHAR, ZPRIORITYRAW VARCHAR, ZSTATUSRAW VARCHAR, ZTITLE VARCHAR,
+                    ZID BLOB
+                )
+            """.trimIndent(),
+            requiredColumns = listOf(
+                "ZISPINNED" to "INTEGER",
+                "ZCREATEDAT" to "TIMESTAMP", "ZIMPLEMENTEDAT" to "TIMESTAMP", "ZUPDATEDAT" to "TIMESTAMP",
+                "ZAREA" to "VARCHAR", "ZDETAILS" to "VARCHAR", "ZPRIORITYRAW" to "VARCHAR",
+                "ZSTATUSRAW" to "VARCHAR", "ZTITLE" to "VARCHAR", "ZID" to "BLOB"
+            ),
+            indexSqls = listOf(
+                "CREATE INDEX IF NOT EXISTS ZAPPIDEANOTE_ZUPDATEDAT_INDEX ON ZAPPIDEANOTE (ZUPDATEDAT)",
+                "CREATE INDEX IF NOT EXISTS ZAPPIDEANOTE_ZSTATUSRAW_INDEX ON ZAPPIDEANOTE (ZSTATUSRAW)"
+            )
         )
     )
 

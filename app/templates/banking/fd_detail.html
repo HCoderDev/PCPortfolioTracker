@@ -74,8 +74,26 @@
         </div>
     </div>
 
+    <!-- Duplicate Bank Deduction Warning -->
+    {% if linked_fd_creation_txs and matching_statement_debits %}
+    {% set dup_match = matching_statement_debits[0] %}
+    <div class="apple-card p-5 border border-amber-500/40 bg-amber-950/20 space-y-3">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="space-y-1">
+                <p class="text-sm font-bold text-amber-300"><i class="fa-solid fa-triangle-exclamation mr-1.5"></i>Duplicate Bank Balance Deduction Detected</p>
+                <p class="text-xs text-slate-300">Your linked bank account already has an unlinked debit matching this deposit ({{ dup_match.date_display }} · {{ dup_match.description }} · ₹{{ "{:,.2f}".format(dup_match.amount) }}), in addition to the auto-created FD Creation debit.</p>
+            </div>
+            <form method="POST" action="{{ url_for('banking.remove_fd_duplicate_debit', fd_id=fd.id) }}" onsubmit="return confirm('Remove the auto-generated FD Creation debit and recalculate bank balance?')">
+                <button type="submit" class="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold whitespace-nowrap">
+                    <i class="fa-solid fa-rotate-left mr-1"></i> Remove Duplicate FD Creation Debit (+₹{{ "{:,.2f}".format(dup_match.amount) }})
+                </button>
+            </form>
+        </div>
+    </div>
+    {% endif %}
+
     <!-- Key Details Grid -->
-    <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+    <div class="grid grid-cols-2 lg:grid-cols-5 gap-4">
         <div class="apple-card p-4">
             <p class="text-[11px] text-slate-400 uppercase font-bold">Principal</p>
             <p class="text-lg font-bold text-white mt-1">₹{{ "{:,.2f}".format(fd.principal_amount) }}</p>
@@ -91,6 +109,16 @@
         <div class="apple-card p-4">
             <p class="text-[11px] text-slate-400 uppercase font-bold">TDS Deducted Total</p>
             <p class="text-lg font-bold text-amber-400 mt-1">₹{{ "{:,.2f}".format(fd.tds_deducted_total) }}</p>
+        </div>
+        <div class="apple-card p-4">
+            <p class="text-[11px] text-slate-400 uppercase font-bold">Bank Creation Debit</p>
+            {% if linked_fd_creation_txs %}
+            <form method="POST" action="{{ url_for('banking.remove_fd_duplicate_debit', fd_id=fd.id) }}" onsubmit="return confirm('Remove auto-generated FD Creation debit from bank account?')" class="mt-1">
+                <button type="submit" class="text-xs font-bold text-rose-400 hover:text-rose-300 underline">Remove Auto-Debit</button>
+            </form>
+            {% else %}
+            <p class="text-xs font-semibold text-slate-300 mt-1">Not deducted on FD creation (statement-backed)</p>
+            {% endif %}
         </div>
     </div>
 

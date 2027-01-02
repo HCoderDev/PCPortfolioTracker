@@ -1,0 +1,300 @@
+{% extends "base.html" %}
+
+{% block title %}App Ideas — iPortfolioTracker{% endblock %}
+{% block header_title %}App Ideas &amp; Feature Notes{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+
+    <!-- Header & Filters Card -->
+    <div class="apple-card rounded-2xl p-5 glass-panel space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+                <p class="text-[10px] font-bold uppercase tracking-[0.2em] text-indigo-400">App Build Backlog</p>
+                <h3 class="font-bold text-lg text-white mt-0.5">Feature Ideas &amp; Notes</h3>
+                <p class="text-xs text-slate-400 mt-0.5">Capture feature ideas, UI tweaks, and backlog items separately from investment thesis notes.</p>
+            </div>
+            <button type="button" onclick="openAddAppIdeaModal()" class="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold rounded-xl shadow-lg shadow-indigo-600/30 transition whitespace-nowrap">
+                <i class="fa-solid fa-plus mr-1.5"></i> New Idea
+            </button>
+        </div>
+
+        <div class="flex flex-col sm:flex-row gap-3">
+            <div class="relative flex-1">
+                <i class="fa-solid fa-magnifying-glass text-slate-500 text-xs absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+                <input type="text" id="ideaSearchInput" oninput="filterAppIdeas()" placeholder="Search ideas, details, or area..."
+                       class="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none focus:border-indigo-500">
+            </div>
+            <div>
+                <select id="ideaAreaFilter" onchange="filterAppIdeas()" class="w-full sm:w-48 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white font-semibold">
+                    <option value="">All Areas</option>
+                    {% for area in available_areas %}
+                    <option value="{{ area }}">{{ area }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+        </div>
+
+        <!-- Status Filter Chips -->
+        <div class="flex items-center gap-2 flex-wrap" id="ideaStatusChips">
+            <button type="button" data-status="" onclick="selectIdeaStatusFilter('')"
+                    class="idea-status-chip px-3 py-1.5 rounded-full text-xs font-semibold bg-indigo-600 text-white transition flex items-center gap-1.5">
+                <span>All</span>
+                <span class="px-1.5 py-0.2 rounded-full bg-white/20 text-[10px] font-bold">{{ ideas | length }}</span>
+            </button>
+            {% for st in statuses %}
+            <button type="button" data-status="{{ st }}" onclick="selectIdeaStatusFilter({{ st | tojson }})"
+                    class="idea-status-chip px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-900 border border-slate-800 text-slate-300 hover:bg-slate-800 transition flex items-center gap-1.5">
+                <span>{{ st }}</span>
+                <span class="px-1.5 py-0.2 rounded-full bg-slate-800 text-[10px] font-bold">{{ status_counts.get(st, 0) }}</span>
+            </button>
+            {% endfor %}
+        </div>
+    </div>
+
+    <!-- Copied Toast -->
+    <div id="ideaCopiedToast" class="hidden fixed top-5 right-5 z-50 px-4 py-2.5 rounded-full bg-slate-900 border border-emerald-500/40 text-emerald-300 text-xs font-bold shadow-xl flex items-center gap-2">
+        <i class="fa-solid fa-circle-check"></i>
+        <span>Idea Copied to Clipboard!</span>
+    </div>
+
+    <!-- Ideas List -->
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4" id="ideasGrid">
+        {% for idea in ideas %}
+        {% set status_cls = 'bg-indigo-500/15 text-indigo-400' if idea.status == 'Idea' else ('bg-amber-500/15 text-amber-400' if idea.status == 'Planned' else ('bg-sky-500/15 text-sky-400' if idea.status == 'In Progress' else 'bg-emerald-500/15 text-emerald-400')) %}
+        {% set prio_cls = 'bg-rose-500/15 text-rose-400' if idea.priority == 'High' else ('bg-amber-500/15 text-amber-400' if idea.priority == 'Medium' else 'bg-slate-800 text-slate-400') %}
+        <div class="idea-card apple-card rounded-2xl p-5 glass-panel flex flex-col justify-between space-y-3"
+             data-title="{{ idea.title | lower }}"
+             data-details="{{ idea.details | lower }}"
+             data-area="{{ idea.area }}"
+             data-status="{{ idea.status }}">
+            <div class="space-y-2.5">
+                <div class="flex items-start justify-between gap-2">
+                    <div class="flex items-center flex-wrap gap-1.5">
+                        {% if idea.is_pinned %}
+                        <span class="text-indigo-400 text-xs" title="Pinned"><i class="fa-solid fa-thumbtack"></i></span>
+                        {% endif %}
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold {{ status_cls }}">{{ idea.status }}</span>
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold {{ prio_cls }}">{{ idea.priority }}</span>
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-slate-800 text-slate-300">{{ idea.area }}</span>
+                    </div>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                        <form method="POST" action="{{ url_for('app_ideas.toggle_pin', idea_id=idea.id) }}" class="inline">
+                            <button type="submit" title="{{ 'Unpin' if idea.is_pinned else 'Pin to Top' }}"
+                                    class="p-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs {{ 'text-indigo-400' if idea.is_pinned else 'text-slate-400 hover:text-white' }}">
+                                <i class="fa-solid fa-thumbtack"></i>
+                            </button>
+                        </form>
+                        <button type="button"
+                                onclick='copyAppIdea({{ {"title": idea.title, "details": idea.details, "area": idea.area, "priority": idea.priority, "status": idea.status} | tojson | e }})'
+                                title="Copy Idea Text"
+                                class="p-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-slate-400 hover:text-white">
+                            <i class="fa-regular fa-copy"></i>
+                        </button>
+                        <button type="button"
+                                onclick='openEditAppIdeaModal({{ {"id": idea.id, "title": idea.title, "details": idea.details, "area": idea.area, "status": idea.status, "priority": idea.priority, "is_pinned": idea.is_pinned} | tojson | e }})'
+                                title="Edit Idea"
+                                class="p-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-indigo-400 hover:text-indigo-300">
+                            <i class="fa-solid fa-pen"></i>
+                        </button>
+                        <form method="POST" action="{{ url_for('app_ideas.delete_idea', idea_id=idea.id) }}" onsubmit="return confirm('Delete this idea note?')" class="inline">
+                            <button type="submit" title="Delete Idea" class="p-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-slate-400 hover:text-rose-400">
+                                <i class="fa-solid fa-trash"></i>
+                            </button>
+                        </form>
+                    </div>
+                </div>
+
+                <h4 class="font-bold text-base {{ 'line-through text-slate-400' if idea.status == 'Implemented' else 'text-white' }}">{{ idea.title }}</h4>
+                {% if idea.details %}
+                <p class="text-xs text-slate-300 whitespace-pre-line leading-relaxed">{{ idea.details }}</p>
+                {% endif %}
+            </div>
+
+            <div class="pt-3 border-t border-slate-800/80 flex items-center justify-between gap-2 text-[11px]">
+                <span class="text-slate-400 font-mono">
+                    Updated {{ idea.updated_at.strftime('%d-%m-%Y %H:%M') if idea.updated_at else '—' }}
+                </span>
+                <div class="flex items-center gap-2">
+                    <form method="POST" action="{{ url_for('app_ideas.set_status', idea_id=idea.id) }}" class="inline">
+                        <select name="status" onchange="this.form.submit()" class="px-2 py-1 rounded-lg bg-slate-950 border border-slate-800 text-[11px] text-slate-300 font-semibold">
+                            {% for st in statuses %}
+                            <option value="{{ st }}" {{ 'selected' if idea.status == st else '' }}>{{ st }}</option>
+                            {% endfor %}
+                        </select>
+                    </form>
+                    {% if idea.status != 'Implemented' %}
+                    <form method="POST" action="{{ url_for('app_ideas.set_status', idea_id=idea.id) }}" class="inline">
+                        <input type="hidden" name="status" value="Implemented">
+                        <button type="submit" class="px-2.5 py-1 rounded-lg bg-emerald-600/20 border border-emerald-500/30 text-emerald-400 hover:bg-emerald-600/30 font-bold">
+                            <i class="fa-solid fa-check mr-1"></i> Mark Done
+                        </button>
+                    </form>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+        {% else %}
+        <div class="col-span-2 apple-card rounded-2xl p-10 text-center text-slate-400 text-xs glass-panel space-y-2">
+            <i class="fa-solid fa-lightbulb text-2xl text-indigo-400"></i>
+            <p class="font-bold text-sm text-white">No App Ideas Yet</p>
+            <p>Jot down new features, UI improvements, or bug ideas you want to build in PortfolioTracker so nothing gets forgotten.</p>
+        </div>
+        {% endfor %}
+    </div>
+
+    <div id="ideasEmptyFilter" class="hidden apple-card rounded-2xl p-10 text-center text-slate-400 text-xs glass-panel space-y-2">
+        <i class="fa-solid fa-filter text-2xl text-indigo-400"></i>
+        <p class="font-bold text-sm text-white">No Matching Ideas</p>
+        <p>Try clearing your search or status filter.</p>
+    </div>
+
+</div>
+
+<!-- Add / Edit Idea Modal -->
+<div id="appIdeaModal" class="fixed inset-0 bg-slate-950/80 backdrop-blur-sm z-50 flex items-center justify-center hidden p-4">
+    <div class="apple-card bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-lg max-h-[92vh] overflow-y-auto p-6 shadow-2xl space-y-4">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+            <h3 id="ideaModalTitle" class="font-bold text-base text-white">New App Idea</h3>
+            <button type="button" onclick="document.getElementById('appIdeaModal').classList.add('hidden')" class="text-slate-400 hover:text-white">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
+        </div>
+        <form id="appIdeaForm" method="POST" action="{{ url_for('app_ideas.add_idea') }}" class="space-y-3 text-xs">
+            <div>
+                <label class="block font-semibold text-slate-300 mb-1">Idea Summary *</label>
+                <input type="text" name="title" id="idea_title" required placeholder="What do you want to build or fix?"
+                       class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+            </div>
+            <div>
+                <label class="block font-semibold text-slate-300 mb-1">Details / Notes</label>
+                <textarea name="details" id="idea_details" rows="4" placeholder="Details, user flow, edge cases, or prompt notes..."
+                          class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5"></textarea>
+            </div>
+            <div>
+                <label class="block font-semibold text-slate-300 mb-1">Module / Area</label>
+                <div class="flex flex-wrap gap-1.5 mb-2">
+                    {% for tag in suggested_areas %}
+                    <button type="button" onclick="pickIdeaAreaTag({{ tag | tojson }})"
+                            class="idea-area-tag px-2.5 py-1 rounded-full bg-slate-800 hover:bg-indigo-600 text-slate-300 hover:text-white font-semibold text-[11px] transition">
+                        {{ tag }}
+                    </button>
+                    {% endfor %}
+                </div>
+                <input type="text" name="area" id="idea_area" value="General" placeholder="Custom Area / Screen"
+                       class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">Priority</label>
+                    <select name="priority" id="idea_priority" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                        {% for p in priorities %}
+                        <option value="{{ p }}" {{ 'selected' if p == 'Medium' else '' }}>{{ p }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label class="block font-semibold text-slate-300 mb-1">Status</label>
+                    <select name="status" id="idea_status" class="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5">
+                        {% for st in statuses %}
+                        <option value="{{ st }}">{{ st }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+            </div>
+            <label class="flex items-center gap-2 text-slate-300 pt-1">
+                <input type="checkbox" name="is_pinned" id="idea_pinned" value="1" class="rounded">
+                <span>Pin Idea to Top</span>
+            </label>
+            <div class="pt-3 border-t border-slate-800 flex justify-end space-x-2">
+                <button type="button" onclick="document.getElementById('appIdeaModal').classList.add('hidden')" class="px-4 py-2 bg-slate-800 text-slate-300 rounded-xl font-semibold hover:bg-slate-700">Cancel</button>
+                <button type="submit" class="px-4 py-2 bg-indigo-600 text-white rounded-xl font-semibold hover:bg-indigo-500 shadow-md shadow-indigo-600/30">Save</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+let _activeIdeaStatus = '';
+
+function selectIdeaStatusFilter(status) {
+    _activeIdeaStatus = status;
+    document.querySelectorAll('.idea-status-chip').forEach(btn => {
+        const isSel = btn.getAttribute('data-status') === status;
+        btn.className = isSel
+            ? 'idea-status-chip px-3 py-1.5 rounded-full text-xs font-semibold bg-indigo-600 text-white transition flex items-center gap-1.5'
+            : 'idea-status-chip px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-900 border border-slate-800 text-slate-300 hover:bg-slate-800 transition flex items-center gap-1.5';
+    });
+    filterAppIdeas();
+}
+
+function filterAppIdeas() {
+    const q = (document.getElementById('ideaSearchInput')?.value || '').trim().toLowerCase();
+    const area = document.getElementById('ideaAreaFilter')?.value || '';
+    const cards = document.querySelectorAll('.idea-card');
+    let visibleCount = 0;
+
+    cards.forEach(card => {
+        const cTitle = card.getAttribute('data-title') || '';
+        const cDetails = card.getAttribute('data-details') || '';
+        const cArea = card.getAttribute('data-area') || '';
+        const cStatus = card.getAttribute('data-status') || '';
+
+        const matchStatus = !_activeIdeaStatus || cStatus === _activeIdeaStatus;
+        const matchArea = !area || cArea === area;
+        const matchQuery = !q || cTitle.includes(q) || cDetails.includes(q) || cArea.toLowerCase().includes(q);
+        const show = matchStatus && matchArea && matchQuery;
+        card.classList.toggle('hidden', !show);
+        if (show) visibleCount++;
+    });
+
+    const emptyFilter = document.getElementById('ideasEmptyFilter');
+    if (emptyFilter) {
+        emptyFilter.classList.toggle('hidden', cards.length === 0 || visibleCount > 0);
+    }
+}
+
+function pickIdeaAreaTag(tag) {
+    document.getElementById('idea_area').value = tag;
+}
+
+function openAddAppIdeaModal() {
+    document.getElementById('ideaModalTitle').textContent = 'New App Idea';
+    document.getElementById('appIdeaForm').action = {{ url_for('app_ideas.add_idea') | tojson }};
+    document.getElementById('idea_title').value = '';
+    document.getElementById('idea_details').value = '';
+    document.getElementById('idea_area').value = 'General';
+    document.getElementById('idea_priority').value = 'Medium';
+    document.getElementById('idea_status').value = 'Idea';
+    document.getElementById('idea_pinned').checked = false;
+    document.getElementById('appIdeaModal').classList.remove('hidden');
+}
+
+function openEditAppIdeaModal(idea) {
+    document.getElementById('ideaModalTitle').textContent = 'Edit App Idea';
+    document.getElementById('appIdeaForm').action = '/app-ideas/edit/' + idea.id;
+    document.getElementById('idea_title').value = idea.title || '';
+    document.getElementById('idea_details').value = idea.details || '';
+    document.getElementById('idea_area').value = idea.area || 'General';
+    document.getElementById('idea_priority').value = idea.priority || 'Medium';
+    document.getElementById('idea_status').value = idea.status || 'Idea';
+    document.getElementById('idea_pinned').checked = !!idea.is_pinned;
+    document.getElementById('appIdeaModal').classList.remove('hidden');
+}
+
+function copyAppIdea(idea) {
+    let text = `[${idea.area} · ${idea.priority} · ${idea.status}] ${idea.title}`;
+    if (idea.details && idea.details.trim()) {
+        text += `\n\n${idea.details.trim()}`;
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).catch(() => {});
+    }
+    const toast = document.getElementById('ideaCopiedToast');
+    if (toast) {
+        toast.classList.remove('hidden');
+        setTimeout(() => toast.classList.add('hidden'), 2000);
+    }
+}
+</script>
+{% endblock %}

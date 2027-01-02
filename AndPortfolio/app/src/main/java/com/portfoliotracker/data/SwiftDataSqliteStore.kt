@@ -180,6 +180,7 @@ class SwiftDataSqliteStore(private val context: Context) {
             brokers = loadBrokers(db),
             transactions = loadTransactions(db),
             notes = loadNotes(db),
+            appIdeaNotes = loadAppIdeaNotes(db),
             reminders = loadReminders(db),
             stockValueAnalyses = loadValueAnalyses(db),
             stockDcfAnalyses = loadDcfAnalyses(db),
@@ -390,6 +391,30 @@ class SwiftDataSqliteStore(private val context: Context) {
                         dateMillis = c.optTimestampMillis("ZDATE") ?: System.currentTimeMillis(),
                         createdAtMillis = c.optTimestampMillis("ZCREATEDAT") ?: System.currentTimeMillis(),
                         assetPk = c.optLong("ZASSET")
+                    )
+                )
+            }
+        }
+    }
+
+    private fun loadAppIdeaNotes(db: SQLiteDatabase): List<AppIdeaNoteEntity> = buildList {
+        db.rawQuery("SELECT * FROM ZAPPIDEANOTE ORDER BY ZUPDATEDAT DESC", null).use { c ->
+            while (c.moveToNext()) {
+                add(
+                    AppIdeaNoteEntity(
+                        pk = c.reqLong("Z_PK"),
+                        ent = c.reqInt("Z_ENT", 28),
+                        opt = c.reqInt("Z_OPT", 1),
+                        id = c.optUuid("ZID") ?: UUID.randomUUID(),
+                        title = c.optString("ZTITLE") ?: "",
+                        details = c.optString("ZDETAILS") ?: "",
+                        area = c.optString("ZAREA")?.takeIf { it.isNotBlank() } ?: "General",
+                        statusRaw = c.optString("ZSTATUSRAW") ?: AppIdeaStatus.IDEA.rawValue,
+                        priorityRaw = c.optString("ZPRIORITYRAW") ?: AppIdeaPriority.MEDIUM.rawValue,
+                        isPinned = (c.optInt("ZISPINNED") ?: 0) != 0,
+                        createdAtMillis = c.optTimestampMillis("ZCREATEDAT") ?: System.currentTimeMillis(),
+                        updatedAtMillis = c.optTimestampMillis("ZUPDATEDAT") ?: System.currentTimeMillis(),
+                        implementedAtMillis = c.optTimestampMillis("ZIMPLEMENTEDAT")
                     )
                 )
             }

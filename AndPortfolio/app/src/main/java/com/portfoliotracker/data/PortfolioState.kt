@@ -11,6 +11,7 @@ data class PortfolioState(
     val brokers: List<BrokerEntity> = emptyList(),
     val transactions: List<AssetTransactionEntity> = emptyList(),
     val notes: List<AssetNoteEntity> = emptyList(),
+    val appIdeaNotes: List<AppIdeaNoteEntity> = emptyList(),
     val reminders: List<AssetReminderEntity> = emptyList(),
     val stockValueAnalyses: List<StockValueAnalysisEntity> = emptyList(),
     val stockDcfAnalyses: List<StockDCFAnalysisEntity> = emptyList(),

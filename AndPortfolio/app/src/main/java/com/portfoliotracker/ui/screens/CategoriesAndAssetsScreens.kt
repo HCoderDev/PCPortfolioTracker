@@ -2543,7 +2543,7 @@ fun AssetFormDialog(
 enum class MoreToolRoute {
     FI_TRACKER, BULK_PRICE_UPDATE, BULK_EXCHANGE_RATE, TAX_PLANNER,
     STOCK_SPLIT_MERGE, COMPANY_MERGER, REBALANCER, SNAPSHOTS, EXPORT_CSV,
-    ALL_NOTES, REMINDERS, CMP_DIAGNOSTICS,
+    ALL_NOTES, APP_IDEAS, REMINDERS, CMP_DIAGNOSTICS,
     FLOWS, PASSIVE_INCOME, EXPENSES, BUY_DECISION_HELPER, IMPORT_WIZARD
 }
 
@@ -2565,6 +2565,7 @@ fun AssetMoreToolsScreen(onNavigateTool: (MoreToolRoute) -> Unit) {
         Triple("Portfolio Snapshots", "Capture & chart net worth over time", Icons.Default.CameraAlt) to MoreToolRoute.SNAPSHOTS,
         Triple("Export & Share CSVs", "Master CSV, per-asset CSV & templates", Icons.Default.Share) to MoreToolRoute.EXPORT_CSV,
         Triple("Investment Rationale Notes", "Browse all asset thesis & journal notes", Icons.Default.Description) to MoreToolRoute.ALL_NOTES,
+        Triple("App Ideas & Feature Notes", "Keep a separate backlog of features, improvements, and tweaks to build in this app", Icons.Default.Lightbulb) to MoreToolRoute.APP_IDEAS,
         Triple("Reminders & Watch Events", "Upcoming earnings, dividends & tasks", Icons.Default.EventNote) to MoreToolRoute.REMINDERS,
         Triple("CMP Auto Updater Diagnostics", "Run automated CMP extraction & SSRF tests", Icons.Default.BugReport) to MoreToolRoute.CMP_DIAGNOSTICS
     )

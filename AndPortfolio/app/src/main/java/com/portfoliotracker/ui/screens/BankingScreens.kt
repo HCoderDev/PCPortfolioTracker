@@ -1904,6 +1904,13 @@ private fun EditBankTransactionDialog(
         mutableStateOf(
             existingPeerAccountId
                 ?: tx.counterpartyAccountId?.takeIf { cpId -> otherAccounts.any { it.id == cpId } }
+                ?: BankStatementImportEngine.inferCounterpartyAccount(
+                    description = tx.txDescription,
+                    notes = tx.notes,
+                    currentAccountId = txAccount?.id,
+                    otherAccounts = otherAccounts,
+                    institutionsByPk = state.institutionsByPk
+                )?.id
                 ?: otherAccounts.firstOrNull()?.id
         )
     }
@@ -2050,7 +2057,27 @@ private fun EditBankTransactionDialog(
                                             txType = if (isTransferOut) BankTransactionType.BANK_TRANSFER_OUT else BankTransactionType.BANK_TRANSFER_IN
                                             entrySide = if (isTransferOut) LedgerEntrySide.DEBIT else LedgerEntrySide.CREDIT
                                             linkAsExpense = false
-                                            if (selectedCounterpartyId == null) selectedCounterpartyId = otherAccounts.firstOrNull()?.id
+                                            if (selectedCounterpartyId == null) {
+                                                selectedCounterpartyId = BankStatementImportEngine.inferCounterpartyAccount(
+                                                    description = desc,
+                                                    notes = notes,
+                                                    currentAccountId = txAccount?.id,
+                                                    otherAccounts = otherAccounts,
+                                                    institutionsByPk = state.institutionsByPk
+                                                )?.id ?: otherAccounts.firstOrNull()?.id
+                                            }
+                                            if (!wasPairedTransfer && selectedExistingPeerId == null) {
+                                                val cpAcc = selectedCounterpartyId?.let { id -> otherAccounts.firstOrNull { it.id == id } }
+                                                val parsedAmt = parseBigDec(amountStr) ?: BigDecimal.ZERO
+                                                if (cpAcc != null && parsedAmt > BigDecimal.ZERO) {
+                                                    selectedExistingPeerId = BankingService.matchingUnlinkedPeers(
+                                                        forDateMillis = dateMillis,
+                                                        amount = parsedAmt,
+                                                        isTransferOut = isTransferOut,
+                                                        counterpartyTransactions = state.transactionsForBankAccount(cpAcc.pk)
+                                                    ).firstOrNull()?.id
+                                                }
+                                            }
                                         } else {
                                             selectedExistingPeerId = null
                                             if (txType == BankTransactionType.BANK_TRANSFER_OUT) {
@@ -2073,7 +2100,17 @@ private fun EditBankTransactionDialog(
                                         isTransferOut = (idx == 0)
                                         txType = if (isTransferOut) BankTransactionType.BANK_TRANSFER_OUT else BankTransactionType.BANK_TRANSFER_IN
                                         entrySide = if (isTransferOut) LedgerEntrySide.DEBIT else LedgerEntrySide.CREDIT
-                                        selectedExistingPeerId = null
+                                        selectedExistingPeerId = if (!wasPairedTransfer && selectedCounterparty != null) {
+                                            val parsedAmt = parseBigDec(amountStr) ?: BigDecimal.ZERO
+                                            if (parsedAmt > BigDecimal.ZERO) {
+                                                BankingService.matchingUnlinkedPeers(
+                                                    forDateMillis = dateMillis,
+                                                    amount = parsedAmt,
+                                                    isTransferOut = isTransferOut,
+                                                    counterpartyTransactions = state.transactionsForBankAccount(selectedCounterparty.pk)
+                                                ).firstOrNull()?.id
+                                            } else null
+                                        } else null
                                     }
                                 )
                                 DropdownSelector(
@@ -2082,7 +2119,18 @@ private fun EditBankTransactionDialog(
                                     options = otherAccounts.map { state.displayTitleFor(it) to it.id },
                                     onSelect = { cpId ->
                                         selectedCounterpartyId = cpId
-                                        selectedExistingPeerId = null
+                                        val cpAcc = otherAccounts.firstOrNull { it.id == cpId }
+                                        selectedExistingPeerId = if (!wasPairedTransfer && cpAcc != null) {
+                                            val parsedAmt = parseBigDec(amountStr) ?: BigDecimal.ZERO
+                                            if (parsedAmt > BigDecimal.ZERO) {
+                                                BankingService.matchingUnlinkedPeers(
+                                                    forDateMillis = dateMillis,
+                                                    amount = parsedAmt,
+                                                    isTransferOut = isTransferOut,
+                                                    counterpartyTransactions = state.transactionsForBankAccount(cpAcc.pk)
+                                                ).firstOrNull()?.id
+                                            } else null
+                                        } else null
                                     }
                                 )
                                 val parsedPreviewAmt = parseBigDec(amountStr) ?: BigDecimal.ZERO
@@ -2480,9 +2528,30 @@ private fun CreateFixedDepositDialog(
     var convention by remember { mutableStateOf(FDCalculationConvention.INDIAN_QUARTERLY) }
     var confirmedMatStr by remember { mutableStateOf("") }
     var deductFromBank by remember { mutableStateOf(true) }
+    var userToggledDeduct by remember { mutableStateOf(false) }
     var nominee by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
     var err by remember { mutableStateOf<String?>(null) }
+
+    val matchingExistingDebits = remember(bankAccountPk, depositKind, principalStr, monthlyInstStr, bookingMillis, state.bankTransactions) {
+        val pk = bankAccountPk ?: return@remember emptyList()
+        val targetAmt = if (depositKind == DepositKind.RECURRING_DEPOSIT) {
+            parseBigDec(monthlyInstStr) ?: BigDecimal.ZERO
+        } else {
+            parseBigDec(principalStr) ?: BigDecimal.ZERO
+        }
+        BankingService.matchingUnlinkedFDCreationDebits(
+            accountTransactions = state.transactionsForBankAccount(pk),
+            amount = targetAmt,
+            aroundDateMillis = bookingMillis
+        )
+    }
+
+    LaunchedEffect(matchingExistingDebits) {
+        if (!userToggledDeduct) {
+            deductFromBank = matchingExistingDebits.isEmpty()
+        }
+    }
 
     val tY = tenureYearsStr.toIntOrNull() ?: 0
     val tM = tenureMonthsStr.toIntOrNull() ?: 0
@@ -2552,8 +2621,39 @@ private fun CreateFixedDepositDialog(
                     OutlinedTextField(nominee, { nominee = it }, label = { Text("Nominee") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(notes, { notes = it }, label = { Text("Notes") }, modifier = Modifier.fillMaxWidth())
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text("Deduct opening principal from Bank Account", fontSize = 12.sp, modifier = Modifier.weight(1f))
-                        Switch(checked = deductFromBank, onCheckedChange = { deductFromBank = it })
+                        Text(
+                            if (depositKind == DepositKind.RECURRING_DEPOSIT) "Debit 1st Installment from Bank Account" else "Deduct opening principal from Bank Account",
+                            fontSize = 12.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Switch(checked = deductFromBank, onCheckedChange = { newVal ->
+                            userToggledDeduct = true
+                            deductFromBank = newVal
+                        })
+                    }
+                    matchingExistingDebits.firstOrNull()?.let { existingMatch ->
+                        val alertColor = if (deductFromBank) AppTheme.Warning else AppTheme.Profit
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = alertColor.copy(alpha = 0.1f),
+                            border = BorderStroke(1.dp, alertColor.copy(alpha = 0.35f))
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    if (deductFromBank) "Possible Double Deduction Detected" else "Already Recorded in Bank Statement",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = alertColor
+                                )
+                                Text(
+                                    "Matched ${Formatters.formatDateAbbreviated(existingMatch.transactionDateMillis)} · ${existingMatch.txDescription} (${existingMatch.amount.formattedINR()}). " +
+                                        if (deductFromBank) "Keeping this toggle ON will deduct ${existingMatch.amount.formattedINR()} a second time."
+                                        else "Bank balance deduction is turned OFF so the balance is not deducted twice.",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                     }
                     err?.let { Text(it, color = AppTheme.Loss, fontSize = 12.sp) }
                 }
@@ -2624,8 +2724,22 @@ fun FixedDepositDetailScreen(
     var showMaturityWorkflow by remember { mutableStateOf(false) }
     var startPrematureClosure by remember { mutableStateOf(false) }
     var showManualInterest by remember { mutableStateOf(false) }
+    var showRemoveDuplicateDebitConfirm by remember { mutableStateOf(false) }
     var confirmedOverrideStr by remember(fd.pk) { mutableStateOf(fd.bankConfirmedMaturityAmount?.toPlainString() ?: "") }
     var statusNotice by remember { mutableStateOf<String?>(null) }
+
+    val linkedFDCreationTransactions = remember(acct?.pk, state.bankTransactions, fd.id) {
+        val accountPk = acct?.pk ?: return@remember emptyList()
+        BankingService.linkedFDCreationTransactions(fd, state.transactionsForBankAccount(accountPk))
+    }
+    val matchingStatementDebits = remember(acct?.pk, state.bankTransactions, fd.principalAmount, fd.bookingDateMillis) {
+        val accountPk = acct?.pk ?: return@remember emptyList()
+        BankingService.matchingUnlinkedFDCreationDebits(
+            accountTransactions = state.transactionsForBankAccount(accountPk),
+            amount = fd.principalAmount,
+            aroundDateMillis = fd.bookingDateMillis
+        )
+    }
 
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -2658,6 +2772,29 @@ fun FixedDepositDetailScreen(
                             Text("Elapsed: ${elapsedDays}d", color = Color.White.copy(alpha = 0.9f), fontSize = 11.sp)
                             Text("Total: ${totalDays}d (${fd.tenureSummaryText})", color = Color.White.copy(alpha = 0.9f), fontSize = 11.sp)
                             Text("Left: ${remainingDays}d", color = Color.White.copy(alpha = 0.9f), fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+        }
+
+        if (linkedFDCreationTransactions.isNotEmpty() && matchingStatementDebits.isNotEmpty()) {
+            val dupMatch = matchingStatementDebits.first()
+            item {
+                AppCard(containerColor = AppTheme.Warning.copy(alpha = 0.1f)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Duplicate Bank Balance Deduction Detected", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = AppTheme.Warning)
+                        Text(
+                            "Your linked bank account already has an unlinked debit matching this deposit (${Formatters.formatDateAbbreviated(dupMatch.transactionDateMillis)} · ${dupMatch.txDescription} · ${dupMatch.amount.formattedINR()}), in addition to the auto-created FD Creation debit.",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Button(
+                            onClick = { showRemoveDuplicateDebitConfirm = true },
+                            colors = ButtonDefaults.buttonColors(containerColor = AppTheme.Warning),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Remove Duplicate FD Creation Debit (+${dupMatch.amount.formattedINR()})", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -2712,6 +2849,16 @@ fun FixedDepositDetailScreen(
                 if (fd.tdsDeductedTotal > BigDecimal.ZERO) DetailKeyValueRow("Total TDS Deducted", fd.tdsDeductedTotal.formattedINR())
                 if (!fd.nominee.isNullOrBlank()) DetailKeyValueRow("Nominee", fd.nominee)
                 if (!fd.notes.isNullOrBlank()) DetailKeyValueRow("Notes", fd.notes)
+                if (linkedFDCreationTransactions.isNotEmpty()) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("Bank Creation Debit", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        TextButton(onClick = { showRemoveDuplicateDebitConfirm = true }, contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)) {
+                            Text("Remove Auto-Debit", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = AppTheme.Loss)
+                        }
+                    }
+                } else {
+                    DetailKeyValueRow("Bank Creation Debit", "Not deducted on FD creation (statement-backed)")
+                }
                 DetailKeyValueRow("Urgency Status", urgency.rawValue)
             }
         }
@@ -2810,6 +2957,32 @@ fun FixedDepositDetailScreen(
 
     if (showMaturityWorkflow) {
         FDMaturityWorkflowDialog(fd, state, bankingService, initialPremature = startPrematureClosure) { showMaturityWorkflow = false }
+    }
+    if (showRemoveDuplicateDebitConfirm) {
+        AlertDialog(
+            onDismissRequest = { showRemoveDuplicateDebitConfirm = false },
+            title = { Text("Remove Auto-Created FD Bank Debit?") },
+            text = {
+                Text("This deletes the auto-generated 'FD Creation' debit entry from ${acct?.let { state.displayTitleFor(it) } ?: "the bank account"} and recalculates the bank balance without deleting this Fixed Deposit.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showRemoveDuplicateDebitConfirm = false
+                        val removed = bankingService.removeFDCreationBankDebit(fd)
+                        statusNotice = if (removed > 0) {
+                            "Removed $removed FD Creation debit entry. Linked bank balance has been recalculated."
+                        } else {
+                            "No auto-generated FD Creation debit was found on the linked bank account."
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = AppTheme.Loss)
+                ) { Text("Remove FD Creation Debit") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRemoveDuplicateDebitConfirm = false }) { Text("Cancel") }
+            }
+        )
     }
     if (showManualInterest) {
         var grossStr by remember { mutableStateOf("") }

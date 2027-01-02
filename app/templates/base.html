@@ -547,6 +547,10 @@
                             <i class="fa-solid fa-note-sticky w-4 text-center text-xs"></i>
                             <span>Research Notes</span>
                         </a>
+                        <a href="{{ url_for('app_ideas.index') }}" class="flex items-center space-x-3 px-3 py-2 rounded-xl text-sm font-medium transition-all {% if request.endpoint and request.endpoint.startswith('app_ideas.') %}bg-indigo-600/90 text-white shadow-sm font-semibold{% else %}text-slate-400 hover:text-slate-200 hover:bg-slate-800/50{% endif %}">
+                            <i class="fa-solid fa-lightbulb w-4 text-center text-xs text-indigo-400"></i>
+                            <span>App Ideas</span>
+                        </a>
                         <a href="{{ url_for('buy_decision.index') }}" class="flex items-center space-x-3 px-3 py-2 rounded-xl text-sm font-medium transition-all {% if request.endpoint and 'buy_decision' in request.endpoint %}bg-indigo-600/90 text-white shadow-sm font-semibold{% else %}text-slate-400 hover:text-slate-200 hover:bg-slate-800/50{% endif %}">
                             <i class="fa-solid fa-bullseye w-4 text-center text-xs text-emerald-400"></i>
                             <span>Buy Decision Helper</span>

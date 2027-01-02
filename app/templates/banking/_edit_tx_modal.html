@@ -181,6 +181,52 @@ function sharedUpdateEffectBadge(side) {
         : 'px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-400';
 }
 
+function sharedInferCounterparty(description, notes, otherAccs) {
+    const candidates = (otherAccs || []).filter(a => a.status !== 'Archived');
+    if (!candidates.length) return null;
+    const haystack = ((description || '') + ' ' + (notes || '')).toLowerCase();
+    if (!haystack.trim()) return null;
+
+    const digitMatches = candidates.filter(a => {
+        const num = (a.account_number || '').trim();
+        return num.length >= 4 && haystack.includes(num.slice(-4).toLowerCase());
+    });
+    if (digitMatches.length === 1) return digitMatches[0];
+
+    const nickMatches = candidates.filter(a => {
+        const nick = (a.nickname || '').trim().toLowerCase();
+        return nick.length >= 3 && haystack.includes(nick);
+    });
+    if (nickMatches.length === 1) return nickMatches[0];
+
+    const containsWord = (tok, text) => {
+        if (!tok) return false;
+        const esc = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        return new RegExp(`\\b${esc}\\b`).test(text);
+    };
+    const aliases = {
+        sbi: ['sbi', 'state bank'],
+        tmb: ['tmb', 'tamilnad mercantile'],
+        axis: ['axis', 'axis bank'],
+        hdfc: ['hdfc', 'hdfc bank'],
+        canara: ['canara', 'canara bank'],
+        icici: ['icici', 'icici bank'],
+        kotak: ['kotak'],
+        pnb: ['pnb', 'punjab national'],
+    };
+    const bankMatches = candidates.filter(a => {
+        const b = (a.bank_name || '').trim().toLowerCase();
+        if (!b) return false;
+        if (containsWord(b, haystack)) return true;
+        for (const [canon, keys] of Object.entries(aliases)) {
+            if (b.includes(canon) && keys.some(k => containsWord(k, haystack))) return true;
+        }
+        return false;
+    });
+    if (bankMatches.length === 1) return bankMatches[0];
+    return null;
+}
+
 function openSharedEditTxFromBtn(btn) {
     const d = JSON.parse(btn.getAttribute('data-tx'));
     document.getElementById('editTxForm').action = '/banking/transactions/' + d.id + '/edit';
@@ -230,7 +276,8 @@ function openSharedEditTxFromBtn(btn) {
     if (d.counterparty_account_id && otherAccs.some(a => String(a.id) === String(d.counterparty_account_id))) {
         cpSel.value = String(d.counterparty_account_id);
     } else if (otherAccs.length) {
-        cpSel.value = String(otherAccs[0].id);
+        const inferred = sharedInferCounterparty(d.description, d.notes, otherAccs);
+        cpSel.value = inferred ? String(inferred.id) : String(otherAccs[0].id);
     }
 
     document.getElementById('etx_type').value = _etxState.prevType;
@@ -257,6 +304,17 @@ function onSharedEditTransferModeChange() {
         typeSel.value = isOut ? 'Bank Transfer Out' : 'Bank Transfer In';
         _etxState.prevType = typeSel.value;
         document.getElementById('etx_is_exp').checked = false;
+        if (!_etxState.wasPaired) {
+            const otherAccs = SHARED_ALL_ACCOUNTS.filter(a => String(a.id) !== String(_etxState.accountId) && a.status !== 'Archived');
+            const inferred = sharedInferCounterparty(
+                document.getElementById('etx_desc').value,
+                document.getElementById('etx_notes').value,
+                otherAccs
+            );
+            if (inferred) {
+                document.getElementById('etx_cp_acc').value = String(inferred.id);
+            }
+        }
     } else {
         if (typeSel.value === 'Bank Transfer Out') {
             typeSel.value = 'Withdrawal';
@@ -429,6 +487,7 @@ async function refreshSharedEditPeers(cpId, isOut) {
                 opt.textContent = `Pair Existing: ${p.date_display} · ${p.description} (₹${Number(p.amount).toLocaleString('en-IN', { minimumFractionDigits: 2 })})`;
                 peerSel.appendChild(opt);
             });
+            peerSel.value = String(peers[0].id);
             peerHint.textContent = `${peers.length} matching unlinked entry(s) found (±3 days).`;
             peerWrap.classList.remove('hidden');
         } else {

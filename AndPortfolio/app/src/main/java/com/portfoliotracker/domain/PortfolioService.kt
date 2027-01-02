@@ -626,6 +626,82 @@ class PortfolioService(
         store.inTransaction { db -> store.deleteRow(db, "ZASSETNOTE", notePk) }
     }
 
+    // MARK: - App Ideas Backlog Notes
+
+    fun saveAppIdeaNote(
+        existingPk: Long?,
+        title: String,
+        details: String,
+        area: String,
+        status: AppIdeaStatus,
+        priority: AppIdeaPriority,
+        isPinned: Boolean
+    ) {
+        val cleanTitle = title.trim()
+        if (cleanTitle.isEmpty()) return
+        val cleanDetails = details.trim()
+        val resolvedArea = area.trim().ifEmpty { "General" }
+
+        store.inTransaction { db ->
+            val now = System.currentTimeMillis()
+            val existing = existingPk?.let { pk -> store.state.value.appIdeaNotes.firstOrNull { it.pk == pk } }
+            val implementedAt = if (status == AppIdeaStatus.IMPLEMENTED) {
+                existing?.implementedAtMillis ?: now
+            } else {
+                null
+            }
+
+            val cv = ContentValues().apply {
+                put("ZTITLE", cleanTitle)
+                put("ZDETAILS", cleanDetails)
+                put("ZAREA", resolvedArea)
+                put("ZSTATUSRAW", status.rawValue)
+                put("ZPRIORITYRAW", priority.rawValue)
+                putBool("ZISPINNED", isPinned)
+                putTimestamp("ZUPDATEDAT", now)
+                if (implementedAt != null) putTimestamp("ZIMPLEMENTEDAT", implementedAt) else putNull("ZIMPLEMENTEDAT")
+                if (existingPk == null) {
+                    putUuid("ZID", UUID.randomUUID())
+                    putTimestamp("ZCREATEDAT", now)
+                }
+            }
+            if (existingPk != null) store.updateRow(db, "ZAPPIDEANOTE", existingPk, cv)
+            else store.insertRow(db, "AppIdeaNote", "ZAPPIDEANOTE", cv)
+        }
+    }
+
+    fun toggleAppIdeaPin(ideaPk: Long) {
+        val existing = store.state.value.appIdeaNotes.firstOrNull { it.pk == ideaPk } ?: return
+        store.inTransaction { db ->
+            val now = System.currentTimeMillis()
+            store.updateRow(db, "ZAPPIDEANOTE", ideaPk, ContentValues().apply {
+                putBool("ZISPINNED", !existing.isPinned)
+                putTimestamp("ZUPDATEDAT", now)
+            })
+        }
+    }
+
+    fun setAppIdeaStatus(ideaPk: Long, status: AppIdeaStatus) {
+        val existing = store.state.value.appIdeaNotes.firstOrNull { it.pk == ideaPk } ?: return
+        store.inTransaction { db ->
+            val now = System.currentTimeMillis()
+            val implementedAt = if (status == AppIdeaStatus.IMPLEMENTED) {
+                existing.implementedAtMillis ?: now
+            } else {
+                null
+            }
+            store.updateRow(db, "ZAPPIDEANOTE", ideaPk, ContentValues().apply {
+                put("ZSTATUSRAW", status.rawValue)
+                putTimestamp("ZUPDATEDAT", now)
+                if (implementedAt != null) putTimestamp("ZIMPLEMENTEDAT", implementedAt) else putNull("ZIMPLEMENTEDAT")
+            })
+        }
+    }
+
+    fun deleteAppIdeaNote(ideaPk: Long) {
+        store.inTransaction { db -> store.deleteRow(db, "ZAPPIDEANOTE", ideaPk) }
+    }
+
     fun saveAssetReminder(existingPk: Long?, assetPk: Long, title: String, eventDateMillis: Long, notes: String, isCompleted: Boolean) {
         store.inTransaction { db ->
             val now = System.currentTimeMillis()

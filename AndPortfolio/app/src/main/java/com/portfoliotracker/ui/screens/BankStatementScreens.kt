@@ -203,7 +203,30 @@ fun BankStatementImportScreen(
             columnMapping = columnMapping,
             rawTypeOverrides = rawTypeOverrides,
             existingTransactions = existingTxs
-        )
+        ).map { item ->
+            if (item.isValid && item.transactionType.isTransfer) {
+                val inferredCp = BankStatementImportEngine.inferCounterpartyAccount(
+                    description = item.descriptionText,
+                    notes = item.notes,
+                    currentAccountId = selectedAccount?.id,
+                    otherAccounts = otherAccounts,
+                    institutionsByPk = state.institutionsByPk
+                )
+                if (inferredCp != null) {
+                    val matches = BankStatementImportEngine.findMatchingUnlinkedCounterpartyTransactions(
+                        item,
+                        state.transactionsForBankAccount(inferredCp.pk)
+                    )
+                    if (matches.isNotEmpty()) {
+                        return@map item.copy(
+                            counterpartyAccountId = inferredCp.id,
+                            linkedCounterpartyTransactionId = matches.first().id
+                        )
+                    }
+                }
+            }
+            item
+        }
         parsedRows = built
         currentStep = BankImportStep.REVIEW
     }
@@ -1088,13 +1111,44 @@ private fun EditParsedBankImportRowDialog(
 
     val initialIsTransfer = (startAsTransfer || row.isPairedTransfer) && otherAccounts.isNotEmpty()
     var isPairedTransfer by remember { mutableStateOf(initialIsTransfer) }
+    val inferredInitialCp = remember(row.id, otherAccounts, state.institutionsByPk) {
+        BankStatementImportEngine.inferCounterpartyAccount(
+            description = row.descriptionText,
+            notes = row.notes,
+            currentAccountId = null,
+            otherAccounts = otherAccounts,
+            institutionsByPk = state.institutionsByPk
+        )
+    }
     var counterpartyId by remember {
         mutableStateOf(
             row.counterpartyAccountId?.takeIf { id -> otherAccounts.any { it.id == id } }
+                ?: (if (startAsTransfer) inferredInitialCp?.id else null)
                 ?: otherAccounts.firstOrNull()?.id
         )
     }
-    var linkedPeerTxId by remember { mutableStateOf(row.linkedCounterpartyTransactionId) }
+    val initialAutoPeerId = remember(initialIsTransfer, counterpartyId, row.linkedCounterpartyTransactionId) {
+        if (row.linkedCounterpartyTransactionId != null) {
+            row.linkedCounterpartyTransactionId
+        } else if (initialIsTransfer && counterpartyId != null) {
+            val cpAcc = otherAccounts.firstOrNull { it.id == counterpartyId }
+            val parsedAmt = row.amount
+            if (cpAcc != null && parsedAmt != null && parsedAmt > BigDecimal.ZERO) {
+                val initIn = row.transactionType == BankTransactionType.BANK_TRANSFER_IN ||
+                    (row.transactionType != BankTransactionType.BANK_TRANSFER_OUT && row.entrySide == LedgerEntrySide.CREDIT)
+                val probe = row.copy(
+                    dateMillis = Formatters.startOfDayMillis(row.dateMillis ?: System.currentTimeMillis()),
+                    transactionType = if (initIn) BankTransactionType.BANK_TRANSFER_IN else BankTransactionType.BANK_TRANSFER_OUT,
+                    entrySide = if (initIn) LedgerEntrySide.CREDIT else LedgerEntrySide.DEBIT
+                )
+                BankStatementImportEngine.findMatchingUnlinkedCounterpartyTransactions(
+                    probe,
+                    state.transactionsForBankAccount(cpAcc.pk)
+                ).firstOrNull()?.id
+            } else null
+        } else null
+    }
+    var linkedPeerTxId by remember { mutableStateOf(initialAutoPeerId) }
 
     LaunchedEffect(initialIsTransfer) {
         if (initialIsTransfer) {
@@ -1174,7 +1228,32 @@ private fun EditParsedBankImportRowDialog(
                                             txType = if (isIn) BankTransactionType.BANK_TRANSFER_IN else BankTransactionType.BANK_TRANSFER_OUT
                                             side = if (isIn) LedgerEntrySide.CREDIT else LedgerEntrySide.DEBIT
                                             tdsStr = "0"
-                                            if (counterpartyId == null) counterpartyId = otherAccounts.firstOrNull()?.id
+                                            if (counterpartyId == null) {
+                                                val inf = BankStatementImportEngine.inferCounterpartyAccount(
+                                                    description = description,
+                                                    notes = notes,
+                                                    currentAccountId = null,
+                                                    otherAccounts = otherAccounts,
+                                                    institutionsByPk = state.institutionsByPk
+                                                )
+                                                counterpartyId = inf?.id ?: otherAccounts.firstOrNull()?.id
+                                            }
+                                            val cpAcc = counterpartyId?.let { id -> otherAccounts.firstOrNull { it.id == id } }
+                                            if (linkedPeerTxId == null && cpAcc != null) {
+                                                val parsedAmt = BankStatementImportEngine.parseDecimal(amountStr)?.rounded(2)
+                                                if (parsedAmt != null && parsedAmt > BigDecimal.ZERO) {
+                                                    val probe = row.copy(
+                                                        dateMillis = Formatters.startOfDayMillis(dateMillis),
+                                                        transactionType = txType,
+                                                        entrySide = side,
+                                                        amount = parsedAmt
+                                                    )
+                                                    linkedPeerTxId = BankStatementImportEngine.findMatchingUnlinkedCounterpartyTransactions(
+                                                        probe,
+                                                        state.transactionsForBankAccount(cpAcc.pk)
+                                                    ).firstOrNull()?.id
+                                                }
+                                            }
                                         } else {
                                             if (txType == BankTransactionType.BANK_TRANSFER_OUT || txType == BankTransactionType.BANK_TRANSFER_IN) {
                                                 txType = if (side == LedgerEntrySide.DEBIT) BankTransactionType.UPI_TRANSFER else BankTransactionType.DEPOSIT
@@ -1200,7 +1279,20 @@ private fun EditParsedBankImportRowDialog(
                                     options = otherAccounts.map { state.displayTitleFor(it) to it.id },
                                     onSelect = { pickedId ->
                                         counterpartyId = pickedId
-                                        linkedPeerTxId = null
+                                        val cpAcc = otherAccounts.firstOrNull { it.id == pickedId }
+                                        val parsedAmt = BankStatementImportEngine.parseDecimal(amountStr)?.rounded(2)
+                                        linkedPeerTxId = if (cpAcc != null && parsedAmt != null && parsedAmt > BigDecimal.ZERO) {
+                                            val probe = row.copy(
+                                                dateMillis = Formatters.startOfDayMillis(dateMillis),
+                                                transactionType = txType,
+                                                entrySide = side,
+                                                amount = parsedAmt
+                                            )
+                                            BankStatementImportEngine.findMatchingUnlinkedCounterpartyTransactions(
+                                                probe,
+                                                state.transactionsForBankAccount(cpAcc.pk)
+                                            ).firstOrNull()?.id
+                                        } else null
                                     }
                                 )
                                 selectedCounterparty?.let { cpAcc ->

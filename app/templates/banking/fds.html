@@ -112,7 +112,7 @@
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                     <label class="block text-xs font-semibold text-slate-400 mb-1">Source Bank Account *</label>
-                    <select name="bank_account_id" required class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                    <select name="bank_account_id" id="fd_bank_account" onchange="checkExistingFdDebits()" required class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
                         {% for a in accounts if not a.is_cash_in_hand %}
                         <option value="{{ a.id }}">{{ a.display_title }}</option>
                         {% endfor %}
@@ -135,7 +135,7 @@
                 </div>
                 <div>
                     <label class="block text-xs font-semibold text-slate-400 mb-1">Principal Amount (₹) *</label>
-                    <input type="number" step="0.01" name="principal_amount" id="fd_principal" oninput="updateFdPreview()" required class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white" placeholder="100000">
+                    <input type="number" step="0.01" name="principal_amount" id="fd_principal" oninput="updateFdPreview(); checkExistingFdDebits();" required class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white" placeholder="100000">
                 </div>
                 <div>
                     <label class="block text-xs font-semibold text-slate-400 mb-1">Annual Interest Rate (%) *</label>
@@ -143,7 +143,7 @@
                 </div>
                 <div>
                     <label class="block text-xs font-semibold text-slate-400 mb-1">Booking Date *</label>
-                    <input type="date" name="booking_date" id="fd_book" onchange="updateFdPreview()" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
+                    <input type="date" name="booking_date" id="fd_book" onchange="updateFdPreview(); checkExistingFdDebits();" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white">
                 </div>
                 <div class="grid grid-cols-3 gap-2">
                     <div>
@@ -206,7 +206,7 @@
             <div id="rdFields" class="hidden grid grid-cols-3 gap-3 p-3 rounded-xl bg-slate-900/70 border border-slate-800">
                 <div>
                     <label class="block text-[11px] font-semibold text-slate-400 mb-1">Monthly Installment (₹)</label>
-                    <input type="number" step="0.01" name="monthly_installment" id="fd_rd_inst" oninput="updateFdPreview()" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white">
+                    <input type="number" step="0.01" name="monthly_installment" id="fd_rd_inst" oninput="updateFdPreview(); checkExistingFdDebits();" class="w-full px-2.5 py-1.5 rounded-lg bg-slate-950 border border-slate-700 text-xs text-white">
                 </div>
                 <div>
                     <label class="block text-[11px] font-semibold text-slate-400 mb-1">Total Installments</label>
@@ -224,9 +224,10 @@
                     <input type="number" step="0.01" name="bank_confirmed_maturity_amount" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white" placeholder="Overrides projection">
                 </div>
                 <label class="flex items-center gap-2 text-xs text-slate-300 pt-4">
-                    <input type="checkbox" name="deduct_from_bank_balance" value="1" checked class="rounded">
-                    <span>Debit principal from source bank account ledger</span>
+                    <input type="checkbox" name="deduct_from_bank_balance" id="fd_deduct_chk" value="1" checked onchange="_fdUserToggledDeduct = true; renderFdDuplicateWarning();" class="rounded">
+                    <span id="fd_deduct_lbl">Debit principal from source bank account ledger</span>
                 </label>
+                <div id="fd_dup_debit_banner" class="hidden sm:col-span-2 p-3 rounded-xl border text-xs"></div>
                 <div>
                     <label class="block text-xs font-semibold text-slate-400 mb-1">Nominee (Optional)</label>
                     <input type="text" name="nominee" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white" placeholder="Nominee name">
@@ -254,9 +255,17 @@
 
 {% block scripts %}
 <script>
+let _fdUserToggledDeduct = false;
+let _fdMatchedDebit = null;
+
 function openFdModal() {
+    _fdUserToggledDeduct = false;
+    _fdMatchedDebit = null;
+    const chk = document.getElementById('fd_deduct_chk');
+    if (chk) chk.checked = true;
     updateFdPreview();
     document.getElementById('createFdModal').classList.remove('hidden');
+    checkExistingFdDebits();
 }
 function toggleManualMaturityDate() {
     const chk = document.getElementById('fd_manual_mat_chk');
@@ -266,6 +275,12 @@ function toggleManualMaturityDate() {
 function updateFdPreview() {
     const kind = document.getElementById('fd_kind').value;
     document.getElementById('rdFields').classList.toggle('hidden', kind !== 'Recurring Deposit (RD)');
+    const deductLbl = document.getElementById('fd_deduct_lbl');
+    if (deductLbl) {
+        deductLbl.textContent = kind === 'Recurring Deposit (RD)'
+            ? 'Debit 1st installment from source bank account ledger'
+            : 'Debit principal from source bank account ledger';
+    }
     const P = parseFloat(document.getElementById('fd_principal').value) || 0;
     const R = (parseFloat(document.getElementById('fd_rate').value) || 0) / 100.0;
     const Y = parseFloat(document.getElementById('fd_y').value) || 0;
@@ -291,6 +306,65 @@ function updateFdPreview() {
         mat = P + P * R * totalYears;
     }
     document.getElementById('fdPreviewAmount').textContent = '₹' + mat.toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+}
+
+function renderFdDuplicateWarning() {
+    const banner = document.getElementById('fd_dup_debit_banner');
+    const chk = document.getElementById('fd_deduct_chk');
+    if (!banner || !chk) return;
+    if (!_fdMatchedDebit) {
+        banner.classList.add('hidden');
+        return;
+    }
+    const deductOn = chk.checked;
+    const fmtAmt = '₹' + Number(_fdMatchedDebit.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    banner.classList.remove('hidden');
+    if (deductOn) {
+        banner.className = 'sm:col-span-2 p-3 rounded-xl border border-amber-500/40 bg-amber-500/10 text-xs space-y-1';
+        banner.innerHTML = `<p class="font-bold text-amber-300"><i class="fa-solid fa-triangle-exclamation mr-1"></i>Possible Double Deduction Detected</p>
+            <p class="text-slate-300">Matched ${_fdMatchedDebit.date_display} · ${_fdMatchedDebit.description} (${fmtAmt}). Keeping this toggle ON will deduct ${fmtAmt} a second time.</p>`;
+    } else {
+        banner.className = 'sm:col-span-2 p-3 rounded-xl border border-emerald-500/40 bg-emerald-500/10 text-xs space-y-1';
+        banner.innerHTML = `<p class="font-bold text-emerald-300"><i class="fa-solid fa-circle-check mr-1"></i>Already Recorded in Bank Statement</p>
+            <p class="text-slate-300">Matched ${_fdMatchedDebit.date_display} · ${_fdMatchedDebit.description} (${fmtAmt}). Bank balance deduction is turned OFF so the balance is not deducted twice.</p>`;
+    }
+}
+
+async function checkExistingFdDebits() {
+    const accId = document.getElementById('fd_bank_account')?.value;
+    const kind = document.getElementById('fd_kind')?.value;
+    const amtStr = kind === 'Recurring Deposit (RD)'
+        ? document.getElementById('fd_rd_inst')?.value
+        : document.getElementById('fd_principal')?.value;
+    const amt = parseFloat(amtStr || '0');
+    const bookDate = document.getElementById('fd_book')?.value || '';
+    if (!accId || !(amt > 0)) {
+        _fdMatchedDebit = null;
+        if (!_fdUserToggledDeduct) {
+            const chk = document.getElementById('fd_deduct_chk');
+            if (chk) chk.checked = true;
+        }
+        renderFdDuplicateWarning();
+        return;
+    }
+    try {
+        const res = await fetch('/banking/fds/matching-bank-debits', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ bank_account_id: accId, amount: amt, booking_date: bookDate })
+        });
+        const data = await res.json();
+        const matches = (data && data.success && Array.isArray(data.matches)) ? data.matches : [];
+        _fdMatchedDebit = matches.length ? matches[0] : null;
+        if (!_fdUserToggledDeduct) {
+            const chk = document.getElementById('fd_deduct_chk');
+            if (chk) chk.checked = !_fdMatchedDebit;
+        }
+        renderFdDuplicateWarning();
+    } catch (e) {
+        _fdMatchedDebit = null;
+        renderFdDuplicateWarning();
+    }
 }
 (function(){
     const params = new URLSearchParams(window.location.search);

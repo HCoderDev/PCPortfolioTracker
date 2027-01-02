@@ -110,14 +110,20 @@ object BankingCalculator {
             compareBy<BankTransactionEntity> { it.transactionDateMillis }.thenBy { it.createdAtMillis }
         )
         val hasOpeningTx = sorted.any { it.transactionType == BankTransactionType.OPENING_BALANCE }
-        var running = if (hasOpeningTx) BigDecimal.ZERO else account.openingBalance
-        val points = mutableListOf<Pair<Long, BigDecimal>>()
-        if (!hasOpeningTx) {
-            points.add(account.openingBalanceDateMillis to running.rounded(2))
+        val dailyNetDeltas = sortedMapOf<Long, BigDecimal>()
+        if (!hasOpeningTx && (account.openingBalance.compareTo(BigDecimal.ZERO) != 0 || sorted.isEmpty())) {
+            val openDay = Formatters.startOfDayMillis(account.openingBalanceDateMillis)
+            dailyNetDeltas[openDay] = (dailyNetDeltas[openDay] ?: BigDecimal.ZERO).add(account.openingBalance)
         }
         for (tx in sorted) {
-            running = running.add(tx.signedAmount)
-            points.add(tx.transactionDateMillis to running.rounded(2))
+            val day = Formatters.startOfDayMillis(tx.transactionDateMillis)
+            dailyNetDeltas[day] = (dailyNetDeltas[day] ?: BigDecimal.ZERO).add(tx.signedAmount)
+        }
+        var running = BigDecimal.ZERO
+        val points = mutableListOf<Pair<Long, BigDecimal>>()
+        for ((day, delta) in dailyNetDeltas) {
+            running = running.add(delta)
+            points.add(day to running.rounded(2))
         }
         return points
     }

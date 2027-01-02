@@ -576,8 +576,32 @@ Date,Type,Direction,Amount,TDS,Description,Reference,Notes
                 val dbRef = normalizedRef(tx.referenceNumber)
                 if (rowRef.isNotEmpty() && dbRef.isNotEmpty() && rowRef == dbRef) return@firstOrNull true
                 val dbDescNorm = normalizedText(tx.txDescription)
-                rowDescNorm.isNotEmpty() && dbDescNorm.isNotEmpty() &&
-                    (rowDescNorm == dbDescNorm || rowDescNorm.contains(dbDescNorm) || dbDescNorm.contains(rowDescNorm))
+                if (rowDescNorm.isNotEmpty() && dbDescNorm.isNotEmpty() &&
+                    (rowDescNorm == dbDescNorm || rowDescNorm.contains(dbDescNorm) || dbDescNorm.contains(rowDescNorm))) {
+                    return@firstOrNull true
+                }
+
+                // Match FD/TD initial payment statement debits against auto-generated FD Creation debits
+                val rowTextLower = "${row.rawTypeString} ${row.descriptionText} ${row.notes ?: ""}".lowercase(Locale.US)
+                if (tx.transactionType == BankTransactionType.FD_CREATION &&
+                    (row.transactionType == BankTransactionType.FD_CREATION ||
+                        rowTextLower.contains("fixed deposit") ||
+                        rowTextLower.contains("term deposit") ||
+                        rowTextLower.contains("td initial") ||
+                        rowTextLower.contains("td payin"))) {
+                    return@firstOrNull true
+                }
+
+                // Match inter-bank transfers across differing descriptions
+                if (row.transactionType.isTransfer && tx.transactionType.isTransfer) {
+                    val rowTokens = extractBankTokens("${row.descriptionText} ${row.notes ?: ""}")
+                    val dbTokens = extractBankTokens("${tx.txDescription} ${tx.notes ?: ""}")
+                    if (rowTokens.intersect(dbTokens).isNotEmpty()) {
+                        return@firstOrNull true
+                    }
+                }
+
+                false
             }
             if (shiftedMatch != null) {
                 usedDbTxIds.add(shiftedMatch.id)
@@ -635,6 +659,84 @@ Date,Type,Direction,Amount,TDS,Description,Reference,Notes
             isTransferOut = isOut,
             counterpartyTransactions = counterpartyTransactions
         )
+    }
+
+    fun inferCounterpartyAccount(
+        description: String,
+        notes: String? = null,
+        currentAccountId: UUID?,
+        otherAccounts: List<BankAccountEntity>,
+        institutionsByPk: Map<Long, BankInstitutionEntity> = emptyMap()
+    ): BankAccountEntity? {
+        val candidates = otherAccounts.filter { it.id != currentAccountId && it.status != BankAccountStatus.ARCHIVED }
+        if (candidates.isEmpty()) return null
+        val haystack = "$description ${notes ?: ""}".lowercase(Locale.US)
+        if (haystack.isBlank()) return null
+
+        // 1. Account last-4 digits match (highest confidence)
+        val digitMatches = candidates.filter { acc ->
+            val num = acc.accountNumber?.trim() ?: ""
+            num.length >= 4 && haystack.contains(num.takeLast(4).lowercase(Locale.US))
+        }
+        if (digitMatches.size == 1) return digitMatches.first()
+
+        // 2. Nickname word/substring match
+        val nicknameMatches = candidates.filter { acc ->
+            val nick = acc.nickname.trim().lowercase(Locale.US)
+            nick.length >= 3 && haystack.contains(nick)
+        }
+        if (nicknameMatches.size == 1) return nicknameMatches.first()
+
+        // 3. Bank name / common alias match
+        val aliases = mapOf(
+            "sbi" to listOf("sbi", "state bank"),
+            "tmb" to listOf("tmb", "tamilnad mercantile"),
+            "axis" to listOf("axis", "axis bank"),
+            "hdfc" to listOf("hdfc", "hdfc bank"),
+            "canara" to listOf("canara", "canara bank"),
+            "icici" to listOf("icici", "icici bank"),
+            "kotak" to listOf("kotak"),
+            "pnb" to listOf("pnb", "punjab national")
+        )
+        val bankMatches = candidates.filter { acc ->
+            val bankLower = acc.bankName(acc.institutionPk?.let { institutionsByPk[it] }).trim().lowercase(Locale.US)
+            if (bankLower.isEmpty()) return@filter false
+            if (containsWord(bankLower, haystack)) return@filter true
+            aliases.any { (canonical, keys) ->
+                bankLower.contains(canonical) && keys.any { containsWord(it, haystack) }
+            }
+        }
+        if (bankMatches.size == 1) return bankMatches.first()
+
+        return null
+    }
+
+    private fun containsWord(token: String, text: String): Boolean {
+        if (token.isEmpty()) return false
+        val pattern = "\\b${Regex.escape(token)}\\b"
+        return Regex(pattern).containsMatchIn(text)
+    }
+
+    private fun extractBankTokens(text: String): Set<String> {
+        val lower = text.lowercase(Locale.US)
+        val known = listOf(
+            "sbi" to listOf("sbi", "state bank"),
+            "axis" to listOf("axis"),
+            "hdfc" to listOf("hdfc"),
+            "canara" to listOf("canara"),
+            "tmb" to listOf("tmb", "tamilnad mercantile"),
+            "icici" to listOf("icici"),
+            "kotak" to listOf("kotak"),
+            "pnb" to listOf("pnb", "punjab national"),
+            "ippb" to listOf("india post", "ippb")
+        )
+        val found = mutableSetOf<String>()
+        for ((canonical, terms) in known) {
+            if (terms.any { containsWord(it, lower) }) {
+                found.add(canonical)
+            }
+        }
+        return found
     }
 }
 

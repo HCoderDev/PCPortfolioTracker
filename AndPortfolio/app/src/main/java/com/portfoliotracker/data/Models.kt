@@ -653,6 +653,48 @@ data class AssetNoteEntity(
     val assetPk: Long? = null
 )
 
+enum class AppIdeaStatus(val rawValue: String) {
+    IDEA("Idea"),
+    PLANNED("Planned"),
+    IN_PROGRESS("In Progress"),
+    IMPLEMENTED("Implemented");
+
+    companion object {
+        fun fromRaw(raw: String?): AppIdeaStatus =
+            values().firstOrNull { it.rawValue.equals(raw?.trim(), ignoreCase = true) } ?: IDEA
+    }
+}
+
+enum class AppIdeaPriority(val rawValue: String, val sortRank: Int) {
+    HIGH("High", 0),
+    MEDIUM("Medium", 1),
+    LOW("Low", 2);
+
+    companion object {
+        fun fromRaw(raw: String?): AppIdeaPriority =
+            values().firstOrNull { it.rawValue.equals(raw?.trim(), ignoreCase = true) } ?: MEDIUM
+    }
+}
+
+data class AppIdeaNoteEntity(
+    val pk: Long = 0L,
+    val ent: Int = 28,
+    val opt: Int = 1,
+    val id: UUID = UUID.randomUUID(),
+    val title: String = "",
+    val details: String = "",
+    val area: String = "General",
+    val statusRaw: String = AppIdeaStatus.IDEA.rawValue,
+    val priorityRaw: String = AppIdeaPriority.MEDIUM.rawValue,
+    val isPinned: Boolean = false,
+    val createdAtMillis: Long = System.currentTimeMillis(),
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+    val implementedAtMillis: Long? = null
+) {
+    val status: AppIdeaStatus get() = AppIdeaStatus.fromRaw(statusRaw)
+    val priority: AppIdeaPriority get() = AppIdeaPriority.fromRaw(priorityRaw)
+}
+
 data class AssetReminderEntity(
     val pk: Long = 0L,
     val ent: Int = 3,

@@ -49,6 +49,7 @@ def create_app(config_class=Config):
     from app.routes.settings import settings_bp
     from app.routes.export import export_bp
     from app.routes.notes import notes_bp
+    from app.routes.app_ideas import app_ideas_bp
     from app.routes.buy_decision import buy_decision_bp
     from app.routes.cmp_updater import cmp_updater_bp
     from app.routes.banking import banking_bp
@@ -69,6 +70,7 @@ def create_app(config_class=Config):
     app.register_blueprint(settings_bp)
     app.register_blueprint(export_bp)
     app.register_blueprint(notes_bp)
+    app.register_blueprint(app_ideas_bp)
     app.register_blueprint(buy_decision_bp)
     app.register_blueprint(cmp_updater_bp)
     app.register_blueprint(banking_bp)

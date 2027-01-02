@@ -241,21 +241,34 @@ class BankingCalculator:
     @staticmethod
     def balance_history(account: dict, txs: list) -> list:
         has_opening_tx = any(t.get('transaction_type') == 'Opening Balance' for t in txs)
-        running = 0.0 if has_opening_tx else float(account.get('opening_balance') or 0.0)
-        sorted_txs = sorted(txs, key=lambda t: (t.get('transaction_date') or datetime.min.replace(tzinfo=timezone.utc), t.get('id', 0)))
-        points = []
-        if not has_opening_tx and account.get('opening_balance_date') and running != 0:
-            points.append({
-                'date': account['opening_balance_date'],
-                'date_str': account['opening_balance_date'].strftime('%d-%m-%Y'),
-                'balance': round(running, 2),
-            })
+        opening_bal = float(account.get('opening_balance') or 0.0)
+        sorted_txs = sorted(
+            txs,
+            key=lambda t: (t.get('transaction_date') or datetime.min.replace(tzinfo=timezone.utc), t.get('id', 0)),
+        )
+
+        daily_net_deltas = {}
+        if not has_opening_tx and (abs(opening_bal) > 1e-9 or not sorted_txs):
+            open_dt = account.get('opening_balance_date') or (
+                sorted_txs[0].get('transaction_date') if sorted_txs else datetime.now(timezone.utc)
+            )
+            open_day = _utc_start_of_day(open_dt).date()
+            daily_net_deltas[open_day] = daily_net_deltas.get(open_day, 0.0) + opening_bal
+
         for t in sorted_txs:
-            running += float(t.get('signed_amount') or 0.0)
             dt = t.get('transaction_date') or datetime.now(timezone.utc)
+            day = _utc_start_of_day(dt).date()
+            daily_net_deltas[day] = daily_net_deltas.get(day, 0.0) + float(t.get('signed_amount') or 0.0)
+
+        ordered_days = sorted(daily_net_deltas.keys())
+        running = 0.0
+        points = []
+        for day in ordered_days:
+            running += daily_net_deltas[day]
+            day_dt = datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
             points.append({
-                'date': dt,
-                'date_str': dt.strftime('%d-%m-%Y'),
+                'date': day_dt,
+                'date_str': day.strftime('%d-%m-%Y'),
                 'balance': round(running, 2),
             })
         return points
@@ -724,6 +737,22 @@ class BankingService:
 
         BankTransactionRepository.set_transfer_link(tx['id'], group_uuid, peer_acc['uuid'], imported_type)
         BankTransactionRepository.set_transfer_link(peer['id'], group_uuid, tx_acc['uuid'], peer_type)
+
+        stamp = datetime.now(timezone.utc).strftime('%d-%m-%Y %H:%M UTC')
+        old_p_log = (peer.get('audit_log') or '').strip()
+        p_log = f"{old_p_log}\nPaired with {tx_acc['display_title']} on {stamp}".strip() if old_p_log else f"Paired with {tx_acc['display_title']} on {stamp}"
+        p_ref = (peer.get('reference_number') or '').strip() or (tx.get('reference_number') or '').strip()
+        BankTransactionRepository.update(peer['id'], {
+            'amount': peer['amount'],
+            'transaction_date': peer.get('transaction_date'),
+            'transaction_type': peer_type,
+            'entry_side': peer['entry_side'],
+            'description': peer.get('description') or peer_type,
+            'notes': peer.get('notes') or '',
+            'reference_number': p_ref,
+            'audit_log': p_log,
+            'linked_expense_uuid': peer.get('linked_expense_uuid'),
+        })
         return {
             'imported_tx_id': tx['id'],
             'existing_peer_tx_id': peer['id'],
@@ -1430,6 +1459,81 @@ class BankingService:
                 'description': f"RD Installment #{next_num}: {fd['fd_name']}",
                 'idempotency_key': idem,
             })
+
+    @staticmethod
+    def matching_unlinked_fd_creation_debits(
+        account_id: int,
+        amount: float,
+        around_date: datetime,
+        tolerance_days: int = 5,
+    ) -> list:
+        target = round(float(amount or 0.0), 2)
+        if target <= 0 or not account_id or not around_date:
+            return []
+        target_day = _utc_start_of_day(around_date).date()
+        fd_keywords = (
+            'fixed deposit', 'term deposit', 'td initial', 'td payin',
+            'fd creation', 'open fd', 'recurring deposit',
+        )
+        txs = BankTransactionRepository.get_by_account(int(account_id))
+        matches = []
+        for t in txs:
+            if t.get('entry_side') != 'Debit':
+                continue
+            if t.get('linked_fd_uuid'):
+                continue
+            if t.get('transaction_type') in ('Opening Balance', 'FD Closure'):
+                continue
+            if abs(float(t.get('amount') or 0.0) - target) > 0.50:
+                continue
+            tx_dt = t.get('transaction_date')
+            if not tx_dt:
+                continue
+            day_diff = abs((_utc_start_of_day(tx_dt).date() - target_day).days)
+            if day_diff > tolerance_days:
+                continue
+            text = f"{t.get('description') or ''} {t.get('notes') or ''}".lower()
+            has_keyword = (t.get('transaction_type') == 'FD Creation') or any(k in text for k in fd_keywords)
+            if not (has_keyword or t.get('transaction_type') == 'Investment Outflow'):
+                continue
+            matches.append((0 if has_keyword else 1, day_diff, t))
+
+        matches.sort(key=lambda item: (item[0], item[1]))
+        return [
+            {
+                'id': t['id'],
+                'date_display': t['transaction_date'].strftime('%d %b %Y') if t.get('transaction_date') else '',
+                'date_iso': t['transaction_date'].strftime('%Y-%m-%d') if t.get('transaction_date') else '',
+                'description': t.get('description') or t.get('transaction_type') or '',
+                'amount': round(float(t.get('amount') or 0.0), 2),
+                'transaction_type': t.get('transaction_type') or '',
+            }
+            for _, _, t in matches
+        ]
+
+    @staticmethod
+    def linked_fd_creation_transactions(fd: dict) -> list:
+        if not fd or not fd.get('bank_account_id'):
+            return []
+        target_uuid = fd.get('uuid')
+        expected_key = f"fd-create-{target_uuid}"
+        txs = BankTransactionRepository.get_by_account(int(fd['bank_account_id']))
+        return [
+            t for t in txs
+            if t.get('transaction_type') == 'FD Creation'
+            and (t.get('linked_fd_uuid') == target_uuid or t.get('idempotency_key') == expected_key)
+        ]
+
+    @staticmethod
+    def remove_fd_creation_bank_debit(fd_id: int) -> int:
+        fd = FixedDepositRepository.get_by_id(int(fd_id))
+        if not fd:
+            raise BankingValidationError("Fixed Deposit not found.")
+        matching = BankingService.linked_fd_creation_transactions(fd)
+        for t in matching:
+            BankTransactionRepository.delete(t['id'])
+        FixedDepositRepository.update_fields(int(fd_id), {'ZDEDUCTFROMBANKBALANCE': 0})
+        return len(matching)
 
     @staticmethod
     def record_fd_interest(

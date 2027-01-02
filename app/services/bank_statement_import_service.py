@@ -306,6 +306,98 @@ def _effective_net(row: dict) -> float:
     return gross
 
 
+def _contains_word(token: str, text: str) -> bool:
+    if not token:
+        return False
+    return re.search(rf'\b{re.escape(token)}\b', text) is not None
+
+
+def _extract_bank_tokens(text: str) -> set:
+    lower = (text or '').lower()
+    known = [
+        ('sbi', ['sbi', 'state bank']),
+        ('axis', ['axis']),
+        ('hdfc', ['hdfc']),
+        ('canara', ['canara']),
+        ('tmb', ['tmb', 'tamilnad mercantile']),
+        ('icici', ['icici']),
+        ('kotak', ['kotak']),
+        ('pnb', ['pnb', 'punjab national']),
+        ('ippb', ['india post', 'ippb']),
+    ]
+    found = set()
+    for canonical, terms in known:
+        if any(_contains_word(term, lower) for term in terms):
+            found.add(canonical)
+    return found
+
+
+def infer_counterparty_account(
+    description: str,
+    notes: str = '',
+    current_account_id: int = None,
+    other_accounts: list = None,
+) -> dict:
+    candidates = [
+        a for a in (other_accounts or [])
+        if a.get('id') != current_account_id and a.get('status') != 'Archived'
+    ]
+    if not candidates:
+        return None
+    haystack = f"{description or ''} {notes or ''}".lower()
+    if not haystack.strip():
+        return None
+
+    # 1. Account last-4 digits match (highest confidence)
+    digit_matches = []
+    for acc in candidates:
+        num = (acc.get('account_number') or '').strip()
+        if len(num) >= 4 and num[-4:].lower() in haystack:
+            digit_matches.append(acc)
+    if len(digit_matches) == 1:
+        return digit_matches[0]
+
+    # 2. Nickname word/substring match
+    nickname_matches = []
+    for acc in candidates:
+        nick = (acc.get('nickname') or '').strip().lower()
+        if len(nick) >= 3 and nick in haystack:
+            nickname_matches.append(acc)
+    if len(nickname_matches) == 1:
+        return nickname_matches[0]
+
+    # 3. Bank name / common alias match
+    aliases = {
+        'sbi': ['sbi', 'state bank'],
+        'tmb': ['tmb', 'tamilnad mercantile'],
+        'axis': ['axis', 'axis bank'],
+        'hdfc': ['hdfc', 'hdfc bank'],
+        'canara': ['canara', 'canara bank'],
+        'icici': ['icici', 'icici bank'],
+        'kotak': ['kotak'],
+        'pnb': ['pnb', 'punjab national'],
+    }
+    bank_matches = []
+    for acc in candidates:
+        bank_lower = (acc.get('bank_name') or '').strip().lower()
+        if not bank_lower:
+            continue
+        if _contains_word(bank_lower, haystack):
+            bank_matches.append(acc)
+            continue
+        matched_alias = False
+        for canonical, keys in aliases.items():
+            if canonical in bank_lower and any(_contains_word(k, haystack) for k in keys):
+                matched_alias = True
+                break
+        if matched_alias:
+            bank_matches.append(acc)
+    if len(bank_matches) == 1:
+        return bank_matches[0]
+
+    return None
+
+
 def _amount_matches(row: dict, db_tx: dict) -> bool:
     gross = float(row.get('amount') or 0.0)
     net = _effective_net(row)
@@ -388,7 +480,27 @@ def detect_duplicates(rows: list, existing_txs: list) -> list:
             db_desc = _norm_text(t.get('description'))
             ref_ok = bool(r_ref and db_ref and r_ref == db_ref)
             desc_ok = bool(r_desc and db_desc and (r_desc == db_desc or r_desc in db_desc or db_desc in r_desc))
-            if ref_ok or desc_ok:
+
+            row_text_lower = f"{row.get('raw_type') or ''} {row.get('description') or ''} {row.get('notes') or ''}".lower()
+            fd_ok = (
+                t.get('transaction_type') == 'FD Creation'
+                and (
+                    row.get('transaction_type') == 'FD Creation'
+                    or 'fixed deposit' in row_text_lower
+                    or 'term deposit' in row_text_lower
+                    or 'td initial' in row_text_lower
+                    or 'td payin' in row_text_lower
+                )
+            )
+
+            transfer_types = {'Bank Transfer Out', 'Bank Transfer In'}
+            transfer_ok = False
+            if row.get('transaction_type') in transfer_types and t.get('transaction_type') in transfer_types:
+                row_tokens = _extract_bank_tokens(f"{row.get('description') or ''} {row.get('notes') or ''}")
+                db_tokens = _extract_bank_tokens(f"{t.get('description') or ''} {t.get('notes') or ''}")
+                transfer_ok = bool(row_tokens & db_tokens)
+
+            if ref_ok or desc_ok or fd_ok or transfer_ok:
                 match = t
                 break
         if match:
@@ -527,6 +639,24 @@ def build_parsed_rows(grid: list, header_offset: int, col_map: dict, type_overri
 
     existing_txs = BankTransactionRepository.get_by_account(account['id'])
     detect_duplicates(parsed_rows, existing_txs)
+
+    other_accounts = [
+        a for a in BankAccountRepository.get_all(include_archived=False)
+        if a.get('id') != account.get('id')
+    ]
+    for row in parsed_rows:
+        if row.get('is_valid') and row.get('transaction_type') in ('Bank Transfer Out', 'Bank Transfer In'):
+            inferred_cp = infer_counterparty_account(
+                description=row.get('description') or '',
+                notes=row.get('notes') or '',
+                current_account_id=account.get('id'),
+                other_accounts=other_accounts,
+            )
+            if inferred_cp:
+                matches = find_matching_unlinked_counterparty_txs(row, inferred_cp['id'])
+                if matches:
+                    row['counterparty_account_id'] = inferred_cp['id']
+                    row['linked_counterparty_tx_id'] = matches[0]['id']
 
     return {
         'headers': headers,

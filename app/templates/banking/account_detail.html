@@ -573,7 +573,7 @@ function onTxSalaryToggle(checked) {
     new Chart(el, {
         type: 'line',
         data: {
-            labels: hist.map(p => p.date),
+            labels: hist.map(p => p.date_str || p.date),
             datasets: [{
                 label: 'Balance (₹)',
                 data: hist.map(p => p.balance),

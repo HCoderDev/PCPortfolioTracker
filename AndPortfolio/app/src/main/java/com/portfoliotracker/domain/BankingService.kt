@@ -11,6 +11,7 @@ import com.portfoliotracker.domain.Formatters.formattedINR
 import com.portfoliotracker.domain.Formatters.rounded
 import java.math.BigDecimal
 import java.util.Calendar
+import java.util.Locale
 import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.max
@@ -788,6 +789,12 @@ class BankingService(private val store: SwiftDataSqliteStore) {
 
         store.inTransaction { db ->
             val now = System.currentTimeMillis()
+            val stamp = Formatters.formatDateTimeAbbreviated(now)
+            val importedTitle = state.displayTitleFor(importedAccount)
+            val newPeerLog = listOfNotNull(
+                peer.auditLog?.trim()?.takeIf { it.isNotEmpty() },
+                "Paired with $importedTitle on $stamp"
+            ).joinToString("\n")
             store.updateRow(db, "ZBANKTRANSACTION", tx.pk, ContentValues().apply {
                 putUuid("ZTRANSFERGROUPID", groupId)
                 putUuid("ZCOUNTERPARTYACCOUNTID", counterpartyAccount.id)
@@ -797,6 +804,10 @@ class BankingService(private val store: SwiftDataSqliteStore) {
                 putUuid("ZTRANSFERGROUPID", groupId)
                 putUuid("ZCOUNTERPARTYACCOUNTID", importedAccount.id)
                 put("ZTRANSACTIONTYPERAW", peerTypeRaw)
+                if (peer.referenceNumber.isNullOrBlank() && !tx.referenceNumber.isNullOrBlank()) {
+                    put("ZREFERENCENUMBER", tx.referenceNumber)
+                }
+                put("ZAUDITLOG", newPeerLog)
             })
             store.updateRow(db, "ZBANKACCOUNT", importedAccount.pk, ContentValues().apply { putTimestamp("ZUPDATEDAT", now) })
             store.updateRow(db, "ZBANKACCOUNT", counterpartyAccount.pk, ContentValues().apply { putTimestamp("ZUPDATEDAT", now) })
@@ -1052,6 +1063,53 @@ class BankingService(private val store: SwiftDataSqliteStore) {
                     }.thenByDescending { it.createdAtMillis }
                 )
         }
+
+        fun matchingUnlinkedFDCreationDebits(
+            accountTransactions: List<BankTransactionEntity>,
+            amount: BigDecimal,
+            aroundDateMillis: Long,
+            toleranceDays: Int = 5
+        ): List<BankTransactionEntity> {
+            if (amount <= BigDecimal.ZERO) return emptyList()
+            val tolerance = BigDecimal("0.50")
+            val fdKeywords = listOf(
+                "fixed deposit", "term deposit", "td initial", "td payin",
+                "fd creation", "open fd", "recurring deposit"
+            )
+            return accountTransactions
+                .filter { tx ->
+                    if (tx.entrySide != LedgerEntrySide.DEBIT) return@filter false
+                    if (tx.linkedFDId != null) return@filter false
+                    if (tx.transactionType == BankTransactionType.OPENING_BALANCE || tx.transactionType == BankTransactionType.FD_CLOSURE) {
+                        return@filter false
+                    }
+                    if (tx.amount.subtract(amount).abs() > tolerance) return@filter false
+                    val diff = abs(Formatters.calendarDaysBetween(tx.transactionDateMillis, aroundDateMillis))
+                    if (diff > toleranceDays) return@filter false
+                    val text = "${tx.txDescription} ${tx.notes ?: ""}".lowercase(Locale.US)
+                    val hasKeyword = tx.transactionType == BankTransactionType.FD_CREATION || fdKeywords.any { text.contains(it) }
+                    hasKeyword || tx.transactionType == BankTransactionType.INVESTMENT_OUTFLOW
+                }
+                .sortedWith(
+                    compareByDescending<BankTransactionEntity> { tx ->
+                        val text = "${tx.txDescription} ${tx.notes ?: ""}".lowercase(Locale.US)
+                        fdKeywords.any { text.contains(it) }
+                    }.thenBy { tx ->
+                        abs(tx.transactionDateMillis - aroundDateMillis)
+                    }
+                )
+        }
+
+        fun linkedFDCreationTransactions(
+            fd: FixedDepositEntity,
+            accountTransactions: List<BankTransactionEntity>
+        ): List<BankTransactionEntity> {
+            val expectedKey = "fd-create-${fd.id}"
+            return accountTransactions.filter { tx ->
+                tx.transactionType == BankTransactionType.FD_CREATION &&
+                    (tx.linkedFDId == fd.id || tx.idempotencyKey == expectedKey)
+            }
+        }
     }
 
     fun ensureDefaultCashInHandAccount(categoryPk: Long? = null): BankAccountEntity {
@@ -1145,6 +1203,37 @@ class BankingService(private val store: SwiftDataSqliteStore) {
     }
 
     // MARK: - Fixed Deposits & RD
+
+    fun removeFDCreationBankDebit(fd: FixedDepositEntity): Int {
+        val state = store.state.value
+        val accountPk = fd.bankAccountPk
+        if (accountPk == null) {
+            store.inTransaction { db ->
+                val now = System.currentTimeMillis()
+                store.updateRow(db, "ZFIXEDDEPOSIT", fd.pk, ContentValues().apply {
+                    put("ZDEDUCTFROMBANKBALANCE", 0)
+                    putTimestamp("ZUPDATEDAT", now)
+                })
+            }
+            return 0
+        }
+        val accountTxs = state.transactionsForBankAccount(accountPk)
+        val matchingTxs = linkedFDCreationTransactions(fd, accountTxs)
+        store.inTransaction { db ->
+            val now = System.currentTimeMillis()
+            matchingTxs.forEach { tx ->
+                store.deleteRow(db, "ZBANKTRANSACTION", tx.pk)
+            }
+            store.updateRow(db, "ZFIXEDDEPOSIT", fd.pk, ContentValues().apply {
+                put("ZDEDUCTFROMBANKBALANCE", 0)
+                putTimestamp("ZUPDATEDAT", now)
+            })
+            store.updateRow(db, "ZBANKACCOUNT", accountPk, ContentValues().apply {
+                putTimestamp("ZUPDATEDAT", now)
+            })
+        }
+        return matchingTxs.size
+    }
 
     fun createFixedDeposit(
         bankAccount: BankAccountEntity,

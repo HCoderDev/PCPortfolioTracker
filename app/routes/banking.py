@@ -809,6 +809,24 @@ def create_fd():
         return redirect(request.referrer or url_for('banking.fds_list'))
 
 
+@banking_bp.route('/banking/fds/matching-bank-debits', methods=['POST'])
+def fd_matching_bank_debits():
+    payload = request.get_json(silent=True) or {}
+    raw_acc_id = payload.get('bank_account_id')
+    raw_amt = payload.get('amount')
+    raw_date = (payload.get('booking_date') or '').strip()
+    if not raw_acc_id:
+        return jsonify({'success': True, 'matches': []})
+    try:
+        acc_id = int(raw_acc_id)
+        amt = float(raw_amt or 0.0)
+        b_dt = _parse_date(raw_date)
+    except Exception:
+        return jsonify({'success': True, 'matches': []})
+    matches = BankingService.matching_unlinked_fd_creation_debits(acc_id, amt, b_dt)
+    return jsonify({'success': True, 'matches': matches})
+
+
 @banking_bp.route('/banking/fds/<int:fd_id>')
 def fd_detail(fd_id: int):
     fd = FixedDepositRepository.get_by_id(fd_id)
@@ -833,6 +851,17 @@ def fd_detail(fd_id: int):
     root_uuid = BankingService._find_root_fd_uuid(fd)
     renewal_chain = [r for r in all_renewals if r['root_fd_uuid'] == root_uuid]
 
+    linked_fd_creation_txs = BankingService.linked_fd_creation_transactions(fd)
+    matching_statement_debits = (
+        BankingService.matching_unlinked_fd_creation_debits(
+            fd['bank_account_id'],
+            fd.get('principal_amount') or 0.0,
+            fd.get('booking_date') or today,
+        )
+        if fd.get('bank_account_id')
+        else []
+    )
+
     return render_template(
         'banking/fd_detail.html',
         fd=fd,
@@ -845,8 +874,23 @@ def fd_detail(fd_id: int):
         maturity_quote=mat_quote,
         progress_pct=progress_pct,
         renewal_chain=renewal_chain,
+        linked_fd_creation_txs=linked_fd_creation_txs,
+        matching_statement_debits=matching_statement_debits,
         today_iso=today.strftime('%Y-%m-%d'),
     )
+
+
+@banking_bp.route('/banking/fds/<int:fd_id>/remove-duplicate-debit', methods=['POST'])
+def remove_fd_duplicate_debit(fd_id: int):
+    try:
+        removed = BankingService.remove_fd_creation_bank_debit(fd_id)
+        if removed > 0:
+            flash(f"Removed {removed} FD Creation debit entry. Linked bank balance has been recalculated.", "success")
+        else:
+            flash("No auto-generated FD Creation debit was found on the linked bank account.", "info")
+    except Exception as e:
+        flash(f"Failed to remove FD creation debit: {e}", "danger")
+    return redirect(url_for('banking.fd_detail', fd_id=fd_id))
 
 
 @banking_bp.route('/banking/fds/<int:fd_id>/rd-installment', methods=['POST'])

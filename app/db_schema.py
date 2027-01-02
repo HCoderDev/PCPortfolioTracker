@@ -365,6 +365,23 @@ NEW_TABLES_SQL = [
         ZLINKEDCREDITCARDTRANSACTIONID BLOB
     );
     """,
+    """
+    CREATE TABLE IF NOT EXISTS ZAPPIDEANOTE (
+        Z_PK INTEGER PRIMARY KEY,
+        Z_ENT INTEGER,
+        Z_OPT INTEGER,
+        ZISPINNED INTEGER DEFAULT 0,
+        ZCREATEDAT TIMESTAMP,
+        ZIMPLEMENTEDAT TIMESTAMP,
+        ZUPDATEDAT TIMESTAMP,
+        ZAREA VARCHAR,
+        ZDETAILS VARCHAR,
+        ZPRIORITYRAW VARCHAR,
+        ZSTATUSRAW VARCHAR,
+        ZTITLE VARCHAR,
+        ZID BLOB
+    );
+    """,
 ]
 
 ENTITY_NAMES = [
@@ -381,6 +398,7 @@ ENTITY_NAMES = [
     "CreditCardTransaction",
     "ExpenseCategory",
     "ExpenseEntry",
+    "AppIdeaNote",
 ]
 
 
@@ -425,6 +443,9 @@ def ensure_schema(db):
 
     if "ZASSET" in existing_tables:
         db.execute("CREATE INDEX IF NOT EXISTS ZASSET_ZBROKER_INDEX ON ZASSET (ZBROKER);")
+    if "ZAPPIDEANOTE" in existing_tables:
+        db.execute("CREATE INDEX IF NOT EXISTS ZAPPIDEANOTE_ZUPDATEDAT_INDEX ON ZAPPIDEANOTE (ZUPDATEDAT);")
+        db.execute("CREATE INDEX IF NOT EXISTS ZAPPIDEANOTE_ZSTATUSRAW_INDEX ON ZAPPIDEANOTE (ZSTATUSRAW);")
 
     # Ensure Z_PRIMARYKEY entries exist for newly added entities
     pk_rows = db.execute("SELECT Z_ENT, Z_NAME FROM Z_PRIMARYKEY;").fetchall()

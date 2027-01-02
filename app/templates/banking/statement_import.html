@@ -469,6 +469,53 @@ function deselectDuplicates() { _parsedRows.forEach(r => { if (r.duplicate_statu
 function deselectAllRows() { _parsedRows.forEach(r => { r.is_selected = false; }); renderReviewTable(); }
 
 let _pendingPeerTxId = '';
+let _autoSelectFirstPeer = false;
+
+function inferCounterpartyAccountJS(description, notes, otherAccs) {
+    const candidates = (otherAccs || []).filter(a => a.status !== 'Archived');
+    if (!candidates.length) return null;
+    const haystack = ((description || '') + ' ' + (notes || '')).toLowerCase();
+    if (!haystack.trim()) return null;
+
+    const digitMatches = candidates.filter(a => {
+        const num = (a.account_number || '').trim();
+        return num.length >= 4 && haystack.includes(num.slice(-4).toLowerCase());
+    });
+    if (digitMatches.length === 1) return digitMatches[0];
+
+    const nickMatches = candidates.filter(a => {
+        const nick = (a.nickname || '').trim().toLowerCase();
+        return nick.length >= 3 && haystack.includes(nick);
+    });
+    if (nickMatches.length === 1) return nickMatches[0];
+
+    const containsWord = (tok, text) => {
+        if (!tok) return false;
+        const esc = tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        return new RegExp(`\\b${esc}\\b`).test(text);
+    };
+    const aliases = {
+        sbi: ['sbi', 'state bank'],
+        tmb: ['tmb', 'tamilnad mercantile'],
+        axis: ['axis', 'axis bank'],
+        hdfc: ['hdfc', 'hdfc bank'],
+        canara: ['canara', 'canara bank'],
+        icici: ['icici', 'icici bank'],
+        kotak: ['kotak'],
+        pnb: ['pnb', 'punjab national'],
+    };
+    const bankMatches = candidates.filter(a => {
+        const b = (a.bank_name || '').trim().toLowerCase();
+        if (!b) return false;
+        if (containsWord(b, haystack)) return true;
+        for (const [canon, keys] of Object.entries(aliases)) {
+            if (b.includes(canon) && keys.some(k => containsWord(k, haystack))) return true;
+        }
+        return false;
+    });
+    if (bankMatches.length === 1) return bankMatches[0];
+    return null;
+}
 
 function openEditParsedRow(i, startAsTransfer = false) {
     const r = _parsedRows[i];
@@ -493,12 +540,17 @@ function openEditParsedRow(i, startAsTransfer = false) {
             ? 'Bank Transfer In'
             : 'Bank Transfer Out';
         document.getElementById('epr_transfer_dir').value = dir;
-        const cpVal = r.counterparty_account_id ? String(r.counterparty_account_id) : (OTHER_ACCOUNTS[0] ? String(OTHER_ACCOUNTS[0].id) : '');
+        const inferred = inferCounterpartyAccountJS(r.description, r.notes, OTHER_ACCOUNTS);
+        const cpVal = r.counterparty_account_id
+            ? String(r.counterparty_account_id)
+            : (inferred ? String(inferred.id) : (OTHER_ACCOUNTS[0] ? String(OTHER_ACCOUNTS[0].id) : ''));
         document.getElementById('epr_cp_acc').value = cpVal;
         _pendingPeerTxId = r.linked_counterparty_tx_id ? String(r.linked_counterparty_tx_id) : '';
+        _autoSelectFirstPeer = !r.linked_counterparty_tx_id;
     } else {
         document.getElementById('epr_cp_acc').value = OTHER_ACCOUNTS[0] ? String(OTHER_ACCOUNTS[0].id) : '';
         _pendingPeerTxId = '';
+        _autoSelectFirstPeer = false;
     }
 
     syncTransferModalUi(true);
@@ -515,10 +567,16 @@ function onTransferToggleChange() {
             : 'Bank Transfer Out';
         document.getElementById('epr_transfer_dir').value = dir;
         if (!document.getElementById('epr_cp_acc').value && OTHER_ACCOUNTS[0]) {
-            document.getElementById('epr_cp_acc').value = String(OTHER_ACCOUNTS[0].id);
+            const inferred = inferCounterpartyAccountJS(
+                document.getElementById('epr_desc').value,
+                document.getElementById('epr_notes').value,
+                OTHER_ACCOUNTS
+            );
+            document.getElementById('epr_cp_acc').value = inferred ? String(inferred.id) : String(OTHER_ACCOUNTS[0].id);
         }
         document.getElementById('epr_tds').value = 0;
         _pendingPeerTxId = '';
+        _autoSelectFirstPeer = true;
     } else {
         const curType = document.getElementById('epr_type').value;
         if (curType === 'Bank Transfer Out' || curType === 'Bank Transfer In') {
@@ -532,7 +590,10 @@ function onTransferToggleChange() {
 }
 
 function onTransferFieldsChange(resetPeer = false) {
-    if (resetPeer) _pendingPeerTxId = '';
+    if (resetPeer) {
+        _pendingPeerTxId = '';
+        _autoSelectFirstPeer = true;
+    }
     syncTransferModalUi(true);
 }
 
@@ -619,9 +680,12 @@ async function refreshCounterpartyMatches(cpId) {
         });
         if (_pendingPeerTxId && matches.some(m => String(m.id) === String(_pendingPeerTxId))) {
             peerSelect.value = String(_pendingPeerTxId);
+        } else if (_autoSelectFirstPeer && matches.length > 0) {
+            peerSelect.value = String(matches[0].id);
         } else {
             peerSelect.value = '';
         }
+        _autoSelectFirstPeer = false;
         peerHint.textContent = matches.length
             ? `${matches.length} matching unlinked entry(s) found in ${cpAcc ? cpAcc.display_title : 'other account'} (±3 days).`
             : `No unlinked matching entry found (±3 days) — importing will auto-create the paired leg in ${cpAcc ? cpAcc.display_title : 'the other account'}.`;
