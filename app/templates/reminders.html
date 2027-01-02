@@ -146,7 +146,8 @@ function openEditReminderModal(r) {
     document.getElementById('editReminderForm').action = '/reminders/edit/' + r.id;
     document.getElementById('erem_title').value = r.title || '';
     document.getElementById('erem_asset_id').value = r.asset_id ? String(r.asset_id) : '';
-    document.getElementById('erem_date').value = r.event_date || '';
+    if (window.setAppDateInput) window.setAppDateInput('erem_date', r.event_date || '');
+    else document.getElementById('erem_date').value = r.event_date || '';
     document.getElementById('erem_notes').value = r.notes || '';
     document.getElementById('erem_done').checked = !!r.is_completed;
     document.getElementById('editReminderModal').classList.remove('hidden');

@@ -501,11 +501,11 @@ function openAccModal(id) {
     if (id === 'txModal') onTxModalTypeChange();
 }
 function closeAccModal(id) { document.getElementById(id).classList.add('hidden'); }
-const DEFAULT_DEBIT_TYPES = new Set({{ default_debit_types | tojson }});
-const EXPENSE_LINKABLE_TYPES = new Set({{ expense_linkable_types | tojson }});
-const IS_CASH_ACCOUNT = {{ 'true' if account.is_cash_in_hand else 'false' }};
-let _etxPrevType = '';
-let _etxLocked = false;
+var DEFAULT_DEBIT_TYPES = new Set({{ default_debit_types | tojson }});
+var EXPENSE_LINKABLE_TYPES = new Set({{ expense_linkable_types | tojson }});
+var IS_CASH_ACCOUNT = {{ 'true' if account.is_cash_in_hand else 'false' }};
+var _etxPrevType = '';
+var _etxLocked = false;
 
 function effectiveSideFor(txType, sideVal) {
     if (txType === 'Adjustment') return sideVal || 'Credit';

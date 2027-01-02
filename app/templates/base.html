@@ -464,7 +464,7 @@
                             <i class="fa-solid fa-chart-pie w-4 text-center text-xs"></i>
                             <span>Dashboard</span>
                         </a>
-                        <a href="{{ url_for('assets.list_assets') }}" class="flex items-center space-x-3 px-3 py-2 rounded-xl text-sm font-medium transition-all {% if 'assets' in request.endpoint %}bg-indigo-600/90 text-white shadow-sm font-semibold{% else %}text-slate-400 hover:text-slate-200 hover:bg-slate-800/50{% endif %}">
+                        <a href="{{ url_for('assets.list_assets') }}" class="flex items-center space-x-3 px-3 py-2 rounded-xl text-sm font-medium transition-all {% if request.endpoint and request.endpoint.startswith('assets.') and request.endpoint != 'assets.bulk_update' %}bg-indigo-600/90 text-white shadow-sm font-semibold{% else %}text-slate-400 hover:text-slate-200 hover:bg-slate-800/50{% endif %}">
                             <i class="fa-solid fa-wallet w-4 text-center text-xs"></i>
                             <span>All Assets</span>
                         </a>
@@ -570,15 +570,15 @@
                 <div>
                     <p class="px-3 text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-2">Settings</p>
                     <div class="space-y-0.5">
-                        <a href="{{ url_for('settings.list_brokers') }}" class="flex items-center space-x-3 px-3 py-2 rounded-xl text-sm font-medium text-slate-400 hover:text-slate-200 hover:bg-slate-800/50 transition">
+                        <a href="{{ url_for('settings.list_brokers') }}" class="flex items-center space-x-3 px-3 py-2 rounded-xl text-sm font-medium transition-all {% if request.endpoint == 'settings.list_brokers' %}bg-indigo-600/90 text-white shadow-sm font-semibold{% else %}text-slate-400 hover:text-slate-200 hover:bg-slate-800/50{% endif %}">
                             <i class="fa-solid fa-building-columns w-4 text-center text-xs"></i>
                             <span>Brokers</span>
                         </a>
-                        <a href="{{ url_for('settings.list_currencies') }}" class="flex items-center space-x-3 px-3 py-2 rounded-xl text-sm font-medium text-slate-400 hover:text-slate-200 hover:bg-slate-800/50 transition">
+                        <a href="{{ url_for('settings.list_currencies') }}" class="flex items-center space-x-3 px-3 py-2 rounded-xl text-sm font-medium transition-all {% if request.endpoint == 'settings.list_currencies' %}bg-indigo-600/90 text-white shadow-sm font-semibold{% else %}text-slate-400 hover:text-slate-200 hover:bg-slate-800/50{% endif %}">
                             <i class="fa-solid fa-coins w-4 text-center text-xs"></i>
                             <span>Currencies</span>
                         </a>
-                        <a href="{{ url_for('export.index') }}" class="flex items-center space-x-3 px-3 py-2 rounded-xl text-sm font-medium text-slate-400 hover:text-slate-200 hover:bg-slate-800/50 transition">
+                        <a href="{{ url_for('export.index') }}" class="flex items-center space-x-3 px-3 py-2 rounded-xl text-sm font-medium transition-all {% if request.endpoint == 'export.index' %}bg-indigo-600/90 text-white shadow-sm font-semibold{% else %}text-slate-400 hover:text-slate-200 hover:bg-slate-800/50{% endif %}">
                             <i class="fa-solid fa-database w-4 text-center text-xs"></i>
                             <span>Export & Database</span>
                         </a>
@@ -690,6 +690,71 @@
         document.addEventListener('DOMContentLoaded', updateThemeIcon);
 
 
+        function onPageReady(fn) {
+            if (document.readyState === 'loading') {
+                document.addEventListener('DOMContentLoaded', fn);
+            } else {
+                fn();
+            }
+        }
+        window.onPageReady = onPageReady;
+
+        function applySpaDocument(doc, url, pushState = true) {
+            const newMain = doc.querySelector('main');
+            const currentMain = document.querySelector('main');
+
+            if (newMain && currentMain) {
+                currentMain.innerHTML = newMain.innerHTML;
+            }
+
+            const newTitle = doc.querySelector('title');
+            if (newTitle) {
+                document.title = newTitle.innerText;
+            }
+
+            if (pushState && url && window.location.href !== url) {
+                history.pushState({ url: url }, '', url);
+            }
+
+            const path = new URL(url || window.location.href, window.location.origin).pathname;
+            document.querySelectorAll('#sidebar nav a').forEach(a => {
+                const aPath = new URL(a.href, window.location.origin).pathname;
+                const isBankSub = aPath === '/banking' && path.startsWith('/banking') && path !== '/banking/diagnostics';
+                const isMatch = aPath === path
+                    || (aPath === '/assets' && path.startsWith('/assets') && path !== '/assets/bulk-update')
+                    || (aPath === '/categories' && path.startsWith('/categories'))
+                    || (aPath === '/buy-decision-helper' && path.startsWith('/buy-decision-helper'))
+                    || isBankSub;
+                const baseCls = aPath === '/banking' ? 'flex items-center justify-between px-3 py-2 rounded-xl text-sm font-medium transition-all ' : 'flex items-center space-x-3 px-3 py-2 rounded-xl text-sm font-medium transition-all ';
+                if (isMatch) {
+                    a.className = baseCls + "bg-indigo-600/90 text-white shadow-sm font-semibold";
+                } else {
+                    a.className = baseCls + "text-slate-400 hover:text-slate-200 hover:bg-slate-800/50";
+                }
+            });
+
+            if (currentMain) {
+                const scripts = currentMain.querySelectorAll('script');
+                scripts.forEach(oldScript => {
+                    const newScript = document.createElement('script');
+                    Array.from(oldScript.attributes).forEach(attr => newScript.setAttribute(attr.name, attr.value));
+                    newScript.appendChild(document.createTextNode(oldScript.innerHTML));
+                    oldScript.parentNode.replaceChild(newScript, oldScript);
+                });
+            }
+
+            document.querySelectorAll('table[data-paginate]').forEach(t => {
+                const size = parseInt(t.getAttribute('data-paginate')) || 10;
+                if (!t.id) {
+                    t.id = 'table-' + Math.random().toString(36).substring(2, 9);
+                }
+                paginateTable(t.id, size);
+            });
+
+            updateThemeIcon();
+            initAppDatepickers();
+        }
+
         // Universal SPA Navigation Engine
         async function loadSpaPage(url, pushState = true) {
             try {
@@ -699,63 +764,7 @@
                 const html = await res.text();
                 const parser = new DOMParser();
                 const doc = parser.parseFromString(html, 'text/html');
-
-                const newMain = doc.querySelector('main');
-                const currentMain = document.querySelector('main');
-
-                if (newMain && currentMain) {
-                    currentMain.innerHTML = newMain.innerHTML;
-                }
-
-                const newTitle = doc.querySelector('title');
-                if (newTitle) {
-                    document.title = newTitle.innerText;
-                }
-
-                if (pushState && window.location.href !== url) {
-                    history.pushState({ url: url }, '', url);
-                }
-
-                // Update active sidebar nav styling
-                const path = new URL(url, window.location.origin).pathname;
-                document.querySelectorAll('#sidebar nav a').forEach(a => {
-                    const aPath = new URL(a.href, window.location.origin).pathname;
-                    const isBankSub = aPath === '/banking' && path.startsWith('/banking') && path !== '/banking/diagnostics';
-                    const isMatch = aPath === path
-                        || (path.startsWith('/assets') && aPath.startsWith('/assets'))
-                        || (path.startsWith('/categories') && aPath.startsWith('/categories'))
-                        || (path.startsWith('/buy-decision-helper') && aPath === '/buy-decision-helper')
-                        || isBankSub;
-                    const baseCls = aPath === '/banking' ? 'flex items-center justify-between px-3 py-2 rounded-xl text-sm font-medium transition-all ' : 'flex items-center space-x-3 px-3 py-2 rounded-xl text-sm font-medium transition-all ';
-                    if (isMatch) {
-                        a.className = baseCls + "bg-indigo-600/90 text-white shadow-sm font-semibold";
-                    } else {
-                        a.className = baseCls + "text-slate-400 hover:text-slate-200 hover:bg-slate-800/50";
-                    }
-                });
-
-                // Execute embedded scripts in new main element
-                if (currentMain) {
-                    const scripts = currentMain.querySelectorAll('script');
-                    scripts.forEach(oldScript => {
-                        const newScript = document.createElement('script');
-                        Array.from(oldScript.attributes).forEach(attr => newScript.setAttribute(attr.name, attr.value));
-                        newScript.appendChild(document.createTextNode(oldScript.innerHTML));
-                        oldScript.parentNode.replaceChild(newScript, oldScript);
-                    });
-                }
-
-                // Re-initialize tables or pagination
-                document.querySelectorAll('table[data-paginate]').forEach(t => {
-                    const size = parseInt(t.getAttribute('data-paginate')) || 10;
-                    if (!t.id) {
-                        t.id = 'table-' + Math.random().toString(36).substring(2, 9);
-                    }
-                    paginateTable(t.id, size);
-                });
-
-                updateThemeIcon();
-                initAppDatepickers();
+                applySpaDocument(doc, res.url || url, pushState);
                 window.scrollTo({ top: 0, behavior: 'smooth' });
             } catch (err) {
                 console.error('SPA load error:', err);
@@ -816,11 +825,9 @@
                     const html = await res.text();
                     const parser = new DOMParser();
                     const doc = parser.parseFromString(html, 'text/html');
-                    const newMain = doc.querySelector('main');
-                    const currentMain = document.querySelector('main');
-                    if (newMain && currentMain) {
-                        currentMain.innerHTML = newMain.innerHTML;
-                    }
+                    const redirected = Boolean(res.redirected && res.url && res.url !== window.location.href);
+                    applySpaDocument(doc, res.url || window.location.href, redirected);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
                 }
             } catch (err) {
                 console.error('Form SPA submit error:', err);
@@ -942,6 +949,30 @@
                 table._renderPage();
             }
         }
+
+        function toIsoDateStr(val) {
+            if (!val) return '';
+            const s = String(val).trim();
+            const mDmy = s.match(/^(\d{2})[-/](\d{2})[-/](\d{4})$/);
+            if (mDmy) return `${mDmy[3]}-${mDmy[2]}-${mDmy[1]}`;
+            const mYmd = s.match(/^(\d{4})[-/](\d{2})[-/](\d{2})$/);
+            if (mYmd) return `${mYmd[1]}-${mYmd[2]}-${mYmd[3]}`;
+            return s;
+        }
+        window.toIsoDateStr = toIsoDateStr;
+
+        function setAppDateInput(elOrId, val) {
+            const el = typeof elOrId === 'string' ? document.getElementById(elOrId) : elOrId;
+            if (!el) return;
+            const iso = toIsoDateStr(val || '');
+            if (el._flatpickr) {
+                if (iso) el._flatpickr.setDate(iso, false, "Y-m-d");
+                else el._flatpickr.clear(false);
+            } else {
+                el.value = iso;
+            }
+        }
+        window.setAppDateInput = setAppDateInput;
 
         function initAppDatepickers() {
             if (typeof flatpickr === 'undefined') return;

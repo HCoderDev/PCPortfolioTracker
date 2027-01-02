@@ -54,7 +54,7 @@
         <form method="GET" action="{{ url_for('banking.interest_income') }}" class="flex flex-wrap items-center gap-3">
             <select name="fy" class="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white">
                 <option value="all">All Financial Years</option>
-                {% for fy in available_fys %}<option value="{{ fy }}" {% if fy_filter == fy %}selected{% endif %}>FY {{ fy }}</option>{% endfor %}
+                {% for fy in available_fys %}<option value="{{ fy }}" {% if fy_filter == fy %}selected{% endif %}>{{ fy }}</option>{% endfor %}
             </select>
             <select name="type" class="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white">
                 <option value="all" {% if type_filter == 'all' %}selected{% endif %}>All Interest</option>

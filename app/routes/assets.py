@@ -338,11 +338,15 @@ def add_asset():
 
     holding_type = request.form.get('holding_type', 'investment')
     broker_id = int(request.form.get('broker_id')) if holding_type == 'brokerCash' and request.form.get('broker_id') else None
+    cat_raw = (request.form.get('category_id') or '').strip()
+    if not cat_raw:
+        flash("Category is required to create an asset.", "danger")
+        return redirect(url_for('assets.list_assets'))
 
     data = {
         'name': request.form.get('name', '').strip(),
         'current_price': float(request.form.get('current_price', 0.0) or 0.0),
-        'category_id': int(request.form.get('category_id')),
+        'category_id': int(cat_raw),
         'subcategory_id': int(request.form.get('subcategory_id')) if request.form.get('subcategory_id') else None,
         'tax_country': request.form.get('tax_country', 'India'),
         'tax_asset_type': request.form.get('tax_asset_type', 'equity'),
@@ -380,8 +384,11 @@ def edit_asset(asset_id: int):
     category_id_raw = request.form.get('category_id')
     category_id = int(category_id_raw) if category_id_raw is not None and category_id_raw != '' else existing.get('category_id')
 
-    subcategory_id_raw = request.form.get('subcategory_id')
-    subcategory_id = int(subcategory_id_raw) if subcategory_id_raw is not None and subcategory_id_raw != '' else existing.get('subcategory_id')
+    if 'subcategory_id' in request.form:
+        subcategory_id_raw = request.form.get('subcategory_id')
+        subcategory_id = int(subcategory_id_raw) if subcategory_id_raw else None
+    else:
+        subcategory_id = existing.get('subcategory_id')
 
     tax_country = request.form.get('tax_country', '').strip() or existing.get('tax_country', 'India')
     tax_asset_type = request.form.get('tax_asset_type', '').strip() or existing.get('tax_asset_type', 'equity')
@@ -557,8 +564,7 @@ def update_balance(asset_id: int):
             if asset.get('category_id'):
                 cat = CategoryRepository.get_by_id(asset['category_id'])
                 if cat:
-                    from datetime import datetime
-                    cat['last_updated_date'] = datetime.now()
+                    cat['last_updated_date'] = datetime.now(timezone.utc)
                     CategoryRepository.update(asset['category_id'], cat)
 
             msg = f"Updated balance for '{asset['name']}' to {new_price:,.2f}."

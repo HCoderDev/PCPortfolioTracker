@@ -1042,10 +1042,10 @@
         }
     }
 
-    const SUBCAT_DRILLDOWNS = {{ subcat_drilldowns | tojson | safe }};
-    const BROKER_DRILLDOWNS = {{ broker_drilldowns | tojson | safe }};
-    const CAT_DISP_CURR = {{ display_currency | tojson | safe }};
-    const CAT_NAME = {{ category.name | tojson | safe }};
+    var SUBCAT_DRILLDOWNS = {{ subcat_drilldowns | tojson | safe }};
+    var BROKER_DRILLDOWNS = {{ broker_drilldowns | tojson | safe }};
+    var CAT_DISP_CURR = {{ display_currency | tojson | safe }};
+    var CAT_NAME = {{ category.name | tojson | safe }};
 
     function formatDrillCurr(val) {
         const sym = CAT_DISP_CURR === 'USD' ? '$' : '₹';
@@ -1250,7 +1250,7 @@
         await markCategoryUpdated('custom', inputVal);
     }
 
-    let currentTimelineHorizon = 'lifetime'; // Lifetime is default
+    var currentTimelineHorizon = 'lifetime'; // Lifetime is default
 
     function formatTimestampDDMMYYYY(ts) {
         const d = new Date(ts);
@@ -1430,7 +1430,7 @@
 
     initCategoryGrowthTimelineChart();
 
-    const CMP_PRESETS_DATA = {{ cmp_presets | tojson }};
+    var CMP_PRESETS_DATA = {{ cmp_presets | tojson }};
     function openSubcatDriftModal() { document.getElementById('subcatDriftModal')?.classList.remove('hidden'); }
     function openCmpConfigModal() { document.getElementById('cmpConfigModal')?.classList.remove('hidden'); }
     function openBulkCmpModal() { document.getElementById('bulkCmpModal')?.classList.remove('hidden'); }
@@ -1482,7 +1482,7 @@
         }
     }
 
-    let _bulkCmpItems = [];
+    var _bulkCmpItems = [];
     async function runBulkCmpFetch() {
         const st = document.getElementById('bulkCmpStatus');
         const btn = document.getElementById('btnRunBulkFetch');

@@ -147,10 +147,10 @@
 </div>
 
 <script>
-const SHARED_ALL_ACCOUNTS = {{ (all_accounts if all_accounts is defined else accounts) | tojson }};
-const SHARED_DEFAULT_DEBITS = new Set({{ default_debit_types | tojson }});
-const SHARED_EXP_LINKABLE = new Set({{ expense_linkable_types | tojson }});
-let _etxState = {
+var SHARED_ALL_ACCOUNTS = {{ (all_accounts if all_accounts is defined else accounts) | tojson }};
+var SHARED_DEFAULT_DEBITS = new Set({{ default_debit_types | tojson }});
+var SHARED_EXP_LINKABLE = new Set({{ expense_linkable_types | tojson }});
+var _etxState = {
     prevType: 'Deposit',
     locked: false,
     isCash: false,
@@ -232,7 +232,8 @@ function openSharedEditTxFromBtn(btn) {
     document.getElementById('editTxForm').action = '/banking/transactions/' + d.id + '/edit';
     document.getElementById('etx_amount').value = (d.gross_amount != null && (d.transaction_type === 'Interest Credit' || d.transaction_type === 'FD Interest Payout')) ? d.gross_amount : d.amount;
     document.getElementById('etx_tds').value = d.tds_amount || 0;
-    document.getElementById('etx_date').value = d.date || '';
+    if (window.setAppDateInput) window.setAppDateInput('etx_date', d.date || '');
+    else document.getElementById('etx_date').value = d.date || '';
     document.getElementById('etx_desc').value = d.description || '';
     document.getElementById('etx_notes').value = d.notes || '';
     document.getElementById('etx_ref').value = d.reference_number || '';

@@ -411,7 +411,7 @@
         }
     }
 
-    const ADD_ASSET_SUBCATS = {{ (subcategories_by_cat or {}) | tojson }};
+    var ADD_ASSET_SUBCATS = {{ (subcategories_by_cat or {}) | tojson }};
     function onAssetCategoryChange() {
         const catSel = document.getElementById('add_asset_category_id');
         const subSel = document.getElementById('add_asset_subcategory_id');
@@ -425,12 +425,12 @@
             subSel.appendChild(opt);
         });
     }
-    document.addEventListener('DOMContentLoaded', () => {
+    (window.onPageReady || (fn => document.addEventListener('DOMContentLoaded', fn)))(() => {
         onAssetCategoryChange();
         onAssetHoldingTypeChange(document.getElementById('add_asset_holding_type'));
     });
 
-    let searchTimer = null;
+    var searchTimer = null;
     function onAssetSearchInput(input) {
         clearTimeout(searchTimer);
         searchTimer = setTimeout(() => {
@@ -451,7 +451,7 @@
     window.onAssetSearchInput = onAssetSearchInput;
     window.clearAssetSearch = clearAssetSearch;
 
-    document.addEventListener('DOMContentLoaded', () => {
+    (window.onPageReady || (fn => document.addEventListener('DOMContentLoaded', fn)))(() => {
         const sel = document.getElementById('add_asset_holding_type');
         if (sel) onAssetHoldingTypeChange(sel);
     });

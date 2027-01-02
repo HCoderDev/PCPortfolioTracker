@@ -923,7 +923,7 @@
         const rw = document.getElementById('contract_add_reinvest_wrap');
         if (rw) rw.classList.toggle('hidden', !isOut);
     }
-    document.addEventListener('DOMContentLoaded', () => {
+    (window.onPageReady || (fn => document.addEventListener('DOMContentLoaded', fn)))(() => {
         const isInv = '{{ asset.holding_type }}' === 'investment';
         const invPrice = document.getElementById('contract_edit_inv_price');
         const balPrice = document.getElementById('contract_edit_bal_price');
@@ -1119,7 +1119,7 @@
     }
     window.deleteCurrentTx = deleteCurrentTx;
 
-    let inflowsTxData = [
+    var inflowsTxData = [
         {% for tx in transactions %}
         {
             id: {{ tx.id }},
@@ -1138,7 +1138,7 @@
         {% endfor %}
     ];
 
-    let currentInflowPeriod = 'monthly';
+    var currentInflowPeriod = 'monthly';
 
     function initInflowsTab() {
         const yearSelect = document.getElementById('inflow-year-select');
@@ -1204,8 +1204,8 @@
     function updateInflowsView() {
         const monthVal = parseInt(document.getElementById('inflow-month-select')?.value || '1');
         const yearVal = parseInt(document.getElementById('inflow-year-select')?.value || new Date().getFullYear().toString());
-        const cStart = document.getElementById('inflow-custom-start')?.value || '';
-        const cEnd = document.getElementById('inflow-custom-end')?.value || '';
+        const cStart = window.toIsoDateStr ? window.toIsoDateStr(document.getElementById('inflow-custom-start')?.value || '') : (document.getElementById('inflow-custom-start')?.value || '');
+        const cEnd = window.toIsoDateStr ? window.toIsoDateStr(document.getElementById('inflow-custom-end')?.value || '') : (document.getElementById('inflow-custom-end')?.value || '');
 
         let filtered = [];
         if (currentInflowPeriod === 'lifetime') {
@@ -1322,7 +1322,7 @@
         if (interestEl) interestEl.innerText = '+' + symbol + interest.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     }
 
-    document.addEventListener('DOMContentLoaded', () => {
+    (window.onPageReady || (fn => document.addEventListener('DOMContentLoaded', fn)))(() => {
         initInflowsTab();
         const sel = document.getElementById('contract_add_tx_type');
         if (sel) onContractTxTypeChange(sel);

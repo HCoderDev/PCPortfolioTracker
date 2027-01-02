@@ -123,7 +123,8 @@
 function openEditNoteModal(n) {
     document.getElementById('editNoteForm').action = '/notes/edit/' + n.id;
     document.getElementById('enote_title').value = n.title || '';
-    document.getElementById('enote_date').value = n.date || '';
+    if (window.setAppDateInput) window.setAppDateInput('enote_date', n.date || '');
+    else document.getElementById('enote_date').value = n.date || '';
     document.getElementById('enote_desc').value = n.description || '';
     document.getElementById('editNoteModal').classList.remove('hidden');
 }

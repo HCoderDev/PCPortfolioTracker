@@ -1194,7 +1194,7 @@
             }
         }
     }
-    document.addEventListener('DOMContentLoaded', () => {
+    (window.onPageReady || (fn => document.addEventListener('DOMContentLoaded', fn)))(() => {
         const isInv = '{{ asset.holding_type }}' === 'investment';
         const invPrice = document.getElementById('edit_asset_inv_price');
         const balPrice = document.getElementById('edit_asset_bal_price');
@@ -1480,7 +1480,7 @@
     }
     window.deleteCurrentTx = deleteCurrentTx;
 
-    let inflowsTxData = [
+    var inflowsTxData = [
         {% for tx in transactions %}
         {
             id: {{ tx.id }},
@@ -1499,7 +1499,7 @@
         {% endfor %}
     ];
 
-    let currentInflowPeriod = 'monthly';
+    var currentInflowPeriod = 'monthly';
 
     function initInflowsTab() {
         const yearSelect = document.getElementById('inflow-year-select');
@@ -1565,8 +1565,8 @@
     function updateInflowsView() {
         const monthVal = parseInt(document.getElementById('inflow-month-select')?.value || '1');
         const yearVal = parseInt(document.getElementById('inflow-year-select')?.value || new Date().getFullYear().toString());
-        const cStart = document.getElementById('inflow-custom-start')?.value || '';
-        const cEnd = document.getElementById('inflow-custom-end')?.value || '';
+        const cStart = window.toIsoDateStr ? window.toIsoDateStr(document.getElementById('inflow-custom-start')?.value || '') : (document.getElementById('inflow-custom-start')?.value || '');
+        const cEnd = window.toIsoDateStr ? window.toIsoDateStr(document.getElementById('inflow-custom-end')?.value || '') : (document.getElementById('inflow-custom-end')?.value || '');
 
         let filtered = [];
         if (currentInflowPeriod === 'lifetime') {
@@ -1695,7 +1695,7 @@
         });
     }
 
-    document.addEventListener('DOMContentLoaded', () => {
+    (window.onPageReady || (fn => document.addEventListener('DOMContentLoaded', fn)))(() => {
         initInflowsTab();
     });
 
@@ -1713,7 +1713,7 @@
         }
     }
 
-    let _fetchedCmpQuote = null;
+    var _fetchedCmpQuote = null;
     async function fetchAssetCmp() {
         document.getElementById('assetCmpModal').classList.remove('hidden');
         document.getElementById('assetCmpBody').innerHTML = '<p class="text-xs text-slate-400">Querying configured category CMP API...</p>';

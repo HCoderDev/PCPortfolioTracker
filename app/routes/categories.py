@@ -288,10 +288,8 @@ def category_detail(cat_id: int):
         name_key = (row['asset']['name'] or '').lower()
         if sort_by == 'investedAsc':
             return (row['invested'], name_key)
-        if sort_by == 'nameAsc':
+        if sort_by in ('nameAsc', 'nameDesc'):
             return (name_key,)
-        if sort_by == 'nameDesc':
-            return tuple(-ord(c) for c in name_key)
         if sort_by == 'currentValueDesc':
             return (-row['current_value'], name_key)
         if sort_by == 'gainLossDesc':
@@ -301,8 +299,9 @@ def category_detail(cat_id: int):
             return (-x, name_key)
         return (-row['invested'], name_key)  # default investedDesc
 
-    active_rows = sorted([r for r in asset_rows if not r['is_sold_off']], key=_sort_key)
-    sold_rows = sorted([r for r in asset_rows if r['is_sold_off']], key=_sort_key)
+    name_reverse = (sort_by == 'nameDesc')
+    active_rows = sorted([r for r in asset_rows if not r['is_sold_off']], key=_sort_key, reverse=name_reverse)
+    sold_rows = sorted([r for r in asset_rows if r['is_sold_off']], key=_sort_key, reverse=name_reverse)
 
     # Subcategory grouping for active assets
     subcat_lookup = {sc['id']: sc for sc in subcategories}
@@ -638,14 +637,8 @@ def add_category():
     track_updated = bool(request.form.get('track_last_updated'))
     last_updated = None
     if track_updated:
-        date_str = request.form.get('last_updated_date')
-        if date_str:
-            try:
-                last_updated = datetime.fromisoformat(date_str)
-            except ValueError:
-                last_updated = datetime.now()
-        else:
-            last_updated = datetime.now()
+        date_str = (request.form.get('last_updated_date') or '').strip()
+        last_updated = parse_iso_date(date_str) if date_str else datetime.now()
 
     is_bank = bool(request.form.get('is_bank'))
     is_equity = False if is_bank else bool(request.form.get('is_individual_equity'))
@@ -682,14 +675,8 @@ def edit_category(cat_id: int):
         track_updated = bool(request.form.get('track_last_updated'))
         last_updated = None
         if track_updated:
-            date_str = request.form.get('last_updated_date')
-            if date_str:
-                try:
-                    last_updated = datetime.fromisoformat(date_str)
-                except ValueError:
-                    last_updated = datetime.now()
-            else:
-                last_updated = datetime.now()
+            date_str = (request.form.get('last_updated_date') or '').strip()
+            last_updated = parse_iso_date(date_str) if date_str else datetime.now()
     else:
         last_updated = existing.get('last_updated_date')
 

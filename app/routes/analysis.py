@@ -4,6 +4,7 @@ from app.repositories.asset_repository import AssetRepository
 from app.repositories.category_repository import CategoryRepository
 from app.repositories.analysis_repository import AnalysisRepository
 from app.services.stock_analysis_service import StockAnalysisService
+from app.utils.date_utils import parse_iso_date
 
 analysis_bp = Blueprint('analysis', __name__)
 
@@ -64,8 +65,11 @@ def stock_dcf_analysis(asset_id: int):
 
 @analysis_bp.route('/analysis/split/<int:asset_id>', methods=['POST'])
 def stock_split(asset_id: int):
-    split_new = float(request.form.get('split_ratio_new', 1.0))
-    split_old = float(request.form.get('split_ratio_old', 1.0))
+    split_new = float(request.form.get('split_ratio_new', 1.0) or 0.0)
+    split_old = float(request.form.get('split_ratio_old', 1.0) or 0.0)
+    if split_new <= 0 or split_old <= 0:
+        flash("Split ratio values must be greater than zero.", "danger")
+        return redirect(url_for('assets.asset_detail', asset_id=asset_id))
     StockAnalysisService.process_stock_split(asset_id, split_new, split_old)
     flash(f"Applied Stock Split {int(split_new)}:{int(split_old)}.", "success")
     return redirect(url_for('assets.asset_detail', asset_id=asset_id))
@@ -73,10 +77,7 @@ def stock_split(asset_id: int):
 
 def _parse_merger_params(src_dict) -> dict:
     raw_date = (src_dict.get('merger_date') or '').strip()
-    try:
-        merger_dt = datetime.strptime(raw_date, '%Y-%m-%d').replace(tzinfo=timezone.utc) if raw_date else datetime.now(timezone.utc)
-    except ValueError:
-        merger_dt = datetime.now(timezone.utc)
+    merger_dt = parse_iso_date(raw_date) if raw_date else datetime.now(timezone.utc)
 
     def _as_bool(key, default=False):
         v = src_dict.get(key)

@@ -150,17 +150,17 @@ def dashboard():
     sorted_fys = sorted(fy_totals.keys())
 
     # Chart 5: Upcoming FD Maturity Timeline
-    upcoming_timeline = sorted(
-        [
-            {
-                'label': f['fd_name'][:18],
-                'amount': round(BankingCalculator.effective_expected_maturity(f), 2),
-                'date': f['maturity_date'].strftime('%d-%m-%Y') if f.get('maturity_date') else '',
-            }
-            for f in active_fds if f.get('maturity_date')
-        ],
-        key=lambda x: x['date'],
-    )[:8]
+    upcoming_timeline = [
+        {
+            'label': f['fd_name'][:18],
+            'amount': round(BankingCalculator.effective_expected_maturity(f), 2),
+            'date': f['maturity_date'].strftime('%d-%m-%Y'),
+        }
+        for f in sorted(
+            [f for f in active_fds if f.get('maturity_date')],
+            key=lambda x: x['maturity_date'],
+        )[:8]
+    ]
 
     bank_categories = [c for c in CategoryRepository.get_all() if c.get('is_bank')]
 
@@ -952,7 +952,7 @@ def execute_fd_maturity(fd_id: int):
     try:
         inst_type = request.form.get('instruction_type', 'Close FD')
         exec_dt = _parse_date(request.form.get('execution_date', ''))
-        is_premature = bool(request.form.get('is_premature'))
+        is_premature = str(request.form.get('is_premature', '')).strip().lower() in ('1', 'true', 'on', 'yes')
         penalty = float(request.form.get('penalty_rate') or 0.0)
         tds = float(request.form.get('tds_amount') or 0.0)
         manual_raw = request.form.get('manual_maturity_override', '').strip()
@@ -1585,16 +1585,19 @@ def import_parse_statement(acc_id: int):
         return jsonify({'success': False, 'error': 'No file uploaded.'}), 400
     raw = f.read()
     sheet_name = request.form.get('sheet_name') or None
-    parsed_file = parse_uploaded_statement_file(f.filename, raw, sheet_name=sheet_name)
-    grid = parsed_file['grid']
-    offset_raw = request.form.get('header_offset')
-    header_offset = int(offset_raw) if (offset_raw is not None and offset_raw.isdigit()) else detect_initial_header_offset(grid)
-    headers = grid[header_offset] if 0 <= header_offset < len(grid) else []
-    col_map_raw = request.form.get('col_map_json')
-    col_map = json.loads(col_map_raw) if col_map_raw else auto_detect_columns(headers)
-    overrides_raw = request.form.get('type_overrides_json')
-    type_overrides = json.loads(overrides_raw) if overrides_raw else {}
-    built = build_parsed_rows(grid, header_offset, col_map, type_overrides, acc)
+    try:
+        parsed_file = parse_uploaded_statement_file(f.filename, raw, sheet_name=sheet_name)
+        grid = parsed_file['grid']
+        offset_raw = request.form.get('header_offset')
+        header_offset = int(offset_raw) if (offset_raw is not None and offset_raw.isdigit()) else detect_initial_header_offset(grid)
+        headers = grid[header_offset] if 0 <= header_offset < len(grid) else []
+        col_map_raw = request.form.get('col_map_json')
+        col_map = json.loads(col_map_raw) if col_map_raw else auto_detect_columns(headers)
+        overrides_raw = request.form.get('type_overrides_json')
+        type_overrides = json.loads(overrides_raw) if overrides_raw else {}
+        built = build_parsed_rows(grid, header_offset, col_map, type_overrides, acc)
+    except Exception as e:
+        return jsonify({'success': False, 'error': str(e)}), 400
     return jsonify({
         'success': True,
         'filename': f.filename,

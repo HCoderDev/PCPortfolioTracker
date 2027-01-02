@@ -165,9 +165,9 @@
 
 {% block scripts %}
 <script>
-const EXP_ACC_ID = {{ account.id }};
-const EARLIEST_DATE = {{ earliest_date | tojson }};
-let _expMode = 'monthly';
+var EXP_ACC_ID = {{ account.id }};
+var EARLIEST_DATE = {{ earliest_date | tojson }};
+var _expMode = 'monthly';
 
 function setExpMode(m) {
     _expMode = m;
@@ -204,12 +204,22 @@ function applyExpPreset(key) {
         setExpMode('yearly');
     } else if (key === 'last30d') {
         const f = new Date(now.getTime() - 30*86400000);
-        document.getElementById('exp_start').value = isoLoc(f);
-        document.getElementById('exp_end').value = isoLoc(now);
+        if (window.setAppDateInput) {
+            window.setAppDateInput('exp_start', isoLoc(f));
+            window.setAppDateInput('exp_end', isoLoc(now));
+        } else {
+            document.getElementById('exp_start').value = isoLoc(f);
+            document.getElementById('exp_end').value = isoLoc(now);
+        }
         setExpMode('custom');
     } else if (key === 'allHistory') {
-        document.getElementById('exp_start').value = EARLIEST_DATE;
-        document.getElementById('exp_end').value = isoLoc(now);
+        if (window.setAppDateInput) {
+            window.setAppDateInput('exp_start', EARLIEST_DATE);
+            window.setAppDateInput('exp_end', isoLoc(now));
+        } else {
+            document.getElementById('exp_start').value = EARLIEST_DATE;
+            document.getElementById('exp_end').value = isoLoc(now);
+        }
         setExpMode('custom');
     }
 }

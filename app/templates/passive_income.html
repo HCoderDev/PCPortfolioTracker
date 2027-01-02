@@ -233,7 +233,7 @@
                 <p class="text-lg font-extrabold text-sky-400 font-mono mt-0.5">{{ consolidated_income.this_quarter | currency('INR') }}</p>
             </div>
             <div class="p-3.5 rounded-2xl bg-slate-900/70 border border-slate-800">
-                <p class="text-slate-400">FY {{ consolidated_income.current_fy_label }} (Avg ₹{{ "{:,.0f}".format(consolidated_income.avg_monthly) }}/m)</p>
+                <p class="text-slate-400">{{ consolidated_income.current_fy_label }} (Avg ₹{{ "{:,.0f}".format(consolidated_income.avg_monthly) }}/m)</p>
                 <p class="text-lg font-extrabold text-emerald-400 font-mono mt-0.5">{{ consolidated_income.current_fy | currency('INR') }}</p>
             </div>
             <div class="p-3.5 rounded-2xl bg-slate-900/70 border border-slate-800">
@@ -845,9 +845,9 @@
         });
     })();
 
-    const PI_TREND_POINTS = {{ trend_chart_points | tojson | safe }};
-    let _piSelectedTrendIdx = null;
-    let _piTrendChart = null;
+    var PI_TREND_POINTS = {{ trend_chart_points | tojson | safe }};
+    var _piSelectedTrendIdx = null;
+    var _piTrendChart = null;
 
     function fmtInrCompact(val) {
         if (!val || val <= 0) return '₹0';
@@ -928,8 +928,8 @@
         });
     }
 
-    const PI_CALENDAR = {{ calendar_meta | tojson | safe }};
-    let _piSelectedDay = null;
+    var PI_CALENDAR = {{ calendar_meta | tojson | safe }};
+    var _piSelectedDay = null;
 
     function setMonthlyPiView(mode) {
         const calWrap = document.getElementById('pi-monthly-calendar-wrap');

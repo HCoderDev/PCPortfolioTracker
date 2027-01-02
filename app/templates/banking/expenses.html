@@ -319,7 +319,7 @@ function resetCatForm() {
     document.getElementById('ec_submit_btn').textContent = '+ Add Category';
     document.getElementById('ec_reset_btn').classList.add('hidden');
 }
-document.addEventListener('DOMContentLoaded', toggleExpSourcePickers);
+(window.onPageReady || (fn => document.addEventListener('DOMContentLoaded', fn)))(toggleExpSourcePickers);
 (function() {
     const el = document.getElementById('expenseChart');
     if (!el) return;

@@ -256,21 +256,21 @@
 
 {% block scripts %}
 <script>
-const IMPORT_FIELDS = {{ import_fields | tojson }};
-const ALL_TX_TYPES = {{ all_tx_types | tojson }};
-const IMP_DEFAULT_DEBITS = new Set({{ default_debit_types | tojson }});
-const ACC_ID = {{ account.id }};
-const ACC_TITLE = {{ account.display_title | tojson }};
-const OTHER_ACCOUNTS = {{ other_accounts | tojson }};
-const OTHER_ACCOUNT_MAP = Object.fromEntries(OTHER_ACCOUNTS.map(a => [String(a.id), a]));
+var IMPORT_FIELDS = {{ import_fields | tojson }};
+var ALL_TX_TYPES = {{ all_tx_types | tojson }};
+var IMP_DEFAULT_DEBITS = new Set({{ default_debit_types | tojson }});
+var ACC_ID = {{ account.id }};
+var ACC_TITLE = {{ account.display_title | tojson }};
+var OTHER_ACCOUNTS = {{ other_accounts | tojson }};
+var OTHER_ACCOUNT_MAP = Object.fromEntries(OTHER_ACCOUNTS.map(a => [String(a.id), a]));
 
-let _grid = [];
-let _colMap = {};
-let _typeOverrides = {};
-let _parsedRows = [];
-let _uniqueRawTypes = [];
-let _lastInsertedIds = [];
-let _lastLinkedTransfers = [];
+var _grid = [];
+var _colMap = {};
+var _typeOverrides = {};
+var _parsedRows = [];
+var _uniqueRawTypes = [];
+var _lastInsertedIds = [];
+var _lastLinkedTransfers = [];
 
 function escHtml(s) {
     return String(s == null ? '' : s)
@@ -468,8 +468,8 @@ function selectAllNewRows() { _parsedRows.forEach(r => { if (r.is_valid && r.dup
 function deselectDuplicates() { _parsedRows.forEach(r => { if (r.duplicate_status !== 'none') r.is_selected = false; }); renderReviewTable(); }
 function deselectAllRows() { _parsedRows.forEach(r => { r.is_selected = false; }); renderReviewTable(); }
 
-let _pendingPeerTxId = '';
-let _autoSelectFirstPeer = false;
+var _pendingPeerTxId = '';
+var _autoSelectFirstPeer = false;
 
 function inferCounterpartyAccountJS(description, notes, otherAccs) {
     const candidates = (otherAccs || []).filter(a => a.status !== 'Archived');
@@ -521,7 +521,8 @@ function openEditParsedRow(i, startAsTransfer = false) {
     const r = _parsedRows[i];
     document.getElementById('epr_idx').value = i;
     document.getElementById('epr_modal_title').textContent = `Edit Import Row #${r.row_index}`;
-    document.getElementById('epr_date').value = r.date_iso || '';
+    if (window.setAppDateInput) window.setAppDateInput('epr_date', r.date_iso || '');
+    else document.getElementById('epr_date').value = r.date_iso || '';
     document.getElementById('epr_type').value = r.transaction_type;
     document.getElementById('epr_side').value = r.entry_side;
     document.getElementById('epr_amt').value = r.amount;
@@ -659,7 +660,7 @@ async function refreshCounterpartyMatches(cpId) {
     peerHint.textContent = 'Checking for unlinked matching entries (±3 days)...';
 
     const rowPayload = {
-        date_iso: document.getElementById('epr_date').value,
+        date_iso: window.toIsoDateStr ? window.toIsoDateStr(document.getElementById('epr_date').value) : document.getElementById('epr_date').value,
         amount: parseFloat(document.getElementById('epr_amt').value || '0'),
         transaction_type: dir,
         entry_side: dir === 'Bank Transfer Out' ? 'Debit' : 'Credit',
@@ -709,8 +710,9 @@ async function applyEditParsedRow() {
         return;
     }
 
-    r.date_iso = document.getElementById('epr_date').value;
-    if (r.date_iso) { const [y,m,d] = r.date_iso.split('-'); r.date_display = `${d}-${m}-${y}`; }
+    const rawDate = document.getElementById('epr_date').value;
+    r.date_iso = window.toIsoDateStr ? window.toIsoDateStr(rawDate) : rawDate;
+    if (r.date_iso && /^\d{4}-\d{2}-\d{2}$/.test(r.date_iso)) { const [y,m,d] = r.date_iso.split('-'); r.date_display = `${d}-${m}-${y}`; }
     if (isTransfer) {
         const dir = document.getElementById('epr_transfer_dir').value;
         r.transaction_type = dir;

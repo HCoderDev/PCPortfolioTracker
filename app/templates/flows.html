@@ -350,16 +350,16 @@
         document.getElementById('flowBankForm').action = '/assets/update-balance/' + assetId;
         document.getElementById('updateFlowBankModal').classList.remove('hidden');
     }
-    const monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-    const monthShorts = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    var monthNames = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    var monthShorts = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-    const categoriesData = [
+    var categoriesData = [
         {% for cat in categories %}
         { id: {{ cat.id }}, name: "{{ cat.name }}", currency: "{{ cat.currency_code }}" }{% if not loop.last %},{% endif %}
         {% endfor %}
     ];
 
-    const rawTxs = [
+    var rawTxs = [
         {% for tx in transactions %}
         {
             id: {{ tx.id }},
@@ -387,19 +387,19 @@
         {% endfor %}
     ];
 
-    const bankCreditTxs = {{ bank_credit_txs | tojson | safe }};
-    const expenseEntries = {{ expense_entries | tojson | safe }};
-    const AVAILABLE_YEARS_ASC = {{ available_years | reverse | list | tojson | safe }};
+    var bankCreditTxs = {{ bank_credit_txs | tojson | safe }};
+    var expenseEntries = {{ expense_entries | tojson | safe }};
+    var AVAILABLE_YEARS_ASC = {{ available_years | reverse | list | tojson | safe }};
 
-    let currentPeriod = 'monthly';
-    let displayInINR = true;
-    let expandedCategories = new Set();
-    let lifetimeChartMetric = 'newInflows';
-    let monthlyPieDisplayMode = 'chart';
-    let showSavingsBreakdownDetails = false;
-    let salaryModalScope = 'current';
-    const FLOW_PALETTE = ['#6366f1', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#3b82f6', '#14b8a6', '#f97316'];
-    let _flowActiveChart = null;
+    var currentPeriod = 'monthly';
+    var displayInINR = true;
+    var expandedCategories = new Set();
+    var lifetimeChartMetric = 'newInflows';
+    var monthlyPieDisplayMode = 'chart';
+    var showSavingsBreakdownDetails = false;
+    var salaryModalScope = 'current';
+    var FLOW_PALETTE = ['#6366f1', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#3b82f6', '#14b8a6', '#f97316'];
+    var _flowActiveChart = null;
 
     function setCurrencyDisplay(inr) {
         displayInINR = inr;
@@ -467,8 +467,8 @@
         const selectedYear = parseInt(document.getElementById('flow-year-select')?.value || '2026');
         const selectedMonth = parseInt(document.getElementById('flow-month-select')?.value || '1');
 
-        const cStart = document.getElementById('flow-custom-start')?.value || '';
-        const cEnd = document.getElementById('flow-custom-end')?.value || '';
+        const cStart = window.toIsoDateStr ? window.toIsoDateStr(document.getElementById('flow-custom-start')?.value || '') : (document.getElementById('flow-custom-start')?.value || '');
+        const cEnd = window.toIsoDateStr ? window.toIsoDateStr(document.getElementById('flow-custom-end')?.value || '') : (document.getElementById('flow-custom-end')?.value || '');
 
         let assetTxs = rawTxs.filter(tx => tx.asset_id === assetId);
         if (currentPeriod === 'monthly') {
@@ -513,8 +513,8 @@
     function renderFlowsView() {
         const selectedYear = parseInt(document.getElementById('flow-year-select')?.value || '2026');
         const selectedMonth = parseInt(document.getElementById('flow-month-select')?.value || '1');
-        const cStart = document.getElementById('flow-custom-start')?.value || '';
-        const cEnd = document.getElementById('flow-custom-end')?.value || '';
+        const cStart = window.toIsoDateStr ? window.toIsoDateStr(document.getElementById('flow-custom-start')?.value || '') : (document.getElementById('flow-custom-start')?.value || '');
+        const cEnd = window.toIsoDateStr ? window.toIsoDateStr(document.getElementById('flow-custom-end')?.value || '') : (document.getElementById('flow-custom-end')?.value || '');
 
         let filtered = [];
         if (currentPeriod === 'lifetime') {
@@ -1709,7 +1709,7 @@
         }
     }
 
-    document.addEventListener('DOMContentLoaded', () => {
+    (window.onPageReady || (fn => document.addEventListener('DOMContentLoaded', fn)))(() => {
         const currentMonth = new Date().getMonth() + 1;
         const monthSel = document.getElementById('flow-month-select');
         if (monthSel) monthSel.value = currentMonth.toString();

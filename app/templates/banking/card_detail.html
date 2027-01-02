@@ -333,7 +333,8 @@ function openEditCardTxModal(btn) {
     const d = JSON.parse(btn.getAttribute('data-cctx'));
     document.getElementById('editCardTxForm').action = '/banking/cards/transactions/' + d.id + '/edit';
     document.getElementById('ecctx_amount').value = d.amount;
-    document.getElementById('ecctx_date').value = d.date;
+    if (window.setAppDateInput) window.setAppDateInput('ecctx_date', d.date || '');
+    else document.getElementById('ecctx_date').value = d.date;
     document.getElementById('ecctx_desc').value = d.description || '';
     document.getElementById('ecctx_merchant').value = d.merchant || '';
     document.getElementById('ecctx_ref').value = d.reference_number || '';

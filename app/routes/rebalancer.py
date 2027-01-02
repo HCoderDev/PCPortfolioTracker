@@ -76,14 +76,8 @@ def save_config():
             try:
                 new_target = float(request.form[key])
                 CategoryRepository.update(cat['id'], {
-                    'name': cat['name'],
-                    'currency_code': cat['currency_code'],
-                    'last_inr_exchange_rate': cat['last_inr_exchange_rate'],
-                    'convert_to_inr': cat['convert_to_inr'],
-                    'is_individual_equity': cat['is_individual_equity'],
+                    **cat,
                     'target_allocation': new_target,
-                    'ltcg_threshold_months': cat['ltcg_threshold_months'],
-                    'passive_transaction_types_raw': cat['passive_transaction_types_raw']
                 })
             except ValueError:
                 pass
